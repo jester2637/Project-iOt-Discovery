@@ -11,7 +11,7 @@ def test_health_endpoint():
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
-    assert set(payload["discovery_sources"]) == {"neighbor", "mdns", "ssdp", "ble"}
+    assert set(payload["discovery_sources"]) == {"neighbor", "mdns", "ssdp", "ble", "kasa"}
 
 
 def test_rejects_unknown_discovery_source():

@@ -214,15 +214,26 @@ def build_capability_contract(device: DeviceRecord) -> DeviceCapabilityContract:
             ))
 
     if "kasa.local" in raw_caps or device.device_type == "smart_switch":
-        evidence = ["user_confirmed:kasa_smart_switch"]
+        evidence = (
+            ["discovery:kasa.local"]
+            if "kasa.local" in raw_caps
+            else ["user_confirmed:kasa_smart_switch"]
+        )
+        operations = ["power.get", "power.set"]
+        if "kasa.dimmer" in raw_caps:
+            operations.extend(["brightness.get", "brightness.set"])
         add_adapter(_adapter(
-            "kasa-local", "Kasa local", "kasa",
-            ["power.get", "power.set"], evidence,
+            "kasa-local", "Kasa local", "kasa", operations, evidence,
         ))
         add_potential(_potential_capability(
             "device.power", "Power control", "power", "kasa-local",
             ["get", "set"], evidence, 0.98,
         ))
+        if "kasa.dimmer" in raw_caps:
+            add_potential(_potential_capability(
+                "light.brightness", "Brightness", "lighting", "kasa-local",
+                ["get", "set"], ["discovery:kasa.dimmer"], 0.98,
+            ))
 
     if "homekit" in raw_caps:
         evidence = ["discovery:homekit"]

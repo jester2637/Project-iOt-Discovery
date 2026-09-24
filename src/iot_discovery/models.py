@@ -16,6 +16,7 @@ class DiscoverySource(StrEnum):
     MDNS = "mdns"
     SSDP = "ssdp"
     BLE = "ble"
+    KASA = "kasa"
 
 
 class ServiceObservation(BaseModel):

@@ -54,3 +54,22 @@ def test_kasa_smart_switch_contract_is_planned_not_writable():
     power = next(item for item in contract.capabilities if item.id == "device.power")
     assert power.status.value == "planned"
     assert power.adapter_id == "kasa-local"
+
+
+def test_kasa_dimmer_adds_planned_brightness_capability():
+    device = DeviceRecord(
+        id="kasa-dimmer-1",
+        names={"Kasa Dimmer"},
+        category="smart_home",
+        device_type="smart_switch",
+        capabilities={"kasa.local", "kasa.dimmer"},
+    )
+    contract = build_capability_contract(device)
+    brightness = next(
+        item for item in contract.capabilities if item.id == "light.brightness"
+    )
+    adapter = next(item for item in contract.adapters if item.id == "kasa-local")
+    assert brightness.status == CapabilityStatus.PLANNED
+    assert brightness.adapter_id == "kasa-local"
+    assert {"brightness.get", "brightness.set"} <= set(adapter.operations)
+    assert contract.writable is False
