@@ -74,6 +74,27 @@ function categoryLabel(value) {
   return String(value || "unknown").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function formatSeenAge(lastSeen, now = Date.now()) {
+  const stamp = Date.parse(lastSeen || "");
+  if (!Number.isFinite(stamp)) return "Unknown";
+  const seconds = Math.max(0, Math.round((now - stamp) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function recencyState(device, now = Date.now()) {
+  const stamp = Date.parse(device.last_seen || "");
+  if (!Number.isFinite(stamp)) return {label: "Unknown", age: "Unknown"};
+  const ageSeconds = Math.max(0, (now - stamp) / 1000);
+  if (ageSeconds <= 180) return {label: "Recent", age: formatSeenAge(device.last_seen, now)};
+  if (ageSeconds <= 900) return {label: "Aging", age: formatSeenAge(device.last_seen, now)};
+  return {label: "Stale", age: formatSeenAge(device.last_seen, now)};
+}
+
 function matchesFilter(device) {
   const category = device.category || "unknown";
   if (state.filter === "lan") return (device.ip_addresses || []).length > 0;
@@ -106,11 +127,13 @@ function deviceRow(device) {
   const protocols = protocolLabels(device).map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
   const confidence = Math.round((device.confidence || 0) * 100);
   const secondary = [categoryLabel(device.category), device.device_type].filter(Boolean).join(" · ");
+  const recency = recencyState(device);
   return `<tr data-id="${escapeHtml(device.id)}">
     <td><span class="device-name">${name}</span><span class="subtext">${escapeHtml(secondary)}</span></td>
     <td>${escapeHtml(vendorModel)}</td>
     <td>${address}</td>
     <td><div class="chips">${protocols || '<span class="chip">unknown</span>'}</div></td>
+    <td><span class="device-name">${escapeHtml(recency.label)}</span><span class="subtext">Seen ${escapeHtml(recency.age)}</span></td>
     <td><div class="confidence"><div class="confidence-track"><i style="width:${confidence}%"></i></div><span>${confidence}%</span></div></td>
   </tr>`;
 }
@@ -255,6 +278,7 @@ async function showDevice(id) {
     });
 
   const services = (device.services || []).map((s) => s.service_type).filter(Boolean);
+  const recency = recencyState(device);
   const adapters = (contract?.adapters || []).map((a) => `${a.title} | ${a.status} | ${(a.operations || []).join(", ")}`);
   const normalizedCapabilities = (contract?.capabilities || []).map((c) => `${c.title} | ${c.status} | ${Math.round((c.confidence || 0) * 100)}%`);
   const writesEnabled = policy?.enabled === true;
@@ -274,6 +298,7 @@ async function showDevice(id) {
   els.detail.innerHTML = `<div class="detail-grid">
     <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
     <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
+    <div class="detail-card"><label>Observation recency</label><div>${escapeHtml(recency.label)} · Seen ${escapeHtml(recency.age)}</div></div>
     <div class="detail-card"><label>Model / Type</label><div>${escapeHtml([device.model, device.device_type].filter(Boolean).join(" · ") || "Unknown")}</div></div>
     <div class="detail-card"><label>IP addresses</label><div>${lines(device.ip_addresses)}</div></div>
     <div class="detail-card"><label>MAC / BLE</label><div>${lines([...(device.mac_addresses || []), ...(device.ble_addresses || [])])}</div></div>
