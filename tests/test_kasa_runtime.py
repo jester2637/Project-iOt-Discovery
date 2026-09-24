@@ -136,3 +136,11 @@ def test_explicit_secret_files_are_supported(monkeypatch, tmp_path):
     assert status.configured is True
     assert status.source == "files"
     assert kasa_runtime._credentials_from_provider().username == "file-user@example.com"
+
+
+def test_unconfigured_credentials_report_none_source(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_KASA_USERNAME", raising=False)
+    monkeypatch.delenv("IOT_DISCOVERY_KASA_PASSWORD", raising=False)
+    status = kasa_runtime.current_kasa_credential_status()
+    assert status.configured is False
+    assert status.source == "none"

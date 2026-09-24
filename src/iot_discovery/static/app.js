@@ -232,15 +232,18 @@ async function showDevice(id) {
   let history = [];
   let contract = null;
   let policy = null;
+  let kasaCredentialStatus = null;
   try {
-    const [historyResponse, contractResponse, policyResponse] = await Promise.all([
+    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse] = await Promise.all([
       fetch(`/devices/${encodeURIComponent(id)}/observations?limit=12`),
       fetch(`/devices/${encodeURIComponent(id)}/capability-contract`),
       fetch("/control-policy"),
+      fetch("/kasa-credential-status"),
     ]);
     if (historyResponse.ok) history = await historyResponse.json();
     if (contractResponse.ok) contract = await contractResponse.json();
     if (policyResponse.ok) policy = await policyResponse.json();
+    if (kasaCredentialResponse.ok) kasaCredentialStatus = await kasaCredentialResponse.json();
   } catch (_) {}
 
   const matches = state.candidates
@@ -261,6 +264,13 @@ async function showDevice(id) {
       ? "Write policy enabled; no writable adapter available"
       : "Writes disabled by policy";
   const hasUpnpAv = (contract?.adapters || []).some((a) => a.id === "upnp-av");
+  const hasKasa = (contract?.adapters || []).some((a) => a.id === "kasa-local");
+  const kasaReady = hasKasa && kasaCredentialStatus?.configured === true;
+  const kasaCredentialSummary = !hasKasa
+    ? "Not a Kasa device"
+    : kasaReady
+      ? `Configured via ${kasaCredentialStatus.source}`
+      : "Credentials not configured";
   els.detail.innerHTML = `<div class="detail-grid">
     <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
     <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
@@ -274,6 +284,7 @@ async function showDevice(id) {
     <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
+    <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><pre id="kasaStateOutput">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</pre></div></div>
     <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation"><option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option></select> <input id="planVolume" type="number" min="0" max="100" value="10" aria-label="Volume"> <button id="planCommandButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
     <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
@@ -283,7 +294,7 @@ async function showDevice(id) {
   if (probeButton) {
     probeButton.addEventListener("click", async () => {
       probeButton.disabled = true;
-      probeButton.textContent = "Probingâ€¦";
+      probeButton.textContent = "Probing...";
       const output = $("adapterProbeOutput");
       try {
         const response = await fetch(`/devices/${encodeURIComponent(id)}/probe-adapters`, {method: "POST"});
@@ -313,6 +324,24 @@ async function showDevice(id) {
       } finally {
         stateButton.disabled = false;
         stateButton.textContent = "Read UPnP AV state";
+      }
+    });
+  }
+  const kasaStateButton = $("readKasaStateButton");
+  if (kasaStateButton && kasaReady) {
+    kasaStateButton.addEventListener("click", async () => {
+      kasaStateButton.disabled = true;
+      kasaStateButton.textContent = "Reading...";
+      const output = $("kasaStateOutput");
+      try {
+        const response = await fetch(`/devices/${encodeURIComponent(id)}/kasa-state`);
+        if (!response.ok) throw new Error(await response.text());
+        output.textContent = JSON.stringify(await response.json(), null, 2);
+      } catch (error) {
+        output.textContent = String(error);
+      } finally {
+        kasaStateButton.disabled = false;
+        kasaStateButton.textContent = "Read Kasa state";
       }
     });
   }
