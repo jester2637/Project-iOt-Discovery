@@ -10,6 +10,7 @@ from .identity_links import find_identity_candidates
 from .capabilities import build_capability_contract
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .upnp_runtime import read_upnp_av_state
+from .kasa_runtime import KasaCredentialsNotConfigured, current_kasa_credential_status, read_kasa_state
 from .control_policy import current_control_policy
 from .commands import plan_device_command
 from .registry import DeviceRegistry
@@ -136,6 +137,24 @@ def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPSe
                 return state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
+    @server.tool(description="Return whether Kasa credentials are configured without exposing credential values.")
+    async def kasa_credential_status() -> dict[str, Any]:
+        return current_kasa_credential_status().model_dump(mode="json")
+
+    @server.tool(description="Read current Kasa power/brightness state. Requires configured Kasa credentials and performs no mutation.")
+    async def get_kasa_state(device_id: str, timeout: float = 3.0) -> dict[str, Any]:
+        if timeout < 0.5 or timeout > 10:
+            raise ValueError("timeout must be between 0.5 and 10 seconds")
+        for device in await registry.list_devices():
+            if device.id != device_id:
+                continue
+            try:
+                state = await read_kasa_state(device, timeout=timeout)
+            except KasaCredentialsNotConfigured:
+                return {"available": False, "reason": "credentials_not_configured"}
+            return state.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
     @server.tool(description="Return recent discovery evidence for a device.")
     async def get_device_observations(device_id: str, limit: int = 20) -> list[dict[str, Any]]:
         devices = {item.id for item in await registry.list_devices()}
@@ -148,7 +167,7 @@ def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPSe
         sources: list[str] | None = None,
         timeout: float = 3.0,
     ) -> dict[str, Any]:
-        selected = sources or ["ble", "mdns", "neighbor", "ssdp"]
+        selected = sources or ["ble", "kasa", "mdns", "neighbor", "ssdp"]
         if timeout < 0.5 or timeout > 15:
             raise ValueError("timeout must be between 0.5 and 15 seconds")
         result = await discoverer(selected, timeout, "mcp")
