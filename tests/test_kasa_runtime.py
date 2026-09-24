@@ -85,3 +85,54 @@ def test_kasa_state_rejects_mismatched_identity_before_update(monkeypatch):
     with pytest.raises(RuntimeError, match="identity verification failed"):
         asyncio.run(read_kasa_state(_device(), timeout=1.0))
     assert fake.updated is False
+
+
+@pytest.fixture(autouse=True)
+def _clear_external_credential_sources(monkeypatch):
+    for name in (
+        "CREDENTIALS_DIRECTORY",
+        "IOT_DISCOVERY_KASA_USERNAME_FILE",
+        "IOT_DISCOVERY_KASA_PASSWORD_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_systemd_credentials_take_precedence_over_environment(monkeypatch, tmp_path):
+    (tmp_path / "kasa_username").write_text("file-user@example.com\n")
+    (tmp_path / "kasa_password").write_text("file-secret\n")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "env-user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "env-secret")
+    status = kasa_runtime.current_kasa_credential_status()
+    credentials = kasa_runtime._credentials_from_provider()
+    assert status.configured is True
+    assert status.source == "systemd_credentials"
+    assert credentials.username == "file-user@example.com"
+    assert credentials.password == "file-secret"
+
+
+def test_partial_systemd_credentials_do_not_mix_with_environment(monkeypatch, tmp_path):
+    (tmp_path / "kasa_username").write_text("file-user@example.com\n")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "env-user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "env-secret")
+    status = kasa_runtime.current_kasa_credential_status()
+    assert status.source == "systemd_credentials"
+    assert status.configured is False
+    assert status.username_configured is True
+    assert status.password_configured is False
+    with pytest.raises(KasaCredentialsNotConfigured):
+        kasa_runtime._credentials_from_provider()
+
+
+def test_explicit_secret_files_are_supported(monkeypatch, tmp_path):
+    username_path = tmp_path / "username"
+    password_path = tmp_path / "password"
+    username_path.write_text("file-user@example.com")
+    password_path.write_text("file-secret")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME_FILE", str(username_path))
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD_FILE", str(password_path))
+    status = kasa_runtime.current_kasa_credential_status()
+    assert status.configured is True
+    assert status.source == "files"
+    assert kasa_runtime._credentials_from_provider().username == "file-user@example.com"

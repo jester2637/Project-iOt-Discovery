@@ -105,11 +105,11 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 98 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 101 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
-Kasa discovery and adapter verification remain credential-free and read-only. Optional authenticated Kasa state reads use `IOT_DISCOVERY_KASA_USERNAME` and `IOT_DISCOVERY_KASA_PASSWORD` only when both are explicitly configured. The status API/MCP tool expose only boolean configuration state, never credential values. Without both values, the state runtime fails before device login/network I/O. No Kasa write executor is exposed.
+Kasa discovery and adapter verification remain credential-free and read-only. Optional authenticated Kasa state reads use a fail-closed secret-provider chain: systemd credentials named `kasa_username` and `kasa_password` are preferred, explicit `IOT_DISCOVERY_KASA_USERNAME_FILE` / `IOT_DISCOVERY_KASA_PASSWORD_FILE` secret files are the portable fallback, and direct `IOT_DISCOVERY_KASA_USERNAME` / `IOT_DISCOVERY_KASA_PASSWORD` environment values are retained only for development. Sources are never mixed to complete a partial credential pair. The status API/MCP tool expose only boolean configuration state plus the provider type, never credential values or file paths. Without a complete pair, the state runtime fails before device login/network I/O. No Kasa write executor is exposed.
 
 ## Prototype security boundary
 
