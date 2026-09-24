@@ -113,3 +113,21 @@ def test_openapi_exposes_protected_override_route():
     schema = client.get("/openapi.json").json()
     assert "/devices/{device_id}/override" in schema["paths"]
     assert "put" in schema["paths"]["/devices/{device_id}/override"]
+
+
+def test_kasa_credential_status_does_not_expose_values(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "secret-value")
+    response = client.get("/kasa-credential-status")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["configured"] is True
+    assert payload["username_configured"] is True
+    assert payload["password_configured"] is True
+    assert "user@example.com" not in response.text
+    assert "secret-value" not in response.text
+
+
+def test_unknown_kasa_state_device_is_404():
+    response = client.get("/devices/not-a-real-device/kasa-state")
+    assert response.status_code == 404
