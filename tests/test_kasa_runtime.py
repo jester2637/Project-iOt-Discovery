@@ -157,3 +157,94 @@ def test_authentication_error_is_sanitized():
     assert payload["reason"] == "authentication_failed"
     assert payload["message"] == "Kasa device authentication failed."
     assert "raw-secret-material-must-not-leak" not in str(payload)
+
+
+class FakeDiscoveryConfig:
+    def to_dict(self):
+        return {
+            "connection_type": {
+                "device_family": "IOT.SMARTPLUGSWITCH",
+                "encryption_type": "KLAP",
+                "login_version": 2,
+                "https": False,
+                "http_port": 80,
+            }
+        }
+
+
+class FakeDiscoveryDevice:
+    mac = "48:22:54:aa:bb:cc"
+    config = FakeDiscoveryConfig()
+    protocol = FakeProtocol()
+
+
+def _v2_device() -> DeviceRecord:
+    device = _device()
+    device.metadata = {
+        "kasa": {
+            "connection_type": {
+                "device_family": "IOT.SMARTPLUGSWITCH",
+                "encryption_type": "KLAP",
+                "login_version": 2,
+                "https": False,
+                "http_port": 80,
+            }
+        }
+    }
+    return device
+
+
+def test_klap_v2_selection_is_narrow():
+    assert kasa_runtime._requires_klap_v2({
+        "device_family": "IOT.SMARTPLUGSWITCH", "encryption_type": "KLAP", "login_version": 2
+    }) is True
+    assert kasa_runtime._requires_klap_v2({
+        "device_family": "IOT.SMARTPLUGSWITCH", "encryption_type": "KLAP", "login_version": 1
+    }) is False
+    assert kasa_runtime._requires_klap_v2({
+        "device_family": "SMART.KASAPLUG", "encryption_type": "KLAP", "login_version": 2
+    }) is False
+
+
+def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    fake_state = FakeDevice()
+    calls = []
+
+    async def fake_single(host, **kwargs):
+        calls.append(kwargs)
+        assert "credentials" not in kwargs
+        return FakeDiscoveryDevice()
+
+    def fake_builder(host, credentials, timeout_seconds, connection):
+        assert credentials.username == "user@example.com"
+        assert connection["login_version"] == 2
+        return fake_state
+
+    monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
+    monkeypatch.setattr(kasa_runtime, "_build_klap_v2_device", fake_builder)
+    state = asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
+    assert len(calls) == 1
+    assert fake_state.updated is True
+    assert state.is_on is True
+    assert state.brightness == 42
+
+
+def test_klap_v2_builder_uses_v2_transport():
+    connection = {
+        "device_family": "IOT.SMARTPLUGSWITCH",
+        "encryption_type": "KLAP",
+        "login_version": 2,
+        "https": False,
+        "http_port": 80,
+    }
+    credentials = kasa_runtime.Credentials(username="user@example.com", password="not-a-real-secret")
+
+    async def build_and_check():
+        device = kasa_runtime._build_klap_v2_device("192.0.2.44", credentials, 1, connection)
+        assert type(device.protocol._transport).__name__ == "KlapTransportV2"
+        assert device.protocol._transport._config.connection_type.login_version == 2
+        await device.protocol.close()
+
+    asyncio.run(build_and_check())

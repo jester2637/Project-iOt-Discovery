@@ -5,7 +5,11 @@ import os
 from pathlib import Path
 from typing import Any
 
-from kasa import Credentials, Discover
+from kasa import Credentials, DeviceConfig, Discover
+from kasa.deviceconfig import DeviceConnectionParameters
+from kasa.iot import IotPlug
+from kasa.protocols import IotProtocol
+from kasa.transports import KlapTransportV2
 from kasa.exceptions import AuthenticationError, KasaException, TimeoutError as KasaTimeoutError, UnsupportedDeviceError
 from pydantic import BaseModel
 
@@ -126,6 +130,83 @@ def _safe_library_failure(exc: KasaException) -> KasaReadFailure:
     return KasaReadFailure("protocol", "protocol_error", "Kasa protocol request failed.", code=code)
 
 
+def _connection_metadata(device: object) -> dict[str, Any]:
+    config = getattr(device, "config", None)
+    to_dict = getattr(config, "to_dict", None)
+    if not callable(to_dict):
+        return {}
+    data = to_dict()
+    connection = data.get("connection_type", {}) if isinstance(data, dict) else {}
+    return dict(connection) if isinstance(connection, dict) else {}
+
+
+def _registry_connection_metadata(device: DeviceRecord) -> dict[str, Any]:
+    kasa = device.metadata.get("kasa", {}) if isinstance(device.metadata, dict) else {}
+    if not isinstance(kasa, dict):
+        return {}
+    connection = kasa.get("connection_type", {})
+    return dict(connection) if isinstance(connection, dict) else {}
+
+
+def _requires_klap_v2(connection: dict[str, Any]) -> bool:
+    family = str(connection.get("device_family", "") or "")
+    encryption = str(connection.get("encryption_type", "") or "").upper()
+    try:
+        login_version = int(connection.get("login_version") or 0)
+    except (TypeError, ValueError):
+        login_version = 0
+    return family.startswith("IOT.") and encryption == "KLAP" and login_version >= 2
+
+
+def _build_klap_v2_device(
+    host: str,
+    credentials: Credentials,
+    timeout_seconds: int,
+    connection: dict[str, Any],
+) -> IotPlug:
+    params = DeviceConnectionParameters.from_values(
+        device_family=str(connection["device_family"]),
+        encryption_type=str(connection["encryption_type"]),
+        login_version=int(connection.get("login_version") or 2),
+        https=bool(connection.get("https", False)),
+        http_port=int(connection["http_port"]) if connection.get("http_port") is not None else None,
+    )
+    config = DeviceConfig(
+        host=host,
+        timeout=timeout_seconds,
+        credentials=credentials,
+        connection_type=params,
+    )
+    protocol = IotProtocol(transport=KlapTransportV2(config=config))
+    return IotPlug(host, config=config, protocol=protocol)
+
+
+async def _discover_verified_target(
+    host: str,
+    expected_macs: set[str],
+    timeout_seconds: int,
+) -> tuple[object, dict[str, Any]]:
+    discovered = await Discover.discover_single(
+        host,
+        discovery_timeout=timeout_seconds,
+        timeout=timeout_seconds,
+    )
+    if discovered is None:
+        raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
+    found_mac = str(getattr(discovered, "mac", "") or "").lower()
+    if expected_macs and (not found_mac or found_mac not in expected_macs):
+        try:
+            await discovered.protocol.close()
+        except Exception:
+            pass
+        raise KasaReadFailure(
+            "identity",
+            "identity_mismatch",
+            "Kasa device identity did not match the registry record.",
+        )
+    return discovered, _connection_metadata(discovered)
+
+
 async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
     credentials = _credentials_from_provider()
     if "kasa.local" not in device.capabilities:
@@ -140,21 +221,44 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
     kasa_device = None
     try:
         try:
-            kasa_device = await Discover.discover_single(
-                ipv4[0],
-                discovery_timeout=timeout_seconds,
-                timeout=timeout_seconds,
-                credentials=credentials,
-            )
+            registry_connection = _registry_connection_metadata(device)
+            if _requires_klap_v2(registry_connection):
+                probe, fresh_connection = await _discover_verified_target(
+                    ipv4[0], expected_macs, timeout_seconds
+                )
+                try:
+                    await probe.protocol.close()
+                except Exception:
+                    pass
+                if _requires_klap_v2(fresh_connection):
+                    kasa_device = _build_klap_v2_device(
+                        ipv4[0], credentials, timeout_seconds, fresh_connection
+                    )
+                else:
+                    kasa_device = await Discover.discover_single(
+                        ipv4[0],
+                        discovery_timeout=timeout_seconds,
+                        timeout=timeout_seconds,
+                        credentials=credentials,
+                    )
+            else:
+                kasa_device = await Discover.discover_single(
+                    ipv4[0],
+                    discovery_timeout=timeout_seconds,
+                    timeout=timeout_seconds,
+                    credentials=credentials,
+                )
+
             if kasa_device is None:
                 raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
-            found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
-            if expected_macs and (not found_mac or found_mac not in expected_macs):
-                raise KasaReadFailure(
-                    "identity",
-                    "identity_mismatch",
-                    "Kasa device identity did not match the registry record.",
-                )
+            if not _requires_klap_v2(registry_connection):
+                found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
+                if expected_macs and (not found_mac or found_mac not in expected_macs):
+                    raise KasaReadFailure(
+                        "identity",
+                        "identity_mismatch",
+                        "Kasa device identity did not match the registry record.",
+                    )
             await kasa_device.update()
         except KasaReadFailure:
             raise
