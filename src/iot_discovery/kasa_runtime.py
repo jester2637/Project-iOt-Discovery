@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path
 from typing import Any
 
 from kasa import Credentials, Discover
@@ -18,7 +19,7 @@ class KasaCredentialStatus(BaseModel):
     configured: bool
     username_configured: bool
     password_configured: bool
-    source: str = "environment"
+    source: str
 
 
 class KasaState(BaseModel):
@@ -30,24 +31,51 @@ class KasaState(BaseModel):
     read_only: bool = True
 
 
+def _read_secret(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _credential_values() -> tuple[str, str, str]:
+    credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
+    if credentials_dir:
+        base = Path(credentials_dir)
+        username_path = base / "kasa_username"
+        password_path = base / "kasa_password"
+        if username_path.exists() or password_path.exists():
+            return _read_secret(username_path), _read_secret(password_path), "systemd_credentials"
+
+    username_file = os.environ.get("IOT_DISCOVERY_KASA_USERNAME_FILE", "").strip()
+    password_file = os.environ.get("IOT_DISCOVERY_KASA_PASSWORD_FILE", "").strip()
+    if username_file or password_file:
+        username = _read_secret(Path(username_file)) if username_file else ""
+        password = _read_secret(Path(password_file)) if password_file else ""
+        return username, password, "files"
+
+    return (
+        os.environ.get("IOT_DISCOVERY_KASA_USERNAME", ""),
+        os.environ.get("IOT_DISCOVERY_KASA_PASSWORD", ""),
+        "environment",
+    )
+
+
 def current_kasa_credential_status() -> KasaCredentialStatus:
-    username = os.environ.get("IOT_DISCOVERY_KASA_USERNAME", "")
-    password = os.environ.get("IOT_DISCOVERY_KASA_PASSWORD", "")
+    username, password, source = _credential_values()
     return KasaCredentialStatus(
         configured=bool(username and password),
         username_configured=bool(username),
         password_configured=bool(password),
+        source=source,
     )
 
 
-def _credentials_from_environment() -> Credentials:
-    status = current_kasa_credential_status()
-    if not status.configured:
+def _credentials_from_provider() -> Credentials:
+    username, password, _source = _credential_values()
+    if not username or not password:
         raise KasaCredentialsNotConfigured("Kasa credentials are not configured")
-    return Credentials(
-        username=os.environ["IOT_DISCOVERY_KASA_USERNAME"],
-        password=os.environ["IOT_DISCOVERY_KASA_PASSWORD"],
-    )
+    return Credentials(username=username, password=password)
 
 
 def _brightness_from_device(device: object) -> int | None:
@@ -60,7 +88,7 @@ def _brightness_from_device(device: object) -> int | None:
 
 
 async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
-    credentials = _credentials_from_environment()
+    credentials = _credentials_from_provider()
     if "kasa.local" not in device.capabilities:
         raise ValueError("Device is not a verified Kasa target")
 
