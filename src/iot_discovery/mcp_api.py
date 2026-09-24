@@ -10,7 +10,7 @@ from .identity_links import find_identity_candidates
 from .capabilities import build_capability_contract
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .upnp_runtime import read_upnp_av_state
-from .kasa_runtime import KasaCredentialsNotConfigured, current_kasa_credential_status, read_kasa_state
+from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
 from .control_policy import current_control_policy
 from .commands import plan_device_command
 from .registry import DeviceRegistry
@@ -152,6 +152,8 @@ def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPSe
                 state = await read_kasa_state(device, timeout=timeout)
             except KasaCredentialsNotConfigured:
                 return {"available": False, "reason": "credentials_not_configured"}
+            except KasaReadFailure as exc:
+                return exc.as_dict()
             return state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
