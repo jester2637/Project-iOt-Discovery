@@ -1,0 +1,115 @@
+# Project iOt Discovery
+
+Project iOt Discovery is a standalone, local-first universal device discovery and control plane. It is AI-agnostic: Jarvis may be one client, but the platform is not coupled to Jarvis or any specific model.
+
+## Current appliance foundation
+
+The Raspberry Pi 5 appliance currently provides:
+
+- active IPv4 neighbor / ARP discovery
+- mDNS / DNS-SD / Bonjour discovery
+- SSDP / UPnP discovery
+- Bluetooth Low Energy advertisement discovery
+- conservative cross-protocol identity resolution
+- evidence-backed candidate identity links without automatic merging
+- deterministic evidence-backed device categorization
+- SQLite-backed device identity and observation history
+- local IEEE OUI manufacturer enrichment
+- REST API and OpenAPI documentation
+- MCP server for AI-agnostic registry access
+- WebSocket live event stream
+- responsive local dashboard
+- automatic background discovery
+- Universal Capability Contract and adapter catalog
+- read-only adapter verification and live UPnP AV state
+- dry-run command planning with mutating control disabled by default
+- Hailo-8 hardware/runtime detection
+
+The identity registry intentionally under-merges ambiguous evidence rather than incorrectly combining physical devices.
+
+## BLE privacy behavior
+
+BLE random/private addresses are treated carefully. Anonymous rotating advertisements are counted as live observations but are not promoted into durable device identities. Named random-address devices can receive a deterministic local fingerprint from their advertised name, manufacturer ID, and service UUIDs so address rotation does not create a new device on every scan.
+
+Public BLE addresses remain durable identifiers. This prevents the persistent registry from growing indefinitely because of normal BLE privacy behavior.
+
+## Dashboard
+
+When the service is running, open:
+
+```text
+http://<pi-address>:8080/
+```
+
+The dashboard shows registry totals, LAN/BLE counts, multi-source correlations, classified-device count, candidate identity matches, observation count, category filtering/search, classification evidence, capability contracts, adapter readiness, read-only adapter probes/state, dry-run command plans, per-device details, and live scan activity.
+
+Interactive API documentation remains available at `/docs`.
+
+## API and events
+
+Key endpoints include:
+
+- `GET /health`
+- `GET /devices` and `GET /devices/{device_id}`
+- `GET /stats` and `GET /categories`
+- `GET /identity-candidates`
+- `GET /adapters`
+- `GET /control-policy` and `GET /security-policy`
+- `GET /devices/{device_id}/capability-contract`
+- `POST /devices/{device_id}/probe-adapters` (read-only network probe)
+- `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
+- `POST /devices/{device_id}/command-plan` (dry-run only)
+- `GET /observations` and per-device observation history
+- `GET /events` and `WS /ws/events`
+- `POST /discover`
+- `DELETE /devices` (admin bearer token required; disabled when no admin token is configured)
+
+Automatic scans default to every 60 seconds. Override with `IOT_DISCOVERY_SCAN_INTERVAL`, or disable background scanning with `IOT_DISCOVERY_AUTO_SCAN=0`.
+
+## MCP
+
+The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Current tools are:
+
+- `registry_stats`
+- `category_stats`
+- `control_policy`
+- `search_devices`
+- `list_identity_candidates`
+- `get_device`
+- `get_device_capability_contract`
+- `plan_command`
+- `probe_device_adapters`
+- `get_upnp_av_state`
+- `get_device_observations`
+- `scan_devices`
+
+The MCP surface can discover, inspect, verify, read live state, and plan commands, but it does not expose a mutating execution tool. Command plans remain dry-run only.
+
+## Appliance service
+
+The repository includes `deploy/iot-discovery.service` and a small installer. From the Pi:
+
+```bash
+cd /home/iotuser/project-iot-discovery
+sudo ./scripts/install-service.sh
+```
+
+The service runs as `iotuser`, listens on `0.0.0.0:8080`, starts at boot, stores data under the project `data/` directory, and restarts on failure.
+
+## Validation
+
+```bash
+cd /home/iotuser/project-iot-discovery
+source .venv/bin/activate
+pytest -q
+```
+
+The current suite contains 89 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP state, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+
+## Prototype security boundary
+
+Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`. The MCP surface does not expose a mutating execution tool.
+
+Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control bearer token authorizes the scoped REST execution boundary only when control is enabled and its scopes match. Live write execution is exposed only through a bearer-protected REST boundary and remains fail-closed unless control is explicitly enabled, device/adapter/operation scopes are configured, and a matching control bearer token is supplied. MCP remains non-mutating. Control attempts are written to the local audit log without storing bearer tokens.
+
+The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. No live state-changing action has been validated against a physical device yet.

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project iOt Discovery</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">LOCAL DEVICE CONTROL PLANE</p>
+      <h1>Project <span>iOt</span> Discovery</h1>
+    </div>
+    <div class="top-actions">
+      <div id="liveState" class="status-pill offline"><i></i><span>Connecting</span></div>
+      <button id="scanButton" class="primary">Scan now</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="metric-grid" aria-label="Discovery summary">
+      <article><p>Known devices</p><strong id="deviceCount">—</strong><small>persistent identities</small></article>
+      <article><p>LAN devices</p><strong id="ipCount">—</strong><small>IP-discovered</small></article>
+      <article><p>BLE devices</p><strong id="bleCount">—</strong><small>advertisers seen</small></article>
+      <article><p>Multi-source</p><strong id="multiCount">—</strong><small>correlated evidence</small></article>
+      <article><p>Classified</p><strong id="classifiedCount">—</strong><small>evidence-backed categories</small></article>
+      <article><p>Possible matches</p><strong id="candidateCount">â€”</strong><small>reviewable identity links</small></article>
+      <article><p>Observations</p><strong id="observationCount">—</strong><small>stored evidence</small></article>
+    </section>
+
+    <section class="toolbar">
+      <div class="search-wrap">
+        <input id="searchInput" type="search" placeholder="Search name, IP, vendor, model, protocol…" autocomplete="off">
+      </div>
+      <div class="filters" role="group" aria-label="Device filters">
+        <button class="filter active" data-filter="all">All</button>
+        <button class="filter" data-filter="lan">LAN</button>
+        <button class="filter" data-filter="ble">BLE</button>
+        <button class="filter" data-filter="network">Network</button>
+        <button class="filter" data-filter="media">Media</button>
+        <button class="filter" data-filter="computer">Computers</button>
+        <button class="filter" data-filter="smart_home">Smart home</button>
+        <button class="filter" data-filter="unknown">Unknown</button>
+      </div>
+      <span id="scanStatus" class="scan-status">Ready</span>
+    </section>
+
+    <section class="content-grid">
+      <div class="device-panel">
+        <div class="section-heading">
+          <div><p class="eyebrow">REGISTRY</p><h2>Discovered devices</h2></div>
+          <span id="visibleCount" class="count-badge">0</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Device</th><th>Vendor / Model</th><th>Address</th><th>Protocols</th><th>Confidence</th></tr></thead>
+            <tbody id="deviceRows"></tbody>
+          </table>
+        </div>
+        <div id="emptyState" class="empty hidden">No devices match this view.</div>
+      </div>
+
+      <aside class="activity-panel">
+        <div class="section-heading"><div><p class="eyebrow">LIVE</p><h2>Discovery activity</h2></div></div>
+        <div id="activity" class="activity-list"></div>
+      </aside>
+    </section>
+  </main>
+
+  <dialog id="deviceDialog">
+    <div class="dialog-header">
+      <div><p class="eyebrow">DEVICE EVIDENCE</p><h2 id="detailName">Device</h2></div>
+      <button id="closeDialog" class="icon-button" aria-label="Close">×</button>
+    </div>
+    <div id="deviceDetail" class="device-detail"></div>
+    <div class="dialog-footer">
+      <span id="detailId"></span>
+      <button id="copyJson" class="secondary">Copy JSON</button>
+    </div>
+  </dialog>
+
+  <footer>
+    <span>Local-first • SQLite persistence • Hailo-ready</span>
+    <a href="/docs" target="_blank" rel="noreferrer">API docs</a>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,378 @@
+const state = {
+  devices: [],
+  candidates: [],
+  filter: "all",
+  search: "",
+  selected: null,
+  socket: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  rows: $("deviceRows"),
+  empty: $("emptyState"),
+  visible: $("visibleCount"),
+  activity: $("activity"),
+  scan: $("scanButton"),
+  scanStatus: $("scanStatus"),
+  live: $("liveState"),
+  dialog: $("deviceDialog"),
+  detail: $("deviceDetail"),
+  detailName: $("detailName"),
+  detailId: $("detailId"),
+};
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function namePenalty(value) {
+  const lower = value.toLowerCase();
+  let penalty = 0;
+  if (lower.endsWith(".local") || lower.startsWith("192-168-")) penalty += 100;
+  if (["googlerpc", "defaultdomain"].includes(lower) || lower.startsWith("amzn.dmgr:")) penalty += 100;
+  if (value.includes("/") || value.includes(",")) penalty += 60;
+  const compact = value.replaceAll("-", "").replaceAll("_", "");
+  if (compact.length >= 16 && /^[0-9a-f]+$/i.test(compact)) penalty += 80;
+  return [penalty, value.length, lower];
+}
+
+function displayName(device) {
+  const names = [...(device.names || [])];
+  if (names.length) {
+    names.sort((a, b) => {
+      const sa = namePenalty(a), sb = namePenalty(b);
+      return sa[0] - sb[0] || sa[1] - sb[1] || sa[2].localeCompare(sb[2]);
+    });
+    return names[0];
+  }
+  const ips = (device.ip_addresses || []).filter((x) => !x.includes(":"));
+  return ips[0] || (device.ble_addresses || [])[0] || device.id;
+}
+
+function primaryAddress(device) {
+  const ipv4 = (device.ip_addresses || []).find((x) => !x.includes(":"));
+  if (ipv4) return ipv4;
+  return (device.ble_addresses || [])[0] || "—";
+}
+
+function protocolLabels(device) {
+  const labels = new Set(device.sources || []);
+  for (const cap of device.capabilities || []) {
+    const head = cap.split(".")[0];
+    if (["matter", "homekit", "smartthings", "thread", "media"].includes(head)) labels.add(head);
+  }
+  return [...labels].slice(0, 5);
+}
+
+function categoryLabel(value) {
+  return String(value || "unknown").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function matchesFilter(device) {
+  const category = device.category || "unknown";
+  if (state.filter === "lan") return (device.ip_addresses || []).length > 0;
+  if (state.filter === "ble") return (device.ble_addresses || []).length > 0;
+  if (["network", "media", "computer", "unknown"].includes(state.filter)) return category === state.filter;
+  if (state.filter === "smart_home") return ["smart_home", "lighting", "climate", "hub", "security"].includes(category);
+  return true;
+}
+
+function matchesSearch(device) {
+  if (!state.search) return true;
+  const haystack = JSON.stringify(device).toLowerCase() + " " + displayName(device).toLowerCase();
+  return haystack.includes(state.search);
+}
+
+function renderDevices() {
+  const visible = state.devices.filter((d) => matchesFilter(d) && matchesSearch(d));
+  els.visible.textContent = visible.length;
+  els.empty.classList.toggle("hidden", visible.length !== 0);
+  els.rows.innerHTML = visible.map(deviceRow).join("");
+  els.rows.querySelectorAll("tr[data-id]").forEach((row) => {
+    row.addEventListener("click", () => showDevice(row.dataset.id));
+  });
+}
+
+function deviceRow(device) {
+  const name = escapeHtml(displayName(device));
+  const vendorModel = [device.vendor, device.model].filter(Boolean).join(" · ") || "Unknown";
+  const address = escapeHtml(primaryAddress(device));
+  const protocols = protocolLabels(device).map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
+  const confidence = Math.round((device.confidence || 0) * 100);
+  const secondary = [categoryLabel(device.category), device.device_type].filter(Boolean).join(" · ");
+  return `<tr data-id="${escapeHtml(device.id)}">
+    <td><span class="device-name">${name}</span><span class="subtext">${escapeHtml(secondary)}</span></td>
+    <td>${escapeHtml(vendorModel)}</td>
+    <td>${address}</td>
+    <td><div class="chips">${protocols || '<span class="chip">unknown</span>'}</div></td>
+    <td><div class="confidence"><div class="confidence-track"><i style="width:${confidence}%"></i></div><span>${confidence}%</span></div></td>
+  </tr>`;
+}
+
+function renderStats(stats) {
+  $("deviceCount").textContent = stats.devices ?? 0;
+  $("ipCount").textContent = stats.with_ip ?? 0;
+  $("bleCount").textContent = stats.with_ble ?? 0;
+  $("multiCount").textContent = stats.multi_source ?? 0;
+  $("classifiedCount").textContent = state.devices.filter((d) => d.category && d.category !== "unknown").length;
+  $("candidateCount").textContent = state.candidates.length;
+  $("observationCount").textContent = stats.observations ?? 0;
+}
+
+async function refresh() {
+  const [devicesRes, statsRes, candidatesRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates")
+  ]);
+  state.devices = await devicesRes.json();
+  state.candidates = await candidatesRes.json();
+  renderStats(await statsRes.json());
+  renderDevices();
+}
+
+function eventText(event) {
+  const p = event.payload || {};
+  if (event.type === "scan.started") return [`Scan started`, `${p.trigger || "manual"} · ${(p.sources || []).join(", ")}`];
+  if (event.type === "scan.source_completed") return [`${p.source} complete`, `${p.count ?? 0} observations`];
+  if (event.type === "scan.source_failed") return [`${p.source} failed`, p.error || "adapter error"];
+  if (event.type === "scan.completed") return [`Scan complete`, `${p.observations ?? 0} observations · ${p.device_count ?? 0} devices · ${p.new_devices ?? 0} new`];
+  if (event.type === "registry.cleared") return ["Registry cleared", "Persistent device data reset"];
+  if (event.type === "service.started") return ["Service online", `v${p.version || ""}`];
+  if (event.type === "scan.loop_error") return ["Background scan error", p.error || "unknown error"];
+  return [event.type, ""];
+}
+
+function addActivity(event, prepend = true) {
+  if (!event || event.type === "snapshot") return;
+  const [title, detail] = eventText(event);
+  const bad = event.type.includes("failed") || event.type.includes("error");
+  const good = event.type === "scan.completed" || event.type === "service.started";
+  const node = document.createElement("div");
+  node.className = `activity-item ${bad ? "bad" : good ? "good" : ""}`;
+  const stamp = event.timestamp ? new Date(event.timestamp).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "now";
+  node.innerHTML = `<strong>${escapeHtml(title)}</strong><span>${escapeHtml(detail)}<br>${escapeHtml(stamp)}</span>`;
+  prepend ? els.activity.prepend(node) : els.activity.append(node);
+  while (els.activity.children.length > 40) els.activity.lastElementChild.remove();
+}
+
+function setLive(online, label) {
+  els.live.classList.toggle("online", online);
+  els.live.classList.toggle("offline", !online);
+  els.live.querySelector("span").textContent = label;
+}
+
+function connectEvents() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${location.host}/ws/events`);
+  state.socket = socket;
+  socket.addEventListener("open", () => setLive(true, "Live"));
+  socket.addEventListener("close", () => {
+    setLive(false, "Reconnecting");
+    setTimeout(connectEvents, 2000);
+  });
+  socket.addEventListener("error", () => setLive(false, "Connection issue"));
+  socket.addEventListener("message", async (message) => {
+    const event = JSON.parse(message.data);
+    if (event.type === "snapshot") {
+      state.devices = event.payload.devices || [];
+      renderStats(event.payload.stats || {});
+      renderDevices();
+      return;
+    }
+    addActivity(event);
+    if (event.type === "scan.started") els.scanStatus.textContent = "Scanning…";
+    if (event.type === "scan.completed") {
+      els.scanStatus.textContent = "Updated just now";
+      await refresh();
+    }
+  });
+}
+
+async function manualScan() {
+  els.scan.disabled = true;
+  els.scan.textContent = "Scanning…";
+  els.scanStatus.textContent = "Manual scan running";
+  try {
+    const response = await fetch("/discover", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({timeout: 3}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    state.devices = result.devices || [];
+    renderStats(result.stats || {});
+    renderDevices();
+    els.scanStatus.textContent = `${result.observations || 0} observations`;
+  } catch (error) {
+    els.scanStatus.textContent = "Scan failed";
+    addActivity({type: "scan.loop_error", payload: {error: String(error)}, timestamp: new Date().toISOString()});
+  } finally {
+    els.scan.disabled = false;
+    els.scan.textContent = "Scan now";
+  }
+}
+
+function lines(values) {
+  if (!values || values.length === 0) return "—";
+  return values.map(escapeHtml).join("<br>");
+}
+
+async function showDevice(id) {
+  const device = state.devices.find((item) => item.id === id);
+  if (!device) return;
+  state.selected = device;
+  els.detailName.textContent = displayName(device);
+  els.detailId.textContent = device.id;
+  let history = [];
+  let contract = null;
+  let policy = null;
+  try {
+    const [historyResponse, contractResponse, policyResponse] = await Promise.all([
+      fetch(`/devices/${encodeURIComponent(id)}/observations?limit=12`),
+      fetch(`/devices/${encodeURIComponent(id)}/capability-contract`),
+      fetch("/control-policy"),
+    ]);
+    if (historyResponse.ok) history = await historyResponse.json();
+    if (contractResponse.ok) contract = await contractResponse.json();
+    if (policyResponse.ok) policy = await policyResponse.json();
+  } catch (_) {}
+
+  const matches = state.candidates
+    .filter((c) => c.left_device_id === id || c.right_device_id === id)
+    .map((c) => {
+      const other = c.left_device_id === id ? c.right_name : c.left_name;
+      const evidence = (c.evidence || []).join(", ");
+      return `${other} | ${Math.round((c.confidence || 0) * 100)}% | ${evidence}`;
+    });
+
+  const services = (device.services || []).map((s) => s.service_type).filter(Boolean);
+  const adapters = (contract?.adapters || []).map((a) => `${a.title} | ${a.status} | ${(a.operations || []).join(", ")}`);
+  const normalizedCapabilities = (contract?.capabilities || []).map((c) => `${c.title} | ${c.status} | ${Math.round((c.confidence || 0) * 100)}%`);
+  const writesEnabled = policy?.enabled === true;
+  const readiness = contract?.writable && writesEnabled
+    ? "Writable adapter available and policy enabled"
+    : writesEnabled
+      ? "Write policy enabled; no writable adapter available"
+      : "Writes disabled by policy";
+  const hasUpnpAv = (contract?.adapters || []).some((a) => a.id === "upnp-av");
+  els.detail.innerHTML = `<div class="detail-grid">
+    <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
+    <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
+    <div class="detail-card"><label>Model / Type</label><div>${escapeHtml([device.model, device.device_type].filter(Boolean).join(" · ") || "Unknown")}</div></div>
+    <div class="detail-card"><label>IP addresses</label><div>${lines(device.ip_addresses)}</div></div>
+    <div class="detail-card"><label>MAC / BLE</label><div>${lines([...(device.mac_addresses || []), ...(device.ble_addresses || [])])}</div></div>
+    <div class="detail-card detail-wide"><label>Classification evidence</label><div>${lines(device.category_evidence)}</div></div>
+    <div class="detail-card detail-wide"><label>Possible identity matches</label><div>${lines(matches)}</div></div>
+    <div class="detail-card"><label>Control readiness</label><div>${escapeHtml(readiness)}</div></div>
+    <div class="detail-card"><label>Matched adapters</label><div>${lines(adapters)}</div></div>
+    <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
+    <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
+    <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
+    <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation"><option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option></select> <input id="planVolume" type="number" min="0" max="100" value="10" aria-label="Volume"> <button id="planCommandButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
+    <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
+    <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
+    <div class="detail-card detail-wide"><label>Recent evidence</label><pre>${escapeHtml(JSON.stringify(history.slice(0, 6), null, 2))}</pre></div>
+  </div>`;
+  const probeButton = $("probeAdaptersButton");
+  if (probeButton) {
+    probeButton.addEventListener("click", async () => {
+      probeButton.disabled = true;
+      probeButton.textContent = "Probingâ€¦";
+      const output = $("adapterProbeOutput");
+      try {
+        const response = await fetch(`/devices/${encodeURIComponent(id)}/probe-adapters`, {method: "POST"});
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        output.textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.textContent = String(error);
+      } finally {
+        probeButton.disabled = false;
+        probeButton.textContent = "Probe adapters (read-only)";
+      }
+    });
+  }
+  const stateButton = $("readUpnpStateButton");
+  if (stateButton && hasUpnpAv) {
+    stateButton.addEventListener("click", async () => {
+      stateButton.disabled = true;
+      stateButton.textContent = "Reading...";
+      const output = $("upnpStateOutput");
+      try {
+        const response = await fetch(`/devices/${encodeURIComponent(id)}/adapters/upnp-av/state`);
+        if (!response.ok) throw new Error(await response.text());
+        output.textContent = JSON.stringify(await response.json(), null, 2);
+      } catch (error) {
+        output.textContent = String(error);
+      } finally {
+        stateButton.disabled = false;
+        stateButton.textContent = "Read UPnP AV state";
+      }
+    });
+  }
+  const planButton = $("planCommandButton");
+  if (planButton && hasUpnpAv) {
+    planButton.addEventListener("click", async () => {
+      const operation = $("planOperation").value;
+      const parameters = operation === "media.set_volume" ? {volume: Number($("planVolume").value)} : {};
+      const output = $("commandPlanOutput");
+      planButton.disabled = true;
+      planButton.textContent = "Planning...";
+      try {
+        const response = await fetch(`/devices/${encodeURIComponent(id)}/command-plan`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({operation, parameters}),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        output.textContent = JSON.stringify(await response.json(), null, 2);
+      } catch (error) {
+        output.textContent = String(error);
+      } finally {
+        planButton.disabled = false;
+        planButton.textContent = "Plan command";
+      }
+    });
+  }
+  els.dialog.showModal();
+}
+
+$("searchInput").addEventListener("input", (event) => {
+  state.search = event.target.value.trim().toLowerCase();
+  renderDevices();
+});
+
+document.querySelectorAll(".filter").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
+    button.classList.add("active");
+    state.filter = button.dataset.filter;
+    renderDevices();
+  });
+});
+
+els.scan.addEventListener("click", manualScan);
+$("closeDialog").addEventListener("click", () => els.dialog.close());
+$("copyJson").addEventListener("click", async () => {
+  if (!state.selected) return;
+  await navigator.clipboard.writeText(JSON.stringify(state.selected, null, 2));
+  $("copyJson").textContent = "Copied";
+  setTimeout(() => $("copyJson").textContent = "Copy JSON", 1200);
+});
+
+(async function init() {
+  try {
+    await refresh();
+    const response = await fetch("/events?limit=15");
+    if (response.ok) (await response.json()).forEach((event) => addActivity(event, false));
+  } catch (error) {
+    addActivity({type: "scan.loop_error", payload: {error: String(error)}, timestamp: new Date().toISOString()});
+  }
+  connectEvents();
+})();

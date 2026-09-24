@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import asyncio
+from collections import Counter, defaultdict
+from typing import Any
+from uuid import uuid4
+
+from .classification import classify_device
+from .models import DeviceRecord, DiscoverySource, Observation, ServiceObservation, utcnow
+from .persistence import SQLiteStore
+
+
+
+def _apply_classification(device: DeviceRecord) -> DeviceRecord:
+    if device.vendor and device.vendor.strip().isdigit():
+        device.vendor = None
+    result = classify_device(device)
+    device.category = result.category
+    device.category_confidence = result.confidence
+    device.category_evidence = list(result.evidence)
+    return device
+
+
+def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> DeviceRecord:
+    if not override:
+        device.metadata.pop("override", None)
+        return device
+    name = override.get("name")
+    if name:
+        device.metadata.setdefault("override", {})["name"] = str(name)
+    category = override.get("category")
+    if category:
+        device.category = str(category)
+        device.category_confidence = 1.0
+        device.category_evidence = ["user_confirmed_override"]
+    device_type = override.get("device_type")
+    if device_type:
+        device.device_type = str(device_type)
+    capabilities = override.get("capabilities") or set()
+    device.capabilities.update(str(value) for value in capabilities)
+    note = override.get("note")
+    if note:
+        device.metadata.setdefault("override", {})["note"] = str(note)
+    return device
+
+class DeviceRegistry:
+    """Device registry with conservative identity resolution and optional persistence."""
+
+    def __init__(self, store: SQLiteStore | None = None) -> None:
+        self._devices: dict[str, DeviceRecord] = {}
+        self._strong_index: dict[str, set[str]] = defaultdict(set)
+        self._ip_index: dict[str, set[str]] = defaultdict(set)
+        self._lock = asyncio.Lock()
+        self._store = store
+        self._overrides: dict[str, dict[str, Any]] = {}
+
+        if self._store is not None:
+            self._overrides = {
+                item["device_id"]: item
+                for item in self._store.device_overrides()
+                if item is not None
+            }
+            for device in self._store.load_devices():
+                _apply_classification(device)
+                _apply_override(device, self._overrides.get(device.id))
+                self._devices[device.id] = device
+                self._reindex(device)
+
+    @staticmethod
+    def _normalize(observation: Observation) -> Observation:
+        data = observation.model_copy(deep=True)
+        data.names = {value.strip() for value in data.names if value.strip()}
+        data.ip_addresses = {value.strip() for value in data.ip_addresses if value.strip()}
+        data.mac_addresses = {value.strip().lower() for value in data.mac_addresses if value.strip()}
+        data.ble_addresses = {value.strip().lower() for value in data.ble_addresses if value.strip()}
+        data.service_ids = {value.strip().lower() for value in data.service_ids if value.strip()}
+        return data
+
+    @staticmethod
+    def _strong_keys(observation: Observation) -> set[str]:
+        keys = {f"mac:{value}" for value in observation.mac_addresses}
+        random_ble = observation.source == DiscoverySource.BLE and observation.metadata.get("address_type") == "random"
+        if not random_ble:
+            keys.update(f"ble:{value}" for value in observation.ble_addresses)
+        keys.update(f"service:{value}" for value in observation.service_ids)
+        return keys
+
+    def _find_match(self, observation: Observation) -> str | None:
+        strong_candidates: set[str] = set()
+        for key in self._strong_keys(observation):
+            strong_candidates.update(self._strong_index.get(key, set()))
+        if len(strong_candidates) == 1:
+            return next(iter(strong_candidates))
+        if len(strong_candidates) > 1:
+            return None
+
+        ip_candidates: set[str] = set()
+        for ip in observation.ip_addresses:
+            ip_candidates.update(self._ip_index.get(ip, set()))
+        if len(ip_candidates) == 1:
+            return next(iter(ip_candidates))
+        return None
+
+    @staticmethod
+    def _service_key(service: ServiceObservation) -> tuple[str, str | None, str | None, int | None]:
+        return (service.service_type, service.name, service.host, service.port)
+
+    def _merge(self, device: DeviceRecord, observation: Observation) -> DeviceRecord:
+        device.last_seen = observation.observed_at
+        device.names.update(observation.names)
+        device.ip_addresses.update(observation.ip_addresses)
+        device.mac_addresses.update(observation.mac_addresses)
+        rotating_ble = observation.source == DiscoverySource.BLE and observation.metadata.get("address_type") == "random" and observation.service_ids
+        if rotating_ble:
+            device.ble_addresses = set(observation.ble_addresses)
+        else:
+            device.ble_addresses.update(observation.ble_addresses)
+        device.service_ids.update(observation.service_ids)
+        device.capabilities.update(observation.capabilities)
+        device.sources.add(observation.source)
+
+        if not device.vendor and observation.vendor:
+            device.vendor = observation.vendor
+        if not device.model and observation.model:
+            device.model = observation.model
+        if not device.device_type and observation.device_type:
+            device.device_type = observation.device_type
+
+        known_services = {self._service_key(item) for item in device.services}
+        for service in observation.services:
+            if self._service_key(service) not in known_services:
+                device.services.append(service)
+                known_services.add(self._service_key(service))
+
+        if observation.metadata:
+            source_key = observation.source.value
+            previous = dict(device.metadata.get(source_key, {}))
+            merged = dict(previous)
+            merged.update(observation.metadata)
+            if observation.source == DiscoverySource.SSDP:
+                locations = set(previous.get("locations", []))
+                location = observation.metadata.get("location")
+                if location:
+                    locations.add(str(location))
+                if locations:
+                    merged["locations"] = sorted(locations)
+                service_locations = dict(previous.get("service_locations", {}))
+                service_type = observation.metadata.get("st") or observation.metadata.get("nt")
+                if service_type and location:
+                    service_locations[str(service_type)] = str(location)
+                if service_locations:
+                    merged["service_locations"] = service_locations
+            device.metadata[source_key] = merged
+        return device
+
+    @staticmethod
+    def _confidence(device: DeviceRecord) -> float:
+        if device.service_ids:
+            return 0.95
+        if device.mac_addresses or device.ble_addresses:
+            return 0.90
+        if device.ip_addresses and len(device.sources) >= 2:
+            return 0.75
+        if device.ip_addresses:
+            return 0.60
+        return 0.40
+
+    def _reindex(self, device: DeviceRecord) -> None:
+        for mac in device.mac_addresses:
+            self._strong_index[f"mac:{mac}"].add(device.id)
+        for address in device.ble_addresses:
+            self._strong_index[f"ble:{address}"].add(device.id)
+        for service_id in device.service_ids:
+            self._strong_index[f"service:{service_id}"].add(device.id)
+        for ip in device.ip_addresses:
+            self._ip_index[ip].add(device.id)
+
+    def _rebuild_indexes(self) -> None:
+        self._strong_index.clear()
+        self._ip_index.clear()
+        for item in self._devices.values():
+            self._reindex(item)
+
+    async def ingest(self, observation: Observation) -> DeviceRecord:
+        observation = self._normalize(observation)
+        async with self._lock:
+            device_id = self._find_match(observation)
+            if device_id is None:
+                device = DeviceRecord(id=str(uuid4()), created_at=utcnow(), last_seen=observation.observed_at)
+                self._devices[device.id] = device
+            else:
+                device = self._devices[device_id]
+
+            self._merge(device, observation)
+            device.confidence = self._confidence(device)
+            _apply_classification(device)
+            _apply_override(device, self._overrides.get(device.id))
+            self._rebuild_indexes()
+            if self._store is not None:
+                self._store.save_ingest(device, observation)
+            return device.model_copy(deep=True)
+
+    async def ingest_many(self, observations: list[Observation]) -> list[DeviceRecord]:
+        results: list[DeviceRecord] = []
+        for observation in observations:
+            results.append(await self.ingest(observation))
+        return results
+
+    async def set_override(
+        self,
+        device_id: str,
+        *,
+        name: str | None = None,
+        category: str | None = None,
+        device_type: str | None = None,
+        capabilities: set[str] | None = None,
+        note: str | None = None,
+    ) -> DeviceRecord:
+        async with self._lock:
+            device = self._devices.get(device_id)
+            if device is None:
+                raise KeyError(device_id)
+            override = {
+                "device_id": device_id,
+                "name": name,
+                "category": category,
+                "device_type": device_type,
+                "capabilities": set(capabilities or set()),
+                "note": note,
+            }
+            self._overrides[device_id] = override
+            _apply_classification(device)
+            _apply_override(device, override)
+            if self._store is not None:
+                self._store.save_device_override(
+                    device_id, name=name, category=category, device_type=device_type,
+                    capabilities=set(capabilities or set()), note=note,
+                )
+            return device.model_copy(deep=True)
+
+    async def overrides(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return [dict(value) for value in self._overrides.values()]
+
+    async def list_devices(self) -> list[DeviceRecord]:
+        async with self._lock:
+            devices = [device.model_copy(deep=True) for device in self._devices.values()]
+        return sorted(devices, key=lambda item: item.display_name.lower())
+
+    async def clear(self) -> None:
+        async with self._lock:
+            self._devices.clear()
+            self._strong_index.clear()
+            self._ip_index.clear()
+            if self._store is not None:
+                self._store.clear()
+
+    async def stats(self) -> dict[str, int]:
+        async with self._lock:
+            devices = list(self._devices.values())
+        stats = {
+            "devices": len(devices),
+            "with_ip": sum(bool(item.ip_addresses) for item in devices),
+            "with_mac": sum(bool(item.mac_addresses) for item in devices),
+            "with_ble": sum(bool(item.ble_addresses) for item in devices),
+            "multi_source": sum(len(item.sources) > 1 for item in devices),
+        }
+        if self._store is not None:
+            stats["observations"] = self._store.observation_count()
+        return stats
+
+    async def category_counts(self) -> dict[str, int]:
+        async with self._lock:
+            counts = Counter(item.category for item in self._devices.values())
+        return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+    async def history(self, *, device_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        if self._store is None:
+            return []
+        async with self._lock:
+            return self._store.history(device_id=device_id, limit=limit)

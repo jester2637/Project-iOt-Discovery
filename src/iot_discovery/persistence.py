@@ -1,0 +1,300 @@
+﻿from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .models import DeviceRecord, Observation, utcnow
+
+
+SCHEMA_VERSION = 3
+
+
+class SQLiteStore:
+    """Small durable store for device state and discovery evidence."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = NORMAL")
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS schema_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS devices (
+                    id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    record_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS observations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    device_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    observation_json TEXT NOT NULL,
+                    FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+                );
+                """
+            )
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS identity_keys (
+                    identity_key TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    PRIMARY KEY(identity_key, device_id),
+                    FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_observations_device_time
+                    ON observations(device_id, observed_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_observations_source_time
+                    ON observations(source, observed_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_identity_key
+                    ON identity_keys(identity_key);
+                CREATE TABLE IF NOT EXISTS control_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    adapter_id TEXT,
+                    operation TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    detail_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_control_audit_time
+                    ON control_audit(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_control_audit_device
+                    ON control_audit(device_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS device_overrides (
+                    device_id TEXT PRIMARY KEY,
+                    name TEXT,
+                    category TEXT,
+                    device_type TEXT,
+                    capabilities_json TEXT NOT NULL DEFAULT '[]',
+                    note TEXT,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+                );
+                """
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
+                (str(SCHEMA_VERSION),),
+            )
+
+    @staticmethod
+    def _identity_rows(device: DeviceRecord) -> list[tuple[str, str]]:
+        rows = [(f"mac:{value}", "mac") for value in device.mac_addresses]
+        rows.extend((f"ble:{value}", "ble") for value in device.ble_addresses)
+        rows.extend((f"service:{value}", "service") for value in device.service_ids)
+        rows.extend((f"ip:{value}", "ip") for value in device.ip_addresses)
+        return rows
+
+    def load_devices(self) -> list[DeviceRecord]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT record_json FROM devices ORDER BY created_at"
+            ).fetchall()
+        return [DeviceRecord.model_validate_json(row["record_json"]) for row in rows]
+
+    def save_ingest(self, device: DeviceRecord, observation: Observation) -> None:
+        timestamp = observation.observed_at.isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO devices(id, created_at, last_seen, record_json)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    last_seen = excluded.last_seen,
+                    record_json = excluded.record_json
+                """,
+                (device.id, device.created_at.isoformat(), device.last_seen.isoformat(), device.model_dump_json()),
+            )
+            connection.execute(
+                """
+                INSERT INTO observations(device_id, source, observed_at, observation_json)
+                VALUES(?, ?, ?, ?)
+                """,
+                (device.id, observation.source.value, timestamp, observation.model_dump_json()),
+            )
+            for identity_key, kind in self._identity_rows(device):
+                connection.execute(
+                    """
+                    INSERT INTO identity_keys(identity_key, kind, device_id, first_seen, last_seen)
+                    VALUES(?, ?, ?, ?, ?)
+                    ON CONFLICT(identity_key, device_id) DO UPDATE SET
+                        last_seen = excluded.last_seen
+                    """,
+                    (identity_key, kind, device.id, timestamp, timestamp),
+                )
+
+    def clear(self) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM observations")
+            connection.execute("DELETE FROM identity_keys")
+            connection.execute("DELETE FROM devices")
+
+    def observation_count(self) -> int:
+        with self._connect() as connection:
+            row = connection.execute("SELECT COUNT(*) AS count FROM observations").fetchone()
+        return int(row["count"])
+
+    def history(self, *, device_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 1000))
+        with self._connect() as connection:
+            if device_id is None:
+                rows = connection.execute(
+                    """
+                    SELECT id, device_id, source, observed_at, observation_json
+                    FROM observations ORDER BY id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    """
+                    SELECT id, device_id, source, observed_at, observation_json
+                    FROM observations WHERE device_id = ? ORDER BY id DESC LIMIT ?
+                    """,
+                    (device_id, limit),
+                ).fetchall()
+
+        return [
+            {
+                "id": int(row["id"]),
+                "device_id": row["device_id"],
+                "source": row["source"],
+                "observed_at": row["observed_at"],
+                "observation": json.loads(row["observation_json"]),
+            }
+            for row in rows
+        ]
+
+
+
+    def save_control_audit(
+        self,
+        *,
+        device_id: str,
+        adapter_id: str | None,
+        operation: str,
+        outcome: str,
+        detail: dict[str, Any] | None = None,
+    ) -> int:
+        created_at = utcnow().isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO control_audit(
+                    created_at, device_id, adapter_id, operation, outcome, detail_json
+                ) VALUES(?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    created_at,
+                    device_id,
+                    adapter_id,
+                    operation,
+                    outcome,
+                    json.dumps(detail or {}, sort_keys=True),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def control_audit(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 1000))
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, created_at, device_id, adapter_id,
+                       operation, outcome, detail_json
+                FROM control_audit ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "created_at": row["created_at"],
+                "device_id": row["device_id"],
+                "adapter_id": row["adapter_id"],
+                "operation": row["operation"],
+                "outcome": row["outcome"],
+                "detail": json.loads(row["detail_json"]),
+            }
+            for row in rows
+        ]
+
+    def save_device_override(
+        self,
+        device_id: str,
+        *,
+        name: str | None = None,
+        category: str | None = None,
+        device_type: str | None = None,
+        capabilities: set[str] | None = None,
+        note: str | None = None,
+    ) -> None:
+        updated_at = utcnow().isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO device_overrides(
+                    device_id, name, category, device_type,
+                    capabilities_json, note, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    name=excluded.name,
+                    category=excluded.category,
+                    device_type=excluded.device_type,
+                    capabilities_json=excluded.capabilities_json,
+                    note=excluded.note,
+                    updated_at=excluded.updated_at
+                """,
+                (device_id, name, category, device_type,
+                 json.dumps(sorted(capabilities or set())), note, updated_at),
+            )
+
+    def load_device_override(self, device_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT device_id, name, category, device_type,
+                       capabilities_json, note, updated_at
+                FROM device_overrides WHERE device_id = ?
+                """,
+                (device_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "device_id": row["device_id"],
+            "name": row["name"],
+            "category": row["category"],
+            "device_type": row["device_type"],
+            "capabilities": set(json.loads(row["capabilities_json"])),
+            "note": row["note"],
+            "updated_at": row["updated_at"],
+        }
+
+    def device_overrides(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT device_id FROM device_overrides ORDER BY updated_at DESC"
+            ).fetchall()
+        return [self.load_device_override(row["device_id"]) for row in rows]

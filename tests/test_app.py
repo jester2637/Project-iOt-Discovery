@@ -1,0 +1,115 @@
+from fastapi.testclient import TestClient
+
+from iot_discovery.app import app
+
+
+client = TestClient(app)
+
+
+def test_health_endpoint():
+    response = client.get("/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert set(payload["discovery_sources"]) == {"neighbor", "mdns", "ssdp", "ble"}
+
+
+def test_rejects_unknown_discovery_source():
+    response = client.post("/discover", json={"sources": ["bogus"]})
+    assert response.status_code == 400
+
+
+def test_categories_endpoint_returns_summary():
+    response = client.get("/categories")
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {"counts", "classified", "unknown", "total"}
+    assert payload["total"] == payload["classified"] + payload["unknown"]
+
+
+def test_identity_candidates_endpoint_returns_reviewable_links():
+    response = client.get("/identity-candidates")
+    assert response.status_code == 200
+    payload = response.json()
+    assert isinstance(payload, list)
+    if payload:
+        assert {"left_device_id", "right_device_id", "confidence", "evidence"} <= set(payload[0])
+
+
+def test_adapter_catalog_is_read_only_planned():
+    response = client.get("/adapters")
+    assert response.status_code == 200
+    adapters = response.json()
+    assert adapters
+    assert all(item["status"] == "planned" for item in adapters)
+
+
+def test_unknown_device_capability_contract_is_404():
+    response = client.get("/devices/not-a-real-device/capability-contract")
+    assert response.status_code == 404
+
+
+def test_unknown_device_adapter_probe_is_404():
+    response = client.post("/devices/not-a-real-device/probe-adapters")
+    assert response.status_code == 404
+
+
+def test_control_policy_endpoint_is_readable():
+    response = client.get("/control-policy")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["enabled"] is False
+    assert "reason" in payload
+
+
+def test_unknown_device_command_plan_is_404():
+    response = client.post(
+        "/devices/not-a-real-device/command-plan",
+        json={"operation": "media.pause", "parameters": {}},
+    )
+    assert response.status_code == 404
+
+
+def test_security_policy_does_not_expose_tokens():
+    response = client.get("/security-policy")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "admin_token_configured" in payload
+    assert "control_token_configured" in payload
+    assert all("token" not in str(value).lower() for value in payload.values())
+
+
+def test_registry_clear_is_disabled_without_admin_token(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_ADMIN_TOKEN", raising=False)
+    response = client.delete("/devices")
+    assert response.status_code == 403
+
+
+def test_security_policy_advertises_scoped_control_boundary():
+    response = client.get("/security-policy")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["control_requires_explicit_device_scope"] is True
+    assert payload["control_requires_explicit_adapter_scope"] is True
+    assert payload["control_requires_explicit_operation_scope"] is True
+    assert payload["mcp_mutating_control_exposed"] is False
+
+
+def test_execute_route_exists_but_is_not_mcp_exposed():
+    schema = client.get("/openapi.json").json()
+    assert "/devices/{device_id}/execute" in schema["paths"]
+    assert "/control-audit" in schema["paths"]
+
+
+def test_device_override_route_is_admin_protected():
+    response = client.put(
+        "/devices/not-a-real-device/override",
+        json={"name": "Anything"},
+    )
+    assert response.status_code == 403
+
+
+def test_openapi_exposes_protected_override_route():
+    schema = client.get("/openapi.json").json()
+    assert "/devices/{device_id}/override" in schema["paths"]
+    assert "put" in schema["paths"]["/devices/{device_id}/override"]

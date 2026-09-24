@@ -1,0 +1,21 @@
+[Unit]
+Description=Project iOt Discovery appliance service
+After=network-online.target bluetooth.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iotuser
+Group=iotuser
+WorkingDirectory=/home/iotuser/project-iot-discovery
+Environment=PYTHONUNBUFFERED=1
+Environment=IOT_DISCOVERY_DATA_DIR=/home/iotuser/project-iot-discovery/data
+Environment=IOT_DISCOVERY_AUTO_SCAN=1
+Environment=IOT_DISCOVERY_SCAN_INTERVAL=60
+ExecStart=/home/iotuser/project-iot-discovery/.venv/bin/uvicorn iot_discovery.app:app --host 0.0.0.0 --port 8080
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

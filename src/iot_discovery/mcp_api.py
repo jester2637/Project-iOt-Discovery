@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+
+from . import __version__
+from .identity_links import find_identity_candidates
+from .capabilities import build_capability_contract
+from .adapter_probes import probe_device_adapters as run_adapter_probes
+from .upnp_runtime import read_upnp_av_state
+from .control_policy import current_control_policy
+from .commands import plan_device_command
+from .registry import DeviceRegistry
+
+Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
+
+
+def _device_summary(device: Any) -> dict[str, Any]:
+    return {
+        "id": device.id,
+        "name": device.display_name,
+        "vendor": device.vendor,
+        "model": device.model,
+        "device_type": device.device_type,
+        "category": device.category,
+        "category_confidence": device.category_confidence,
+        "category_evidence": list(device.category_evidence),
+        "ip_addresses": sorted(device.ip_addresses),
+        "mac_addresses": sorted(device.mac_addresses),
+        "ble_addresses": sorted(device.ble_addresses),
+        "sources": sorted(item.value for item in device.sources),
+        "capabilities": sorted(device.capabilities),
+        "confidence": device.confidence,
+        "last_seen": device.last_seen.isoformat(),
+    }
+
+
+def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPServer:
+    server = MCPServer(
+        name="project-iot-discovery",
+        title="Project iOt Discovery",
+        version=__version__,
+        instructions=(
+            "Read and discover devices from the local Project iOt Discovery registry. "
+            "This MCP surface does not expose device-control actions yet."
+        ),
+    )
+
+    @server.tool(description="Return summary statistics for the persistent device registry.")
+    async def registry_stats() -> dict[str, int]:
+        return await registry.stats()
+
+    @server.tool(description="Return device category counts from the persistent registry.")
+    async def category_stats() -> dict[str, object]:
+        counts = await registry.category_counts()
+        unknown = counts.get("unknown", 0)
+        total = sum(counts.values())
+        return {"counts": counts, "classified": total - unknown, "unknown": unknown, "total": total}
+
+    @server.tool(description="Return the current mutating-control policy. Writes are disabled by default.")
+    async def control_policy() -> dict[str, Any]:
+        return current_control_policy().model_dump(mode="json")
+
+    @server.tool(description="Search known devices by name, vendor, model, address, source, or capability.")
+    async def search_devices(query: str = "", limit: int = 50) -> list[dict[str, Any]]:
+        devices = await registry.list_devices()
+        needle = query.strip().lower()
+        matches: list[dict[str, Any]] = []
+        for device in devices:
+            summary = _device_summary(device)
+            haystack = " ".join(
+                str(value).lower()
+                for value in [summary, device.names, device.service_ids]
+            )
+            if needle and needle not in haystack:
+                continue
+            matches.append(summary)
+            if len(matches) >= max(1, min(limit, 200)):
+                break
+        return matches
+
+    @server.tool(description="Return evidence-backed candidate links between device identities without merging them.")
+    async def list_identity_candidates(
+        min_confidence: float = 0.65, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        if min_confidence < 0.5 or min_confidence > 1.0:
+            raise ValueError("min_confidence must be between 0.5 and 1.0")
+        devices = await registry.list_devices()
+        candidates = find_identity_candidates(
+            devices, min_confidence=min_confidence, limit=max(1, min(limit, 200))
+        )
+        return [item.model_dump(mode="json") for item in candidates]
+
+    @server.tool(description="Return the full normalized record for one device ID.")
+    async def get_device(device_id: str) -> dict[str, Any]:
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                payload = device.model_dump(mode="json")
+                payload["display_name"] = device.display_name
+                return payload
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Return the normalized capability contract and matched control adapters for one device. No control action is executed.")
+    async def get_device_capability_contract(device_id: str) -> dict[str, Any]:
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                return build_capability_contract(device).model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Plan a mutating device command without executing it. Returns adapter, protocol action, policy status, and blockers.")
+    async def plan_command(device_id: str, operation: str, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                return plan_device_command(device, operation, parameters or {}).model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Probe matched device adapters using read-only network requests. No device-control command is sent.")
+    async def probe_device_adapters(device_id: str, timeout: float = 3.0) -> list[dict[str, Any]]:
+        if timeout < 0.5 or timeout > 10:
+            raise ValueError("timeout must be between 0.5 and 10 seconds")
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                results = await run_adapter_probes(device, timeout=timeout)
+                return [item.model_dump(mode="json") for item in results]
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Read current UPnP AV volume, mute, and transport state using only allowlisted non-mutating SOAP actions.")
+    async def get_upnp_av_state(device_id: str, timeout: float = 3.0) -> dict[str, Any]:
+        if timeout < 0.5 or timeout > 10:
+            raise ValueError("timeout must be between 0.5 and 10 seconds")
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                state = await read_upnp_av_state(device, timeout=timeout)
+                return state.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Return recent discovery evidence for a device.")
+    async def get_device_observations(device_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        devices = {item.id for item in await registry.list_devices()}
+        if device_id not in devices:
+            raise ValueError(f"Unknown device_id: {device_id}")
+        return await registry.history(device_id=device_id, limit=max(1, min(limit, 100)))
+
+    @server.tool(description="Run a local discovery scan. This discovers devices but does not control them.")
+    async def scan_devices(
+        sources: list[str] | None = None,
+        timeout: float = 3.0,
+    ) -> dict[str, Any]:
+        selected = sources or ["ble", "mdns", "neighbor", "ssdp"]
+        if timeout < 0.5 or timeout > 15:
+            raise ValueError("timeout must be between 0.5 and 15 seconds")
+        result = await discoverer(selected, timeout, "mcp")
+        return {
+            "observations": result.get("observations", 0),
+            "persisted_observations": result.get("persisted_observations", 0),
+            "ephemeral_ble": result.get("ephemeral_ble", 0),
+            "device_count": result.get("device_count", 0),
+            "new_devices": result.get("new_devices", 0),
+            "by_source": result.get("by_source", {}),
+            "errors": result.get("errors", {}),
+        }
+
+    return server

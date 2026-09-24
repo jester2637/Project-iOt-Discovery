@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import __version__
+from .discovery import ble, mdns, neighbors, ssdp
+from .capabilities import adapter_catalog, build_capability_contract
+from .adapter_probes import probe_device_adapters
+from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
+from .control_policy import current_control_policy
+from .control_authorization import evaluate_control_authorization
+from .commands import plan_device_command
+from .auth import authorize
+from .events import EventBroker
+from .identity_links import find_identity_candidates
+from .models import DeviceRecord, Observation
+from .persistence import SQLiteStore
+from .registry import DeviceRegistry
+from .mcp_api import create_mcp_server
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = Path(os.environ.get("IOT_DISCOVERY_DATA_DIR", "data"))
+SCAN_INTERVAL = float(os.environ.get("IOT_DISCOVERY_SCAN_INTERVAL", "60"))
+AUTO_DISCOVERY = os.environ.get("IOT_DISCOVERY_AUTO_SCAN", "1") != "0"
+STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
+registry = DeviceRegistry(store=STORE)
+events = EventBroker()
+scan_lock = asyncio.Lock()
+
+
+class DiscoveryRequest(BaseModel):
+    sources: list[str] | None = None
+    timeout: float = Field(default=3.0, ge=0.5, le=15.0)
+
+
+class CommandPlanRequest(BaseModel):
+    operation: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeviceOverrideRequest(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    device_type: str | None = None
+    capabilities: set[str] = Field(default_factory=set)
+    note: str | None = None
+
+
+DISCOVERY_SOURCES = {"neighbor", "mdns", "ssdp", "ble"}
+
+
+async def _run_source(name: str, timeout: float) -> list[Observation]:
+    if name == "neighbor":
+        return await neighbors.scan()
+    if name == "mdns":
+        return await mdns.scan(timeout)
+    if name == "ssdp":
+        return await ssdp.scan(timeout)
+    if name == "ble":
+        return await ble.scan(timeout)
+    raise ValueError(f"unknown discovery source: {name}")
+
+
+async def _discover_internal(
+    selected: list[str], timeout: float, trigger: str,
+) -> dict[str, object]:
+    unknown = sorted(set(selected) - DISCOVERY_SOURCES)
+    if unknown:
+        raise ValueError(f"Unknown sources: {', '.join(unknown)}")
+
+    async with scan_lock:
+        await events.publish("scan.started", {"sources": selected, "trigger": trigger})
+        tasks = {
+            name: asyncio.create_task(_run_source(name, timeout))
+            for name in selected
+        }
+        counts: dict[str, int] = {}
+        errors: dict[str, str] = {}
+        all_observations: list[Observation] = []
+
+        for name, task in tasks.items():
+            try:
+                source_observations = await task
+                counts[name] = len(source_observations)
+                all_observations.extend(source_observations)
+                await events.publish(
+                    "scan.source_completed",
+                    {"source": name, "count": len(source_observations)},
+                )
+            except Exception as exc:
+                counts[name] = 0
+                errors[name] = f"{type(exc).__name__}: {exc}"
+                await events.publish(
+                    "scan.source_failed",
+                    {"source": name, "error": errors[name]},
+                )
+
+        ephemeral_ble = sum(1 for item in all_observations if item.source.value == "ble" and item.metadata.get("ephemeral"))
+        durable_observations = [item for item in all_observations if not item.metadata.get("ephemeral")]
+        before = await registry.stats()
+        await registry.ingest_many(durable_observations)
+        current_devices = await registry.list_devices()
+        after = await registry.stats()
+        result: dict[str, object] = {
+            "observations": sum(counts.values()),
+            "persisted_observations": len(durable_observations),
+            "ephemeral_ble": ephemeral_ble,
+            "by_source": counts,
+            "errors": errors,
+            "device_count": len(current_devices),
+            "new_devices": max(0, after.get("devices", 0) - before.get("devices", 0)),
+            "stats": after,
+            "devices": current_devices,
+        }
+        await events.publish(
+            "scan.completed",
+            {
+                "trigger": trigger,
+                "observations": result["observations"],
+                "persisted_observations": result["persisted_observations"],
+                "ephemeral_ble": result["ephemeral_ble"],
+                "device_count": result["device_count"],
+                "new_devices": result["new_devices"],
+                "by_source": counts,
+                "errors": errors,
+                "stats": after,
+            },
+        )
+        return result
+
+
+class RestartableMCPApp:
+    def __init__(self) -> None:
+        self.app: Any | None = None
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if self.app is not None:
+            await self.app(scope, receive, send)
+            return
+        if scope.get("type") == "http":
+            body = b'{"error":"MCP service is starting"}'
+            headers = [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ]
+            await send({"type": "http.response.start", "status": 503, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+        elif scope.get("type") == "websocket":
+            await send({"type": "websocket.close", "code": 1013})
+
+
+mcp_proxy = RestartableMCPApp()
+
+
+async def _auto_discovery_loop() -> None:
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await _discover_internal(sorted(DISCOVERY_SOURCES), 3.0, "automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish("scan.loop_error", {"error": f"{type(exc).__name__}: {exc}"})
+        await asyncio.sleep(SCAN_INTERVAL)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    mcp_server = create_mcp_server(registry, _discover_internal)
+    mcp_http_app = mcp_server.streamable_http_app(
+        streamable_http_path="/",
+        json_response=True,
+        stateless_http=True,
+        host="0.0.0.0",
+    )
+    mcp_proxy.app = mcp_http_app
+    try:
+        async with mcp_http_app.router.lifespan_context(mcp_http_app):
+            await events.publish(
+                "service.started",
+                {"version": __version__, "auto_discovery": AUTO_DISCOVERY, "scan_interval": SCAN_INTERVAL},
+            )
+            task: asyncio.Task[None] | None = None
+            if AUTO_DISCOVERY:
+                task = asyncio.create_task(_auto_discovery_loop())
+            try:
+                yield
+            finally:
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+                await events.publish("service.stopped", {"version": __version__})
+    finally:
+        mcp_proxy.app = None
+
+
+app = FastAPI(
+    title="Project iOt Discovery",
+    version=__version__,
+    description="Local-first universal device discovery and control plane",
+    lifespan=lifespan,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/mcp", mcp_proxy, name="mcp")
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/info")
+async def api_info() -> dict[str, object]:
+    return {"name": "Project iOt Discovery", "version": __version__, "docs": "/docs", "mcp": "/mcp/"}
+
+
+@app.get("/health")
+async def health() -> dict[str, object]:
+    return {
+        "status": "ok",
+        "version": __version__,
+        "hailo_device_present": Path("/dev/hailo0").exists(),
+        "persistence": "sqlite",
+        "discovery_sources": sorted(DISCOVERY_SOURCES),
+        "auto_discovery": AUTO_DISCOVERY,
+        "scan_interval_seconds": SCAN_INTERVAL,
+        "live_events": "/ws/events",
+        "mcp": "/mcp/",
+        "control_enabled": current_control_policy().enabled,
+    }
+
+
+@app.get("/devices", response_model=list[DeviceRecord])
+async def devices() -> list[DeviceRecord]:
+    return await registry.list_devices()
+
+
+@app.get("/devices/{device_id}", response_model=DeviceRecord)
+async def device(device_id: str) -> DeviceRecord:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            return item
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.put("/devices/{device_id}/override")
+async def set_device_override(
+    device_id: str,
+    request: DeviceOverrideRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    decision = authorize("admin", authorization)
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.reason)
+    try:
+        updated = await registry.set_override(
+            device_id,
+            name=request.name,
+            category=request.category,
+            device_type=request.device_type,
+            capabilities=set(request.capabilities),
+            note=request.note,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Device not found") from exc
+    return updated.model_dump(mode="json") | {"display_name": updated.display_name}
+
+
+@app.get("/stats")
+async def stats() -> dict[str, int]:
+    return await registry.stats()
+
+
+@app.get("/adapters")
+async def adapters() -> list[dict[str, object]]:
+    return adapter_catalog()
+
+
+@app.get("/control-policy")
+async def control_policy() -> dict[str, object]:
+    return current_control_policy().model_dump(mode="json")
+
+
+@app.get("/security-policy")
+async def security_policy() -> dict[str, object]:
+    admin = authorize("admin", None)
+    control = authorize("control", None)
+    return {
+        "admin_token_configured": admin.configured,
+        "control_token_configured": control.configured,
+        "admin_mutations_require_bearer": True,
+        "control_mutations_require_bearer": True,
+        "control_requires_explicit_device_scope": True,
+        "control_requires_explicit_adapter_scope": True,
+        "control_requires_explicit_operation_scope": True,
+        "mcp_mutating_control_exposed": False,
+    }
+
+
+@app.post("/devices/{device_id}/command-plan")
+async def command_plan(device_id: str, request: CommandPlanRequest) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            try:
+                plan = plan_device_command(item, request.operation, request.parameters)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return plan.model_dump(mode="json")
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.post("/devices/{device_id}/execute")
+async def execute_command(
+    device_id: str,
+    request: CommandPlanRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    target = None
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            target = item
+            break
+    if target is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    try:
+        plan = plan_device_command(target, request.operation, request.parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not plan.adapter_id:
+        raise HTTPException(status_code=400, detail="No control adapter matches this command")
+
+    decision = evaluate_control_authorization(
+        device_id,
+        plan.adapter_id,
+        request.operation,
+        authorization,
+    )
+    if not decision.allowed:
+        STORE.save_control_audit(
+            device_id=device_id,
+            adapter_id=plan.adapter_id,
+            operation=request.operation,
+            outcome="denied",
+            detail={"reasons": decision.reasons},
+        )
+        raise HTTPException(status_code=403, detail="; ".join(decision.reasons))
+
+    try:
+        if plan.adapter_id != "upnp-av":
+            raise HTTPException(status_code=501, detail="Adapter execution is not implemented")
+        result = await execute_upnp_av_command(
+            target,
+            request.operation,
+            request.parameters,
+            authorization=decision,
+        )
+        STORE.save_control_audit(
+            device_id=device_id,
+            adapter_id=plan.adapter_id,
+            operation=request.operation,
+            outcome="success" if result.executed else "failed",
+            detail={"action": result.action.model_dump(mode="json") if result.action else None},
+        )
+        return result.model_dump(mode="json")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        STORE.save_control_audit(
+            device_id=device_id,
+            adapter_id=plan.adapter_id,
+            operation=request.operation,
+            outcome="error",
+            detail={"error": f"{type(exc).__name__}: {exc}"},
+        )
+        raise HTTPException(status_code=502, detail="Control execution failed") from exc
+
+
+@app.get("/control-audit")
+async def control_audit(
+    limit: int = Query(default=100, ge=1, le=1000),
+    authorization: str | None = Header(default=None),
+) -> list[dict[str, Any]]:
+    decision = authorize("admin", authorization)
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.reason)
+    return STORE.control_audit(limit=limit)
+
+
+@app.get("/devices/{device_id}/capability-contract")
+async def device_capability_contract(device_id: str) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            return build_capability_contract(item).model_dump(mode="json")
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.post("/devices/{device_id}/probe-adapters")
+async def probe_adapters(
+    device_id: str, timeout: float = Query(default=3.0, ge=0.5, le=10.0)
+) -> list[dict[str, object]]:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            results = await probe_device_adapters(item, timeout=timeout)
+            return [result.model_dump(mode="json") for result in results]
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.get("/devices/{device_id}/adapters/upnp-av/state")
+async def upnp_av_state(
+    device_id: str, timeout: float = Query(default=3.0, ge=0.5, le=10.0)
+) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            state = await read_upnp_av_state(item, timeout=timeout)
+            return state.model_dump(mode="json")
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.get("/categories")
+async def categories() -> dict[str, object]:
+    counts = await registry.category_counts()
+    unknown = counts.get("unknown", 0)
+    total = sum(counts.values())
+    return {"counts": counts, "classified": total - unknown, "unknown": unknown, "total": total}
+
+
+@app.get("/identity-candidates")
+async def identity_candidates(
+    min_confidence: float = Query(default=0.65, ge=0.5, le=1.0),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    devices = await registry.list_devices()
+    candidates = find_identity_candidates(
+        devices, min_confidence=min_confidence, limit=limit
+    )
+    return [item.model_dump(mode="json") for item in candidates]
+
+
+@app.get("/observations")
+async def observations(
+    device_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+) -> list[dict[str, Any]]:
+    return await registry.history(device_id=device_id, limit=limit)
+
+
+@app.get("/devices/{device_id}/observations")
+async def device_observations(
+    device_id: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+) -> list[dict[str, Any]]:
+    return await registry.history(device_id=device_id, limit=limit)
+
+
+@app.get("/events")
+async def recent_events(
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    return await events.recent(limit)
+
+
+@app.delete("/devices")
+async def clear_devices(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    decision = authorize("admin", authorization)
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.reason)
+    await registry.clear()
+    await events.publish("registry.cleared", {})
+    return {"status": "cleared"}
+
+
+@app.post("/discover")
+async def discover(request: DiscoveryRequest) -> dict[str, object]:
+    selected = request.sources or sorted(DISCOVERY_SOURCES)
+    try:
+        return await _discover_internal(selected, request.timeout, "manual")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket) -> None:
+    await websocket.accept()
+    queue = await events.subscribe()
+    try:
+        await websocket.send_json(
+            {
+                "sequence": 0,
+                "type": "snapshot",
+                "payload": {
+                    "stats": await registry.stats(),
+                    "devices": [item.model_dump(mode="json") for item in await registry.list_devices()],
+                },
+            }
+        )
+        while True:
+            event = await queue.get()
+            await websocket.send_json(event)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await events.unsubscribe(queue)
