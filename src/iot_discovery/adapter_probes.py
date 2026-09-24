@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from enum import StrEnum
+import math
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 
 import httpx
+from kasa import Discover
 from pydantic import BaseModel, Field
 
 from .capabilities import build_capability_contract
@@ -125,12 +127,86 @@ async def probe_upnp_av(device: DeviceRecord, timeout: float = 3.0) -> AdapterPr
     )
 
 
+async def probe_kasa_local(device: DeviceRecord, timeout: float = 3.0) -> AdapterProbeResult:
+    ipv4 = sorted(value for value in device.ip_addresses if ":" not in value)
+    if not ipv4:
+        return AdapterProbeResult(
+            adapter_id="kasa-local",
+            status=ProbeStatus.UNAVAILABLE,
+            evidence=["missing:ipv4_address"],
+        )
+
+    expected_macs = {value.lower() for value in device.mac_addresses}
+    timeout_seconds = max(1, int(math.ceil(timeout)))
+    attempts: list[dict[str, object]] = []
+
+    for ip in ipv4:
+        kasa_device = None
+        try:
+            kasa_device = await Discover.discover_single(
+                ip, discovery_timeout=timeout_seconds, timeout=timeout_seconds
+            )
+            if kasa_device is None:
+                attempts.append({"endpoint": ip, "error": "no discovery response"})
+                continue
+
+            found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
+            if expected_macs and found_mac and found_mac not in expected_macs:
+                attempts.append({
+                    "endpoint": ip,
+                    "error": "discovery MAC did not match registry identity",
+                    "mac": found_mac,
+                })
+                continue
+
+            config = getattr(kasa_device, "config", None)
+            to_dict = getattr(config, "to_dict", None)
+            config_data = to_dict() if callable(to_dict) else {}
+            connection = config_data.get("connection_type", {}) if isinstance(config_data, dict) else {}
+            details = {
+                "model": getattr(kasa_device, "model", None),
+                "mac": found_mac or None,
+                "device_class": type(kasa_device).__name__,
+                "device_type": str(getattr(kasa_device, "device_type", "") or ""),
+                "connection_type": connection,
+                "state_query_attempted": False,
+            }
+            evidence = ["kasa:local_discovery_response"]
+            if found_mac and found_mac in expected_macs:
+                evidence.append("identity:mac_match")
+            return AdapterProbeResult(
+                adapter_id="kasa-local",
+                status=ProbeStatus.VERIFIED,
+                endpoint=ip,
+                evidence=evidence,
+                details=details,
+            )
+        except Exception as exc:
+            attempts.append({"endpoint": ip, "error": f"{type(exc).__name__}: {exc}"})
+        finally:
+            if kasa_device is not None:
+                try:
+                    await kasa_device.protocol.close()
+                except Exception:
+                    pass
+
+    return AdapterProbeResult(
+        adapter_id="kasa-local",
+        status=ProbeStatus.UNAVAILABLE,
+        evidence=["no_kasa_discovery_response"],
+        details={"probe_attempts": attempts},
+    )
+
+
 async def probe_device_adapters(device: DeviceRecord, timeout: float = 3.0) -> list[AdapterProbeResult]:
     contract = build_capability_contract(device)
     results: list[AdapterProbeResult] = []
     for adapter in contract.adapters:
         if adapter.id == "upnp-av":
             results.append(await probe_upnp_av(device, timeout=timeout))
+            continue
+        if adapter.id == "kasa-local":
+            results.append(await probe_kasa_local(device, timeout=timeout))
             continue
         results.append(
             AdapterProbeResult(

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .discovery import ble, mdns, neighbors, ssdp
+from .discovery import ble, kasa, mdns, neighbors, ssdp
 from .capabilities import adapter_catalog, build_capability_contract
 from .adapter_probes import probe_device_adapters
 from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
@@ -56,7 +56,7 @@ class DeviceOverrideRequest(BaseModel):
     note: str | None = None
 
 
-DISCOVERY_SOURCES = {"neighbor", "mdns", "ssdp", "ble"}
+DISCOVERY_SOURCES = {"neighbor", "mdns", "ssdp", "ble", "kasa"}
 
 
 async def _run_source(name: str, timeout: float) -> list[Observation]:
@@ -68,6 +68,8 @@ async def _run_source(name: str, timeout: float) -> list[Observation]:
         return await ssdp.scan(timeout)
     if name == "ble":
         return await ble.scan(timeout)
+    if name == "kasa":
+        return await kasa.scan(timeout)
     raise ValueError(f"unknown discovery source: {name}")
 
 
