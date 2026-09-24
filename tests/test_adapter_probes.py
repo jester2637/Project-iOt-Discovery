@@ -108,3 +108,25 @@ def test_kasa_probe_verifies_discovery_and_mac(monkeypatch):
     assert result.details["model"] == "HS200"
     assert result.details["state_query_attempted"] is False
     assert "identity:mac_match" in result.evidence
+
+
+def test_kasa_probe_fails_closed_on_missing_mac(monkeypatch):
+    class MissingMacKasaDevice(_FakeKasaDevice):
+        mac = None
+
+    async def fake_single(host, **kwargs):
+        return MissingMacKasaDevice()
+
+    monkeypatch.setattr(adapter_probes.Discover, "discover_single", fake_single)
+    device = DeviceRecord(
+        id="switch-2",
+        ip_addresses={"192.168.1.45"},
+        mac_addresses={"48:22:54:aa:bb:cc"},
+        category="smart_home",
+        device_type="smart_switch",
+        capabilities={"kasa.local"},
+    )
+    result = asyncio.run(probe_kasa_local(device, timeout=1.0))
+    assert result.status == ProbeStatus.UNAVAILABLE
+    assert result.endpoint is None
+    assert result.details["probe_attempts"][0]["mac"] is None

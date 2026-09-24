@@ -151,11 +151,11 @@ async def probe_kasa_local(device: DeviceRecord, timeout: float = 3.0) -> Adapte
                 continue
 
             found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
-            if expected_macs and found_mac and found_mac not in expected_macs:
+            if expected_macs and found_mac not in expected_macs:
                 attempts.append({
                     "endpoint": ip,
-                    "error": "discovery MAC did not match registry identity",
-                    "mac": found_mac,
+                    "error": "discovery MAC missing or did not match registry identity",
+                    "mac": found_mac or None,
                 })
                 continue
 
