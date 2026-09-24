@@ -266,6 +266,13 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
             raise _safe_library_failure(exc) from exc
         except OSError as exc:
             raise KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.") from exc
+        except Exception as exc:
+            raise KasaReadFailure(
+                "internal",
+                "unexpected_runtime_error",
+                "Kasa state read hit an unexpected runtime error.",
+                code=type(exc).__name__,
+            ) from exc
 
         return KasaState(
             device_id=device.id,
