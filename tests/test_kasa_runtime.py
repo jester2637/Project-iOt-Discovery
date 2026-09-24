@@ -70,3 +70,18 @@ def test_kasa_state_reads_only_after_authenticated_update(monkeypatch):
     assert state.is_on is True
     assert state.brightness == 42
     assert state.model == "HS220"
+
+
+def test_kasa_state_rejects_mismatched_identity_before_update(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    fake = FakeDevice()
+    fake.mac = "00:11:22:33:44:55"
+
+    async def fake_single(host, **kwargs):
+        return fake
+
+    monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
+    with pytest.raises(RuntimeError, match="identity verification failed"):
+        asyncio.run(read_kasa_state(_device(), timeout=1.0))
+    assert fake.updated is False
