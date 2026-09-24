@@ -54,11 +54,10 @@ def _credential_values() -> tuple[str, str, str]:
         password = _read_secret(Path(password_file)) if password_file else ""
         return username, password, "files"
 
-    return (
-        os.environ.get("IOT_DISCOVERY_KASA_USERNAME", ""),
-        os.environ.get("IOT_DISCOVERY_KASA_PASSWORD", ""),
-        "environment",
-    )
+    username = os.environ.get("IOT_DISCOVERY_KASA_USERNAME", "")
+    password = os.environ.get("IOT_DISCOVERY_KASA_PASSWORD", "")
+    source = "environment" if username or password else "none"
+    return username, password, source
 
 
 def current_kasa_credential_status() -> KasaCredentialStatus:
