@@ -248,3 +248,20 @@ def test_klap_v2_builder_uses_v2_transport():
         await device.protocol.close()
 
     asyncio.run(build_and_check())
+
+
+def test_unexpected_runtime_error_is_sanitized(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+
+    async def fake_verified(*args, **kwargs):
+        raise TypeError("raw-sensitive-context-must-not-leak")
+
+    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    with pytest.raises(KasaReadFailure) as excinfo:
+        asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
+    payload = excinfo.value.as_dict()
+    assert payload["category"] == "internal"
+    assert payload["reason"] == "unexpected_runtime_error"
+    assert payload["code"] == "TypeError"
+    assert "raw-sensitive-context-must-not-leak" not in str(payload)
