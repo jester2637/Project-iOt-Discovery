@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from iot_discovery import kasa_runtime
-from iot_discovery.kasa_runtime import KasaCredentialsNotConfigured, read_kasa_state
+from iot_discovery.kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, read_kasa_state
 from iot_discovery.models import DeviceRecord
 
 
@@ -82,8 +82,11 @@ def test_kasa_state_rejects_mismatched_identity_before_update(monkeypatch):
         return fake
 
     monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
-    with pytest.raises(RuntimeError, match="identity verification failed"):
+    with pytest.raises(KasaReadFailure) as excinfo:
         asyncio.run(read_kasa_state(_device(), timeout=1.0))
+    assert excinfo.value.category == "identity"
+    assert excinfo.value.reason == "identity_mismatch"
+    assert excinfo.value.as_dict()["message"] == "Kasa device identity did not match the registry record."
     assert fake.updated is False
 
 
@@ -144,3 +147,13 @@ def test_unconfigured_credentials_report_none_source(monkeypatch):
     status = kasa_runtime.current_kasa_credential_status()
     assert status.configured is False
     assert status.source == "none"
+
+
+def test_authentication_error_is_sanitized():
+    exc = kasa_runtime.AuthenticationError("raw-secret-material-must-not-leak")
+    failure = kasa_runtime._safe_library_failure(exc)
+    payload = failure.as_dict()
+    assert payload["category"] == "authentication"
+    assert payload["reason"] == "authentication_failed"
+    assert payload["message"] == "Kasa device authentication failed."
+    assert "raw-secret-material-must-not-leak" not in str(payload)

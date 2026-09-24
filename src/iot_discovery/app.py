@@ -16,7 +16,7 @@ from .discovery import ble, kasa, mdns, neighbors, ssdp
 from .capabilities import adapter_catalog, build_capability_contract
 from .adapter_probes import probe_device_adapters
 from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
-from .kasa_runtime import KasaCredentialsNotConfigured, current_kasa_credential_status, read_kasa_state
+from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
 from .control_policy import current_control_policy
 from .control_authorization import evaluate_control_authorization
 from .commands import plan_device_command
@@ -325,6 +325,8 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
             state = await read_kasa_state(item, timeout=timeout)
         except KasaCredentialsNotConfigured as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except KasaReadFailure as exc:
+            raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return state.model_dump(mode="json")

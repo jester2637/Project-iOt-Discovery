@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from kasa import Credentials, Discover
+from kasa.exceptions import AuthenticationError, KasaException, TimeoutError as KasaTimeoutError, UnsupportedDeviceError
 from pydantic import BaseModel
 
 from .models import DeviceRecord
@@ -13,6 +14,26 @@ from .models import DeviceRecord
 
 class KasaCredentialsNotConfigured(RuntimeError):
     pass
+
+
+class KasaReadFailure(RuntimeError):
+    def __init__(self, category: str, reason: str, message: str, *, code: str | None = None):
+        self.category = category
+        self.reason = reason
+        self.message = message
+        self.code = code
+        super().__init__(message)
+
+    def as_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "available": False,
+            "category": self.category,
+            "reason": self.reason,
+            "message": self.message,
+        }
+        if self.code:
+            payload["code"] = self.code
+        return payload
 
 
 class KasaCredentialStatus(BaseModel):
@@ -86,6 +107,25 @@ def _brightness_from_device(device: object) -> int | None:
     return int(value) if isinstance(value, (int, float)) else None
 
 
+def _safe_library_failure(exc: KasaException) -> KasaReadFailure:
+    error_code = getattr(exc, "error_code", None)
+    code = getattr(error_code, "name", None) if error_code is not None else None
+    if isinstance(exc, AuthenticationError):
+        return KasaReadFailure(
+            "authentication",
+            "authentication_failed",
+            "Kasa device authentication failed.",
+            code=code,
+        )
+    if isinstance(exc, KasaTimeoutError):
+        return KasaReadFailure("timeout", "device_timeout", "Kasa device state request timed out.", code=code)
+    if isinstance(exc, UnsupportedDeviceError):
+        return KasaReadFailure("unsupported_device", "unsupported_device", "Kasa device is not supported by this runtime.", code=code)
+    if "connection" in type(exc).__name__.lower():
+        return KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.", code=code)
+    return KasaReadFailure("protocol", "protocol_error", "Kasa protocol request failed.", code=code)
+
+
 async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
     credentials = _credentials_from_provider()
     if "kasa.local" not in device.capabilities:
@@ -99,18 +139,30 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
 
     kasa_device = None
     try:
-        kasa_device = await Discover.discover_single(
-            ipv4[0],
-            discovery_timeout=timeout_seconds,
-            timeout=timeout_seconds,
-            credentials=credentials,
-        )
-        if kasa_device is None:
-            raise RuntimeError("Kasa device did not respond")
-        found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
-        if expected_macs and (not found_mac or found_mac not in expected_macs):
-            raise RuntimeError("Kasa identity verification failed")
-        await kasa_device.update()
+        try:
+            kasa_device = await Discover.discover_single(
+                ipv4[0],
+                discovery_timeout=timeout_seconds,
+                timeout=timeout_seconds,
+                credentials=credentials,
+            )
+            if kasa_device is None:
+                raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
+            found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
+            if expected_macs and (not found_mac or found_mac not in expected_macs):
+                raise KasaReadFailure(
+                    "identity",
+                    "identity_mismatch",
+                    "Kasa device identity did not match the registry record.",
+                )
+            await kasa_device.update()
+        except KasaReadFailure:
+            raise
+        except KasaException as exc:
+            raise _safe_library_failure(exc) from exc
+        except OSError as exc:
+            raise KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.") from exc
+
         return KasaState(
             device_id=device.id,
             device_name=device.display_name,
