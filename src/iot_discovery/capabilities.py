@@ -221,7 +221,7 @@ def build_capability_contract(device: DeviceRecord) -> DeviceCapabilityContract:
         )
         operations = ["power.get", "power.set"]
         if "kasa.dimmer" in raw_caps:
-            operations.extend(["brightness.get", "brightness.set"])
+            operations.extend(["light.brightness.get", "light.set_brightness"])
         add_adapter(_adapter(
             "kasa-local", "Kasa local", "kasa", operations, evidence,
         ))
@@ -232,7 +232,7 @@ def build_capability_contract(device: DeviceRecord) -> DeviceCapabilityContract:
         if "kasa.dimmer" in raw_caps:
             add_potential(_potential_capability(
                 "light.brightness", "Brightness", "lighting", "kasa-local",
-                ["get", "set"], ["discovery:kasa.dimmer"], 0.98,
+                ["get", "set_brightness"], ["discovery:kasa.dimmer"], 0.98,
             ))
 
     if "homekit" in raw_caps:

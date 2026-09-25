@@ -71,5 +71,5 @@ def test_kasa_dimmer_adds_planned_brightness_capability():
     adapter = next(item for item in contract.adapters if item.id == "kasa-local")
     assert brightness.status == CapabilityStatus.PLANNED
     assert brightness.adapter_id == "kasa-local"
-    assert {"brightness.get", "brightness.set"} <= set(adapter.operations)
+    assert {"light.brightness.get", "light.set_brightness"} <= set(adapter.operations)
     assert contract.writable is False

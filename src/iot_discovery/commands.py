@@ -14,6 +14,8 @@ class CommandOperation(StrEnum):
     MEDIA_PLAY = "media.play"
     MEDIA_PAUSE = "media.pause"
     MEDIA_STOP = "media.stop"
+    POWER_SET = "power.set"
+    LIGHT_SET_BRIGHTNESS = "light.set_brightness"
 
 
 class CommandPlan(BaseModel):
@@ -53,6 +55,22 @@ def _normalize_parameters(operation: str, parameters: dict[str, Any]) -> dict[st
         CommandOperation.MEDIA_STOP,
     }:
         return {}
+    if operation == CommandOperation.POWER_SET:
+        raw = parameters.get("on", parameters.get("state"))
+        if not isinstance(raw, bool):
+            raise ValueError("power.set requires boolean on")
+        return {"on": raw}
+    if operation == CommandOperation.LIGHT_SET_BRIGHTNESS:
+        raw = parameters.get("brightness", parameters.get("level"))
+        if raw is None or isinstance(raw, bool):
+            raise ValueError("brightness must be an integer from 0 to 100")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("brightness must be an integer from 0 to 100") from exc
+        if value < 0 or value > 100:
+            raise ValueError("brightness must be between 0 and 100")
+        return {"brightness": value}
     raise ValueError(f"Unsupported command operation: {operation}")
 
 
@@ -82,6 +100,20 @@ def _upnp_plan(operation: str, parameters: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _kasa_plan(operation: str, parameters: dict[str, Any]) -> dict[str, Any]:
+    if operation == CommandOperation.POWER_SET:
+        return {
+            "method": "turn_on" if parameters["on"] else "turn_off",
+            "arguments": {},
+        }
+    if operation == CommandOperation.LIGHT_SET_BRIGHTNESS:
+        return {
+            "method": "set_brightness",
+            "arguments": {"brightness": parameters["brightness"]},
+        }
+    raise ValueError(f"Unsupported Kasa operation: {operation}")
+
+
 def plan_device_command(
     device: DeviceRecord,
     operation: str,
@@ -95,10 +127,24 @@ def plan_device_command(
     transport_details: dict[str, Any] = {}
     reasons: list[str] = []
 
-    if "media.upnp_renderer" in raw_caps:
+    media_operations = {
+        CommandOperation.MEDIA_SET_VOLUME,
+        CommandOperation.MEDIA_PLAY,
+        CommandOperation.MEDIA_PAUSE,
+        CommandOperation.MEDIA_STOP,
+    }
+    if operation in media_operations and "media.upnp_renderer" in raw_caps:
         adapter_id = "upnp-av"
         protocol = "upnp-av"
         transport_details = _upnp_plan(operation, normalized)
+    elif operation == CommandOperation.POWER_SET and {"kasa.local", "power.switch"} <= raw_caps:
+        adapter_id = "kasa-local"
+        protocol = "kasa"
+        transport_details = _kasa_plan(operation, normalized)
+    elif operation == CommandOperation.LIGHT_SET_BRIGHTNESS and {"kasa.local", "kasa.dimmer"} <= raw_caps:
+        adapter_id = "kasa-local"
+        protocol = "kasa"
+        transport_details = _kasa_plan(operation, normalized)
     else:
         reasons.append("No matched adapter supports this operation for the device.")
 
