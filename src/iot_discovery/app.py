@@ -41,6 +41,9 @@ from .control_execution import (
 )
 from .commands import plan_device_command
 from .control_readiness import assess_control_readiness
+from .control_sessions import (
+    build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
+)
 from .auth import authorize
 from .events import EventBroker
 from .identity_links import find_identity_candidates
@@ -600,6 +603,31 @@ async def command_plan(device_id: str, request: CommandPlanRequest) -> dict[str,
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return plan.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.get("/control-session-profiles")
+async def control_session_profiles() -> list[dict[str, object]]:
+    return safe_control_profile_catalog()
+
+
+@app.post("/control-session-profiles/{profile_id}/plan")
+async def plan_control_session(profile_id: str) -> dict[str, object]:
+    try:
+        profile = safe_control_profile(profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Safe-control profile device not found")
+    readiness = assess_control_readiness(
+        target, profile.operation, profile.target_parameters, await live_state.get(target.id),
+        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+    )
+    try:
+        session = build_safe_control_session(profile, target, readiness)
+        return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": True, "session": session.model_dump(mode="json"), "errors": []}
+    except ValueError as exc:
+        return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": False, "session": None, "errors": [str(exc)]}
 
 
 @app.post("/devices/{device_id}/control-readiness")

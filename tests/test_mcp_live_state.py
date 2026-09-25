@@ -28,3 +28,14 @@ def test_mcp_exposes_read_only_live_state_tools():
     assert "set_provider_state" not in names
     assert "issue_control_grant" not in names
     assert "execute_control_command" not in names
+
+
+def test_mcp_safe_control_session_surface_is_planning_only():
+    server = create_mcp_server(DeviceRegistry(), _discoverer, LiveStateStore())
+    tools = asyncio.run(server.list_tools())
+    names = {tool.name for tool in tools}
+    assert "control_session_profiles" in names
+    assert "plan_control_session" in names
+    assert "arm_control_session" not in names
+    assert "execute_control_session" not in names
+    assert "disarm_control_session" not in names

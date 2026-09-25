@@ -206,3 +206,57 @@ def test_openapi_exposes_read_only_control_readiness_route():
     path = "/devices/{device_id}/control-readiness"
     assert path in schema["paths"]
     assert "post" in schema["paths"][path]
+
+
+def test_safe_control_profile_catalog_is_read_only():
+    response = client.get("/control-session-profiles")
+    assert response.status_code == 200
+    rows = {item["profile_id"]: item for item in response.json()}
+    assert "office-power-roundtrip" in rows
+    assert rows["office-power-roundtrip"]["operation"] == "power.set"
+    assert rows["office-power-roundtrip"]["target_parameters"] == {"on": False}
+
+
+def test_openapi_exposes_only_read_only_safe_control_planning_surface():
+    schema = client.get("/openapi.json").json()
+    assert set(schema["paths"]["/control-session-profiles"]) == {"get"}
+    plan_path = "/control-session-profiles/{profile_id}/plan"
+    assert set(schema["paths"][plan_path]) == {"post"}
+    assert "/control-session-profiles/{profile_id}/arm" not in schema["paths"]
+    assert "/control-session-profiles/{profile_id}/execute" not in schema["paths"]
+
+
+def test_safe_control_plan_captures_fresh_recovery_baseline(monkeypatch):
+    import asyncio
+    from iot_discovery import app as app_module
+    from iot_discovery.control_sessions import safe_control_profile
+    from iot_discovery.live_state import LiveStateStore
+    from iot_discovery.models import DeviceRecord
+
+    profile = safe_control_profile("office-power-roundtrip")
+    device = DeviceRecord(
+        id=profile.device_id, names={"Office"},
+        ip_addresses={profile.expected_ip}, mac_addresses={profile.expected_mac},
+        capabilities={"kasa.local", "power.switch"}, model="HS200",
+        device_type="smart_switch", category="smart_home",
+    )
+    store = LiveStateStore()
+    asyncio.run(store.update(device.id, "kasa-local", {"power.on": True}, stale_after_seconds=300))
+    live = asyncio.run(store.get(device.id))
+
+    async def fake_list_devices():
+        return [device]
+
+    async def fake_live_state(device_id: str):
+        assert device_id == device.id
+        return live
+
+    monkeypatch.setattr(app_module.registry, "list_devices", fake_list_devices)
+    monkeypatch.setattr(app_module.live_state, "get", fake_live_state)
+    response = client.post(f"/control-session-profiles/{profile.profile_id}/plan")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["session_plannable"] is True
+    assert payload["session"]["baseline_parameters"] == {"on": True}
+    assert payload["session"]["target_parameters"] == {"on": False}
+    assert payload["readiness"]["global_control_enabled"] is False
