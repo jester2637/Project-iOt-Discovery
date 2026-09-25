@@ -151,6 +151,40 @@ function renderNormalizedLiveState(payload) {
     </div>`).join("")}</div>`;
 }
 
+function compactJson(value) {
+  return JSON.stringify(value ?? {});
+}
+
+function renderSafeControlPlan(payload) {
+  const readiness = payload?.readiness || {};
+  const session = payload?.session || null;
+  const plannable = payload?.session_plannable === true;
+  const activationReady = readiness.activation_ready === true;
+  const identityReady = readiness.identity_ready === true
+    && readiness.expected_ip_matches !== false
+    && readiness.expected_mac_matches !== false;
+  const blockers = readiness.blockers || [];
+  const recovery = session?.recovery_commands || [];
+  const allowed = session?.allowed_operations || [];
+  const errors = payload?.errors || [];
+  return `<div class="safe-control-plan">
+    <div class="safe-control-status-row">
+      <span class="control-badge ${plannable ? "ready" : "blocked"}">${plannable ? "Session plannable" : "Session blocked"}</span>
+      <span class="control-badge ${activationReady ? "ready" : "closed"}">${activationReady ? "Activation ready" : "Write gates closed"}</span>
+      <span class="control-badge ${identityReady ? "ready" : "blocked"}">${identityReady ? "Identity pinned" : "Identity issue"}</span>
+    </div>
+    ${session ? `<div class="safe-control-grid">
+      <div><span>Baseline to target</span><strong>${escapeHtml(liveStateValue(session.state_key, session.baseline_value))} to ${escapeHtml(liveStateValue(session.state_key, session.target_value))}</strong></div>
+      <div><span>Adapter</span><strong>${escapeHtml(session.adapter_id)}</strong></div>
+      <div><span>Allowed operations</span><strong>${escapeHtml(allowed.join(", ") || "None")}</strong></div>
+      <div><span>Baseline requirements</span><strong>${escapeHtml(compactJson(session.baseline_state))}</strong></div>
+    </div>
+    <div class="safe-control-recovery"><span>Recovery sequence</span>${recovery.map((item, index) => `<code>${index + 1}. ${escapeHtml(item.operation)} ${escapeHtml(compactJson(item.parameters))}</code>`).join("") || "<code>None</code>"}</div>` : ""}
+    ${blockers.length ? `<div class="control-blockers"><span>Current activation blockers</span>${blockers.map((item) => `<small>- ${escapeHtml(item)}</small>`).join("")}</div>` : ""}
+    ${errors.length ? `<div class="control-blockers"><span>Planning errors</span>${errors.map((item) => `<small>- ${escapeHtml(item)}</small>`).join("")}</div>` : ""}
+  </div>`;
+}
+
 function cacheLiveState(items) {
   state.liveState = Object.fromEntries((items || []).map((item) => [item.device_id, item]));
 }
@@ -351,19 +385,22 @@ async function showDevice(id) {
   let contract = null;
   let policy = null;
   let kasaCredentialStatus = null;
+  let controlProfiles = [];
   let normalizedLiveState = state.liveState[id] || null;
   try {
-    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse, liveStateResponse] = await Promise.all([
+    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse, liveStateResponse, controlProfilesResponse] = await Promise.all([
       fetch(`/devices/${encodeURIComponent(id)}/observations?limit=12`),
       fetch(`/devices/${encodeURIComponent(id)}/capability-contract`),
       fetch("/control-policy"),
       fetch("/kasa-credential-status"),
       fetch(`/devices/${encodeURIComponent(id)}/live-state`),
+      fetch("/control-session-profiles"),
     ]);
     if (historyResponse.ok) history = await historyResponse.json();
     if (contractResponse.ok) contract = await contractResponse.json();
     if (policyResponse.ok) policy = await policyResponse.json();
     if (kasaCredentialResponse.ok) kasaCredentialStatus = await kasaCredentialResponse.json();
+    if (controlProfilesResponse.ok) controlProfiles = await controlProfilesResponse.json();
     if (liveStateResponse.ok) {
       normalizedLiveState = await liveStateResponse.json();
       state.liveState[id] = normalizedLiveState;
@@ -396,6 +433,10 @@ async function showDevice(id) {
     : kasaReady
       ? `Configured via ${kasaCredentialStatus.source}`
       : "Credentials not configured";
+  const safeProfile = controlProfiles.find((profile) => profile.device_id === id) || null;
+  const safeControlSummary = safeProfile
+    ? `<div class="safe-control-intro"><strong>${escapeHtml(safeProfile.display_name)}</strong><span>${escapeHtml(safeProfile.operation)} ${escapeHtml(compactJson(safeProfile.target_parameters))}</span><small>Pinned: ${escapeHtml(safeProfile.expected_model || "model")}, ${escapeHtml(safeProfile.expected_ip || "IP")}, ${escapeHtml(safeProfile.expected_mac || "MAC")}</small><button id="planSafeControlButton" class="secondary">Plan safe-control session</button><div id="safeControlOutput" class="safe-control-output">Not planned</div></div>`
+    : '<span class="subtext">No reviewed safe-control profile is registered for this device.</span>';
   els.detail.innerHTML = `<div class="detail-grid">
     <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
     <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
@@ -413,6 +454,7 @@ async function showDevice(id) {
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
     <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
     <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation">${hasUpnpAv ? '<option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option>' : ''}${hasKasa ? '<option value="power.set">Set power</option>' : ''}${(device.capabilities || []).includes("kasa.dimmer") ? '<option value="light.set_brightness">Set brightness</option>' : ''}</select> <input id="planLevel" type="number" min="0" max="100" value="50" aria-label="Level"> <select id="planPower" aria-label="Power"><option value="true">On</option><option value="false">Off</option></select> <button id="planCommandButton" class="secondary" ${(hasUpnpAv || hasKasa) ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
+    <div class="detail-card detail-wide safe-control-card"><label>Safe control</label><div>${safeControlSummary}<p class="control-boundary">Browser planning only. Arming, control grants, physical execution, and credentials remain outside the dashboard.</p></div></div>
     <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
     <div class="detail-card detail-wide"><label>Recent evidence</label><pre>${escapeHtml(JSON.stringify(history.slice(0, 6), null, 2))}</pre></div>
@@ -471,6 +513,24 @@ async function showDevice(id) {
       } finally {
         kasaStateButton.disabled = false;
         kasaStateButton.textContent = "Read Kasa state";
+      }
+    });
+  }
+  const safeControlButton = $("planSafeControlButton");
+  if (safeControlButton && safeProfile) {
+    safeControlButton.addEventListener("click", async () => {
+      const output = $("safeControlOutput");
+      safeControlButton.disabled = true;
+      safeControlButton.textContent = "Planning...";
+      try {
+        const response = await fetch(`/control-session-profiles/${encodeURIComponent(safeProfile.profile_id)}/plan`, {method: "POST"});
+        if (!response.ok) throw new Error(await response.text());
+        output.innerHTML = renderSafeControlPlan(await response.json());
+      } catch (error) {
+        output.textContent = String(error);
+      } finally {
+        safeControlButton.disabled = false;
+        safeControlButton.textContent = "Plan safe-control session";
       }
     });
   }
