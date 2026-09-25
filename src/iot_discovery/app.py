@@ -12,8 +12,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .discovery import ble, kasa, mdns, neighbors, ssdp
 from .capabilities import build_capability_contract
+from .discovery_registry import (
+    discovery_source_catalog,
+    discovery_source_names,
+    run_discovery_source,
+)
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
@@ -91,21 +95,11 @@ class DeviceOverrideRequest(BaseModel):
     note: str | None = None
 
 
-DISCOVERY_SOURCES = {"neighbor", "mdns", "ssdp", "ble", "kasa"}
+DISCOVERY_SOURCES = set(discovery_source_names())
 
 
 async def _run_source(name: str, timeout: float) -> list[Observation]:
-    if name == "neighbor":
-        return await neighbors.scan()
-    if name == "mdns":
-        return await mdns.scan(timeout)
-    if name == "ssdp":
-        return await ssdp.scan(timeout)
-    if name == "ble":
-        return await ble.scan(timeout)
-    if name == "kasa":
-        return await kasa.scan(timeout)
-    raise ValueError(f"unknown discovery source: {name}")
+    return await run_discovery_source(name, timeout)
 
 
 async def _discover_internal(
@@ -473,6 +467,11 @@ async def stats() -> dict[str, int]:
 @app.get("/adapters")
 async def adapters() -> list[dict[str, object]]:
     return adapter_runtime_catalog()
+
+
+@app.get("/discovery-sources")
+async def discovery_sources() -> list[dict[str, object]]:
+    return discovery_source_catalog()
 
 
 @app.get("/control-policy")
