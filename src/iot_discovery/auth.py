@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import os
+from pathlib import Path
 
 from pydantic import BaseModel
 
@@ -30,6 +31,16 @@ def authorize(scope: str, authorization: str | None) -> AuthDecision:
     if env_name is None:
         raise ValueError(f"Unknown authorization scope: {scope}")
     secret = os.environ.get(env_name, "").strip()
+    if scope == "control":
+        credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
+        if credentials_dir:
+            credential_path = Path(credentials_dir) / "control_token"
+            try:
+                credential_secret = credential_path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                credential_secret = ""
+            if credential_secret:
+                secret = credential_secret
     if not secret:
         return AuthDecision(
             scope=scope,
