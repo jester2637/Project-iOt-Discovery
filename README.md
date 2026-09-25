@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 243 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 244 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -195,7 +195,7 @@ The long-lived control Bearer token no longer authorizes physical execution dire
 
 ### Provider-neutral control execution registry
 
-Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry contains `upnp-av` and `kasa-local`. Kasa execution supports only the allowlisted normalized operations `power.set` and `light.set_brightness`, re-verifies device identity before authenticated access, and remains disabled unless `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool, including implementation and enablement state. Unsupported or disabled execution attempts are fail-closed and auditable.
+Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry contains `upnp-av` and `kasa-local`. Kasa execution supports only the allowlisted normalized operations `power.set` and `light.set_brightness`, re-verifies device identity before authenticated access, and remains disabled unless `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`. For legacy KLAP-v2 Kasa dimmers, the authenticated compatibility runtime is constructed as `IotDimmer` from the verified `kasa.dimmer` capability, and brightness writes use python-kasa's supported `Module.Light.set_brightness` interface rather than a nonexistent top-level device method. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool, including implementation and enablement state. Unsupported or disabled execution attempts are fail-closed and auditable.
 
 Kasa write code is present and has been physically canary-validated on the Office HS200, but it remains disabled on the appliance outside an explicitly armed safe-control canary. A Kasa mutation requires the global control gate, the Kasa provider gate, explicit device/adapter/operation scopes, Bearer-authorized grant issuance, successful single-use grant consumption, and fresh policy validation in the dispatcher.
 

@@ -21,6 +21,21 @@ class FakeBrightness:
         self.value = value
 
 
+
+
+class FakeLight:
+    def __init__(self, device):
+        self.device = device
+
+    def has_feature(self, name):
+        return name == "brightness"
+
+    async def set_brightness(self, value, *, transition=None):
+        self.device.calls.append(("set_brightness", value))
+        self.device.features["brightness"].value = value
+        self.device.sys_info["brightness"] = value
+
+
 class FakeKasaDevice:
     mac = "48:22:54:aa:bb:cc"
     model = "HS220"
@@ -33,6 +48,7 @@ class FakeKasaDevice:
         self.protocol = FakeProtocol()
         self.calls = []
         self.updated = 0
+        self.modules = {kasa_runtime.Module.Light: FakeLight(self)}
 
     async def update(self):
         self.updated += 1
@@ -44,11 +60,6 @@ class FakeKasaDevice:
     async def turn_off(self):
         self.calls.append(("turn_off", None))
         self.is_on = False
-
-    async def set_brightness(self, value):
-        self.calls.append(("set_brightness", value))
-        self.features["brightness"].value = value
-        self.sys_info["brightness"] = value
 
 
 def kasa_device(*, dimmer=False):
