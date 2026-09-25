@@ -102,3 +102,22 @@ def test_enable_rolls_back_if_post_activation_is_not_clean(monkeypatch, tmp_path
     assert calls["restart"] == 2
     assert not canary.TOKEN_FILE.exists()
     assert not canary.DROPIN_FILE.exists()
+
+
+def test_wait_for_api_tolerates_transient_connection_refusal(monkeypatch):
+    calls = {"api": 0, "sleep": 0}
+
+    def fake_api(path):
+        assert path == "/health"
+        calls["api"] += 1
+        if calls["api"] < 3:
+            raise canary.error.URLError("connection refused")
+        return {"ok": True}
+
+    monkeypatch.setattr(canary, "_api", fake_api)
+    monkeypatch.setattr(
+        canary.time, "sleep",
+        lambda delay: calls.__setitem__("sleep", calls["sleep"] + 1),
+    )
+    canary._wait_for_api(timeout=1.0)
+    assert calls == {"api": 3, "sleep": 2}
