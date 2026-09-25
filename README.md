@@ -59,6 +59,7 @@ Key endpoints include:
 - `GET /devices/{device_id}/capability-contract`
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
+- `GET /live-state` and `GET /devices/{device_id}/live-state` (normalized cached state)
 - `POST /devices/{device_id}/command-plan` (dry-run only)
 - `GET /observations` and per-device observation history
 - `GET /events` and `WS /ws/events`
@@ -81,6 +82,10 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `plan_command`
 - `probe_device_adapters`
 - `get_upnp_av_state`
+- `kasa_credential_status`
+- `get_kasa_state`
+- `get_live_state`
+- `list_live_state`
 - `get_device_observations`
 - `scan_devices`
 
@@ -105,7 +110,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 132 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 144 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -114,6 +119,12 @@ Kasa discovery and adapter verification remain credential-free and read-only. Fo
 The appliance also pins `tzdata==2026.4` so legacy IANA timezone aliases returned by Kasa firmware (for example `US/Eastern` or `EST5EDT`) resolve consistently even on minimal Linux images that omit backward-compatibility links.
 
 When Kasa credentials are configured, the appliance performs a read-only authenticated metadata reconciliation every 15 minutes by default. The reconciliation refreshes the current Kasa alias/model into source metadata and seeds the normalized last-known state cache without storing raw Kasa payloads. Manual Project iOt Discovery name overrides remain authoritative; otherwise the current authenticated Kasa alias is preferred for display. Set `IOT_DISCOVERY_KASA_METADATA_RECONCILE=0` to disable this loop or `IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL` to change the interval (minimum 300 seconds).
+
+### Vendor-neutral command planning
+
+The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, but the Kasa adapter remains `adapter_implemented=false` and every Kasa plan remains `executable=false`. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
+
+This planning layer is intentionally separate from execution authorization. Even if future control policy scopes are configured for `kasa-local`, Project iOt Discovery still has no Kasa write executor in this milestone. Physical device mutation requires a separate deliberate implementation and security review.
 
 ### Vendor-neutral live state
 

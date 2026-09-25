@@ -412,7 +412,7 @@ async function showDevice(id) {
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
     <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
-    <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation"><option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option></select> <input id="planVolume" type="number" min="0" max="100" value="10" aria-label="Volume"> <button id="planCommandButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
+    <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation">${hasUpnpAv ? '<option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option>' : ''}${hasKasa ? '<option value="power.set">Set power</option>' : ''}${(device.capabilities || []).includes("kasa.dimmer") ? '<option value="light.set_brightness">Set brightness</option>' : ''}</select> <input id="planLevel" type="number" min="0" max="100" value="50" aria-label="Level"> <select id="planPower" aria-label="Power"><option value="true">On</option><option value="false">Off</option></select> <button id="planCommandButton" class="secondary" ${(hasUpnpAv || hasKasa) ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
     <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
     <div class="detail-card detail-wide"><label>Recent evidence</label><pre>${escapeHtml(JSON.stringify(history.slice(0, 6), null, 2))}</pre></div>
@@ -475,10 +475,13 @@ async function showDevice(id) {
     });
   }
   const planButton = $("planCommandButton");
-  if (planButton && hasUpnpAv) {
+  if (planButton && (hasUpnpAv || hasKasa)) {
     planButton.addEventListener("click", async () => {
       const operation = $("planOperation").value;
-      const parameters = operation === "media.set_volume" ? {volume: Number($("planVolume").value)} : {};
+      let parameters = {};
+      if (operation === "media.set_volume") parameters = {volume: Number($("planLevel").value)};
+      if (operation === "power.set") parameters = {on: $("planPower").value === "true"};
+      if (operation === "light.set_brightness") parameters = {brightness: Number($("planLevel").value)};
       const output = $("commandPlanOutput");
       planButton.disabled = true;
       planButton.textContent = "Planning...";
