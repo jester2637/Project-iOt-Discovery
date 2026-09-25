@@ -50,6 +50,7 @@ class KasaCredentialStatus(BaseModel):
 class KasaState(BaseModel):
     device_id: str
     device_name: str
+    alias: str | None = None
     model: str | None = None
     is_on: bool
     brightness: int | None = None
@@ -104,11 +105,26 @@ def _credentials_from_provider() -> Credentials:
 
 def _brightness_from_device(device: object) -> int | None:
     features = getattr(device, "features", {})
-    if not isinstance(features, dict):
+    if isinstance(features, dict):
+        feature = features.get("brightness")
+        value: Any = getattr(feature, "value", None) if feature is not None else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+
+    sys_info = getattr(device, "sys_info", {})
+    if isinstance(sys_info, dict):
+        value = sys_info.get("brightness")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+    return None
+
+
+def _alias_from_device(device: object) -> str | None:
+    value = getattr(device, "alias", None)
+    if not isinstance(value, str):
         return None
-    feature = features.get("brightness")
-    value: Any = getattr(feature, "value", None) if feature is not None else None
-    return int(value) if isinstance(value, (int, float)) else None
+    value = value.strip()
+    return value or None
 
 
 def _safe_library_failure(exc: KasaException) -> KasaReadFailure:
@@ -277,6 +293,7 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
         return KasaState(
             device_id=device.id,
             device_name=device.display_name,
+            alias=_alias_from_device(kasa_device),
             model=str(getattr(kasa_device, "model", "") or device.model or "") or None,
             is_on=bool(kasa_device.is_on),
             brightness=_brightness_from_device(kasa_device),
