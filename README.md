@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 209 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 210 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -169,7 +169,7 @@ A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endp
 
 ### Control canary readiness
 
-`POST /devices/{device_id}/control-readiness` and the read-only MCP `control_readiness` tool assess a normalized command intent without minting a grant or executing it. The assessment reports identity/address evidence, fresh normalized current state, desired state, whether a change is actually needed, planner/executor readiness, global and provider gate state, exact device/adapter/operation scope status, and whether the control token is configured.
+`POST /devices/{device_id}/control-readiness` and the read-only MCP `control_readiness` tool assess a normalized command intent without minting a grant or executing it. The assessment reports identity/address evidence, fresh normalized current state, desired state, whether a change is actually needed, planner/executor readiness, global and provider gate state, exact device/adapter/operation scope status, and whether the control token is configured. Optional `expected_ip` and `expected_mac` values bind a canary assessment to the operator-selected network identity and fail closed on mismatch.
 
 For operations with a normalized current-state field, stale or missing state blocks canary activation. A request that already matches the fresh current state is also not activation-ready because it would not produce an observable test. `activation_ready=true` means configuration prerequisites are satisfied to proceed to one-time grant issuance; an intent-bound single-use grant is still required before `/execute` can dispatch a physical mutation. The readiness path itself performs no device mutation and is safe to expose through MCP.
 

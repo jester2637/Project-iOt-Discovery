@@ -22,6 +22,10 @@ class ControlReadiness(BaseModel):
     ip_addresses: list[str] = Field(default_factory=list)
     mac_addresses: list[str] = Field(default_factory=list)
     identity_ready: bool = False
+    expected_ip: str | None = None
+    expected_ip_matches: bool | None = None
+    expected_mac: str | None = None
+    expected_mac_matches: bool | None = None
     state_key: str | None = None
     current_value: Any = None
     desired_value: Any = None
@@ -68,6 +72,9 @@ def assess_control_readiness(
     operation: str,
     parameters: dict[str, Any],
     live: DeviceLiveState,
+    *,
+    expected_ip: str | None = None,
+    expected_mac: str | None = None,
 ) -> ControlReadiness:
     plan = plan_device_command(device, operation, parameters)
     policy = current_control_policy()
@@ -76,6 +83,8 @@ def assess_control_readiness(
     field = live.fields.get(state_key) if state_key else None
 
     identity_ready = _identity_ready(device, plan.adapter_id)
+    ip_match = None if expected_ip is None else expected_ip in device.ip_addresses
+    mac_match = None if expected_mac is None else expected_mac.lower() in {value.lower() for value in device.mac_addresses}
     executor_implemented = has_control_executor(plan.adapter_id)
     executor_enabled = control_executor_enabled(plan.adapter_id)
     device_scope_allowed = device.id in policy.allowed_devices
@@ -90,6 +99,10 @@ def assess_control_readiness(
         blockers.append("No control adapter matches this command intent.")
     if not identity_ready:
         blockers.append("Device identity/address evidence is insufficient for safe control.")
+    if ip_match is False:
+        blockers.append(f"Expected canary IP is not present on this device: {expected_ip}")
+    if mac_match is False:
+        blockers.append(f"Expected canary MAC is not present on this device: {expected_mac}")
     if state_key and field is None:
         blockers.append(f"Required current-state field is unavailable: {state_key}")
     elif state_key and not state_fresh:
@@ -124,6 +137,10 @@ def assess_control_readiness(
         ip_addresses=sorted(device.ip_addresses),
         mac_addresses=sorted(device.mac_addresses),
         identity_ready=identity_ready,
+        expected_ip=expected_ip,
+        expected_ip_matches=ip_match,
+        expected_mac=expected_mac,
+        expected_mac_matches=mac_match,
         state_key=state_key,
         current_value=field.value if field else None,
         desired_value=desired,

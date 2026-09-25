@@ -98,3 +98,21 @@ def test_missing_kasa_identity_evidence_blocks_activation(monkeypatch):
     assert result.identity_ready is False
     assert result.activation_ready is False
     assert any("identity/address" in item for item in result.blockers)
+
+
+def test_expected_canary_ip_is_bound_fail_closed(monkeypatch):
+    enable_full_canary_chain(monkeypatch)
+    live = asyncio.run(live_power(True))
+    good = assess_control_readiness(
+        office_switch(), "power.set", {"on": False}, live,
+        expected_ip="192.168.99.107",
+    )
+    assert good.expected_ip_matches is True
+    assert good.activation_ready is True
+    bad = assess_control_readiness(
+        office_switch(), "power.set", {"on": False}, live,
+        expected_ip="192.168.99.250",
+    )
+    assert bad.expected_ip_matches is False
+    assert bad.activation_ready is False
+    assert any("Expected canary IP" in item for item in bad.blockers)

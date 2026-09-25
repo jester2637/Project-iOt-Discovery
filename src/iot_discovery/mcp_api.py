@@ -157,12 +157,14 @@ def create_mcp_server(
 
     @server.tool(description="Assess control readiness for one normalized command without minting a grant or executing it.")
     async def control_readiness(
-        device_id: str, operation: str, parameters: dict[str, Any] | None = None
+        device_id: str, operation: str, parameters: dict[str, Any] | None = None,
+        expected_ip: str | None = None, expected_mac: str | None = None
     ) -> dict[str, Any]:
         for device in await registry.list_devices():
             if device.id == device_id:
                 result = assess_control_readiness(
-                    device, operation, parameters or {}, await state_store.get(device_id)
+                    device, operation, parameters or {}, await state_store.get(device_id),
+                    expected_ip=expected_ip, expected_mac=expected_mac,
                 )
                 return result.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
