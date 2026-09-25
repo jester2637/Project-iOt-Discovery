@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -45,6 +45,10 @@ from .control_sessions import (
     build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
 )
 from .auth import authorize
+from .operator_sessions import (
+    COOKIE_NAME as OPERATOR_COOKIE_NAME, CSRF_HEADER as OPERATOR_CSRF_HEADER,
+    OperatorSessionError, OperatorSessionManager, current_operator_session_policy,
+)
 from .events import EventBroker
 from .identity_links import find_identity_candidates
 from .models import DeviceRecord, Observation
@@ -67,6 +71,7 @@ registry = DeviceRegistry(store=STORE)
 events = EventBroker()
 live_state = LiveStateStore(STORE)
 control_grants = ControlGrantStore()
+operator_sessions = OperatorSessionManager()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 
@@ -99,6 +104,10 @@ class CommandPlanRequest(BaseModel):
 class ControlReadinessRequest(CommandPlanRequest):
     expected_ip: str | None = None
     expected_mac: str | None = None
+
+
+class OperatorPairRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
 
 
 class DeviceOverrideRequest(BaseModel):
@@ -332,6 +341,7 @@ async def _kasa_live_state_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    operator_sessions.clear()
     mcp_server = create_mcp_server(registry, _discover_internal, live_state)
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -372,6 +382,7 @@ async def lifespan(_: FastAPI):
                         await task
                 await events.publish("service.stopped", {"version": __version__})
     finally:
+        operator_sessions.clear()
         mcp_proxy.app = None
 
 
@@ -512,6 +523,7 @@ async def control_executors() -> list[dict[str, object]]:
 async def security_policy() -> dict[str, object]:
     admin = authorize("admin", None)
     control = authorize("control", None)
+    operator_policy = current_operator_session_policy()
     return {
         "admin_token_configured": admin.configured,
         "control_token_configured": control.configured,
@@ -523,7 +535,67 @@ async def security_policy() -> dict[str, object]:
         "control_requires_explicit_adapter_scope": True,
         "control_requires_explicit_operation_scope": True,
         "mcp_mutating_control_exposed": False,
+        "operator_sessions_enabled": operator_policy.enabled,
+        "operator_session_ttl_seconds": operator_policy.ttl_seconds,
+        "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
+        "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
+        "dashboard_mutating_control_exposed": False,
     }
+
+
+@app.post("/operator/pair")
+async def operator_pair(request: Request, response: Response, payload: OperatorPairRequest) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    client_host = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    try:
+        issued = operator_sessions.consume_pairing_token(
+            payload.token, scheme=request.url.scheme, client_host=client_host, user_agent=user_agent
+        )
+    except OperatorSessionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    policy = current_operator_session_policy()
+    response.set_cookie(
+        key=OPERATOR_COOKIE_NAME, value=issued.cookie_value,
+        max_age=policy.ttl_seconds, httponly=True, samesite="strict",
+        secure=request.url.scheme == "https", path="/",
+    )
+    return {
+        "authenticated": True,
+        "expires_at": issued.expires_at,
+        "csrf_token": issued.csrf_token,
+        "csrf_header": OPERATOR_CSRF_HEADER,
+    }
+
+
+@app.get("/operator/session")
+async def operator_session_status(request: Request, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    client_host = request.client.host if request.client else None
+    status = operator_sessions.verify(
+        request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
+        client_host=client_host, user_agent=request.headers.get("user-agent"),
+    )
+    return status.model_dump(mode="json")
+
+
+@app.post("/operator/logout")
+async def operator_logout(
+    request: Request, response: Response,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    cookie_value = request.cookies.get(OPERATOR_COOKIE_NAME)
+    client_host = request.client.host if request.client else None
+    status = operator_sessions.verify(
+        cookie_value, scheme=request.url.scheme, client_host=client_host,
+        user_agent=request.headers.get("user-agent"), csrf_token=csrf_token, require_csrf=True,
+    )
+    if not status.authenticated:
+        raise HTTPException(status_code=403, detail=status.reason)
+    operator_sessions.revoke(cookie_value)
+    response.delete_cookie(OPERATOR_COOKIE_NAME, path="/")
+    return {"authenticated": False}
 
 
 @app.get("/state-providers")

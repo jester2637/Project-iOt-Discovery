@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 251 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 264 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -186,6 +186,12 @@ Session planning fails closed on identity mismatch, stale/missing state, provide
 Profiles may also declare fresh baseline-state requirements that must match before a canary is armed and be restored during recovery. They are not assumed to remain unchanged while the target mutation is in progress. The Laundry Room KS230 brightness profile is pinned to device ID `2c568630-b1a6-4efb-9b57-15aa91ee4065`, `192.168.99.6`, `9c:a2:f4:b7:30:be`, targets 50% brightness, captures the current brightness as its recovery value, and requires `power.on=false` at baseline and after recovery.
 
 The root-only local CLI `scripts/safe_control_canary.py` can arm only a code-registered profile. It forces a fresh provider read, writes a root-owned session manifest and random control-token credential, opens only the exact session device/adapter/operation scopes needed for both target and recovery, validates the effective policy after restart, and rolls back partial or failed activation. `scripts/safe_control_roundtrip.py` consumes that manifest, uses a separate single-use grant for every target/recovery command, tolerates transient post-write read failures while continuing all recovery commands, and disarms only after the captured baseline state is restored. Baseline requirements are preconditions/recovery targets rather than invariants during a mutation. Neither helper is exposed through REST or MCP.
+
+### Dashboard operator sessions
+
+A separate operator-session foundation exists for future authenticated dashboard control. It is disabled by default with `IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=0`. Pairing uses a locally generated, short-lived, single-use random token whose digest is stored in the runtime pairing file. A successful pair issues only an opaque HttpOnly, SameSite=Strict session cookie plus a CSRF token; the browser never receives the long-lived control Bearer credential. Non-loopback pairing requires HTTPS, sessions are client-bound and expire by default after 15 minutes, and all sessions are cleared whenever the service restarts. The operator session is not accepted by any physical control route at this milestone.
+
+The local helper `scripts/operator_pair.py` creates a pairing ticket only when operator sessions have been explicitly enabled. The appliance unit reserves `/run/iot-discovery` as a private runtime directory for ephemeral tickets.
 
 ### Intent-bound control grants
 

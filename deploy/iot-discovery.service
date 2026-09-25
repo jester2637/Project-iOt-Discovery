@@ -7,6 +7,8 @@ Wants=network-online.target
 Type=simple
 User=iotuser
 Group=iotuser
+RuntimeDirectory=iot-discovery
+RuntimeDirectoryMode=0700
 WorkingDirectory=/home/iotuser/project-iot-discovery
 Environment=PYTHONUNBUFFERED=1
 Environment=IOT_DISCOVERY_DATA_DIR=/home/iotuser/project-iot-discovery/data
