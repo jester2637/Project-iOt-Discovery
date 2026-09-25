@@ -174,15 +174,18 @@ def _dropin_text(session: dict, executor: dict) -> str:
     device_id = str(session["device_id"])
     adapter_id = str(session["adapter_id"])
     operation = str(session["operation"])
+    operations = sorted(str(value) for value in (session.get("allowed_operations") or [operation]))
     for label, value in (("device", device_id), ("adapter", adapter_id), ("operation", operation)):
         _assert_safe_value(label, value)
+    for value in operations:
+        _assert_safe_value("allowed operation", value)
     lines = [
         MARKER,
         "[Service]",
         f"LoadCredential=control_token:{TOKEN_FILE}",
         "Environment=IOT_DISCOVERY_CONTROL_ENABLED=1",
         f"Environment=IOT_DISCOVERY_CONTROL_ADAPTERS={adapter_id}",
-        f"Environment=IOT_DISCOVERY_CONTROL_OPERATIONS={operation}",
+        f"Environment=IOT_DISCOVERY_CONTROL_OPERATIONS={','.join(operations)}",
         f"Environment=IOT_DISCOVERY_CONTROL_DEVICES={device_id}",
     ]
     enable_env = executor.get("enable_env")
@@ -228,13 +231,14 @@ def _validate_post_activation(profile_id: str, expected_session: dict) -> None:
     if readiness.get("activation_ready") is not True or readiness.get("blockers"):
         raise RuntimeError("Post-activation readiness did not become clean.")
     for key in ("device_id", "adapter_id", "operation", "target_parameters",
-                "baseline_parameters", "state_key", "guard_state"):
+                "baseline_parameters", "state_key", "baseline_state",
+                "recovery_commands", "allowed_operations"):
         if session.get(key) != expected_session.get(key):
             raise RuntimeError(f"Post-activation session changed unexpectedly: {key}")
     policy = _api("/control-policy")
     expected = {"allowed_devices": {session["device_id"]},
                 "allowed_adapters": {session["adapter_id"]},
-                "allowed_operations": {session["operation"]}}
+                "allowed_operations": set(session.get("allowed_operations") or [session["operation"]])}
     if policy.get("enabled") is not True:
         raise RuntimeError("Effective control policy is not enabled after arming.")
     for key, wanted in expected.items():
@@ -288,7 +292,8 @@ def enable(profile_id: str) -> None:
     print(f"Device: {session['device_name']} / {session['device_id']}")
     print(f"Operation: {session['operation']}")
     print(f"Baseline: {session['baseline_parameters']} -> Target: {session['target_parameters']}")
-    print(f"Guard state: {session.get('guard_state') or {}}")
+    print(f"Baseline state: {session.get('baseline_state') or {}}")
+    print(f"Recovery commands: {session.get('recovery_commands') or []}")
 
 
 def status() -> None:

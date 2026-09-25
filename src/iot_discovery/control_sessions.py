@@ -27,6 +27,11 @@ class SafeControlProfile(BaseModel):
     required_state: dict[str, Any] = Field(default_factory=dict)
 
 
+class SafeControlCommand(BaseModel):
+    operation: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
 class SafeControlSession(BaseModel):
     session_id: str
     profile_id: str
@@ -41,7 +46,9 @@ class SafeControlSession(BaseModel):
     state_key: str
     baseline_value: Any
     target_value: Any
-    guard_state: dict[str, Any] = Field(default_factory=dict)
+    baseline_state: dict[str, Any] = Field(default_factory=dict)
+    recovery_commands: list[SafeControlCommand] = Field(default_factory=list)
+    allowed_operations: set[str] = Field(default_factory=set)
     expected_ip: str | None = None
     expected_mac: str | None = None
     expected_model: str | None = None
@@ -103,6 +110,16 @@ def state_parameters(operation: str, value: Any) -> dict[str, Any]:
     )
 
 
+def state_command(state_key: str, value: Any) -> SafeControlCommand:
+    if state_key == "power.on" and isinstance(value, bool):
+        return SafeControlCommand(operation="power.set", parameters={"on": value})
+    if state_key == "light.brightness" and type(value) is int and 0 <= value <= 100:
+        return SafeControlCommand(operation="light.set_brightness", parameters={"brightness": value})
+    if state_key == "media.volume" and type(value) is int and 0 <= value <= 100:
+        return SafeControlCommand(operation="media.set_volume", parameters={"volume": value})
+    raise ValueError(f"Cannot construct a recovery command for state {state_key}={value!r}")
+
+
 def validate_profile_identity(profile: SafeControlProfile, device: DeviceRecord) -> None:
     if device.id != profile.device_id:
         raise ValueError("Safe-control profile is bound to a different device ID.")
@@ -146,16 +163,28 @@ def build_safe_control_session(
     if readiness.change_needed is not True:
         raise ValueError("Safe-control target must differ from the fresh baseline state.")
 
-    guard_state: dict[str, Any] = {}
+    baseline_state: dict[str, Any] = {}
     for key, expected in profile.required_state.items():
         field = live.fields.get(key)
         if field is None or not field.fresh:
-            raise ValueError(f"Required guard state is missing or stale: {key}")
+            raise ValueError(f"Required baseline state is missing or stale: {key}")
         if field.value != expected:
-            raise ValueError(f"Required guard state mismatch for {key}: expected {expected!r}, got {field.value!r}")
-        guard_state[key] = field.value
+            raise ValueError(f"Required baseline state mismatch for {key}: expected {expected!r}, got {field.value!r}")
+        baseline_state[key] = field.value
 
     baseline_parameters = state_parameters(profile.operation, readiness.current_value)
+    recovery_commands = [
+        SafeControlCommand(operation=profile.operation, parameters=baseline_parameters)
+    ]
+    for key, value in baseline_state.items():
+        command = state_command(key, value)
+        if command not in recovery_commands:
+            recovery_commands.append(command)
+    for command in recovery_commands:
+        recovery_plan = plan_device_command(device, command.operation, command.parameters)
+        if recovery_plan.adapter_id != profile.adapter_id:
+            raise ValueError(f"Recovery operation is not handled by {profile.adapter_id}: {command.operation}")
+    allowed_operations = {profile.operation, *(command.operation for command in recovery_commands)}
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return SafeControlSession(
         session_id=f"{profile.profile_id}:{device.id}",
@@ -171,7 +200,9 @@ def build_safe_control_session(
         state_key=readiness.state_key,
         baseline_value=readiness.current_value,
         target_value=readiness.desired_value,
-        guard_state=guard_state,
+        baseline_state=baseline_state,
+        recovery_commands=recovery_commands,
+        allowed_operations=allowed_operations,
         expected_ip=profile.expected_ip,
         expected_mac=profile.expected_mac,
         expected_model=profile.expected_model,
@@ -194,8 +225,10 @@ def validate_session_against_profile(
         raise ValueError("Session state provider does not match the requested profile.")
     if session.target_parameters != profile.target_parameters:
         raise ValueError("Session target parameters do not match the requested profile.")
-    if session.guard_state != profile.required_state:
-        raise ValueError("Session guard state does not match the requested profile.")
+    if session.baseline_state != profile.required_state:
+        raise ValueError("Session baseline state does not match the requested profile.")
+    if profile.operation not in session.allowed_operations:
+        raise ValueError("Session does not allow the profile target operation.")
     if session.expected_model != profile.expected_model:
         raise ValueError("Session model binding does not match the requested profile.")
     if session.expected_ip != profile.expected_ip or session.expected_mac != profile.expected_mac:
@@ -206,5 +239,5 @@ def expected_policy_scope(session: SafeControlSession) -> dict[str, set[str]]:
     return {
         "devices": {session.device_id},
         "adapters": {session.adapter_id},
-        "operations": {session.operation},
+        "operations": set(session.allowed_operations or {session.operation}),
     }

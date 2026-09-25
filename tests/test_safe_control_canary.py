@@ -20,7 +20,12 @@ def laundry_session():
         "state_key": "light.brightness",
         "baseline_value": 72,
         "target_value": 50,
-        "guard_state": {"power.on": False},
+        "baseline_state": {"power.on": False},
+        "recovery_commands": [
+            {"operation": "light.set_brightness", "parameters": {"brightness": 72}},
+            {"operation": "power.set", "parameters": {"on": False}},
+        ],
+        "allowed_operations": ["light.set_brightness", "power.set"],
     }
 
 
@@ -33,9 +38,9 @@ def test_dropin_scopes_exact_laundry_brightness_profile():
     assert "IOT_DISCOVERY_CONTROL_ENABLED=1" in text
     assert "IOT_DISCOVERY_KASA_WRITE_ENABLED=1" in text
     assert "IOT_DISCOVERY_CONTROL_ADAPTERS=kasa-local" in text
-    assert "IOT_DISCOVERY_CONTROL_OPERATIONS=light.set_brightness" in text
+    assert "IOT_DISCOVERY_CONTROL_OPERATIONS=light.set_brightness,power.set" in text
     assert "IOT_DISCOVERY_CONTROL_DEVICES=2c568630-b1a6-4efb-9b57-15aa91ee4065" in text
-    assert "power.set" not in text
+    assert "power.set" in text
 
 
 def test_activation_helper_contains_no_grant_or_execution_path():

@@ -29,6 +29,14 @@ class FakeDevice:
     async def update(self):
         self.updated = True
 
+    async def _query_helper(self, target, cmd, arg=None):
+        if (target, cmd) == ("system", "get_sysinfo"):
+            return {
+                "alias": self.alias, "model": self.model, "relay_state": int(self.is_on),
+                "brightness": self.sys_info.get("brightness", 37),
+            }
+        raise AssertionError((target, cmd, arg))
+
 
 def _device() -> DeviceRecord:
     return DeviceRecord(
@@ -238,16 +246,16 @@ def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch)
     def fake_builder(host, credentials, timeout_seconds, connection, *, dimmer=False):
         assert credentials.username == "user@example.com"
         assert connection["login_version"] == 2
-        assert dimmer is True
+        assert dimmer is False
         return fake_state
 
     monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
     monkeypatch.setattr(kasa_runtime, "_build_klap_v2_device", fake_builder)
     state = asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
     assert len(calls) == 1
-    assert fake_state.updated is True
+    assert fake_state.updated is False
     assert state.is_on is True
-    assert state.brightness == 42
+    assert state.brightness == 37
 
 
 def test_klap_v2_builder_uses_v2_transport():
@@ -305,3 +313,33 @@ def test_unexpected_runtime_error_is_sanitized(monkeypatch):
     assert payload["reason"] == "unexpected_runtime_error"
     assert payload["code"] == "TypeError"
     assert "raw-sensitive-context-must-not-leak" not in str(payload)
+
+
+def test_klap_v2_raw_brightness_uses_single_dimmer_query_and_basic_read(monkeypatch):
+    device = _v2_device()
+    calls = []
+
+    class RawDevice:
+        protocol = FakeProtocol()
+        async def _query_helper(self, target, cmd, arg=None):
+            calls.append((target, cmd, arg))
+            return {}
+
+    async def fake_open(*args, **kwargs):
+        return RawDevice()
+
+    async def fake_sysinfo(*args, **kwargs):
+        calls.append(("system", "get_sysinfo", None))
+        return {"alias": "Kitchen Dimmer", "model": "HS220", "relay_state": 1, "brightness": 50}
+
+    monkeypatch.setattr(kasa_runtime, "_open_verified_klap_v2_basic", fake_open)
+    monkeypatch.setattr(kasa_runtime, "_read_verified_klap_v2_sysinfo", fake_sysinfo)
+    state = asyncio.run(kasa_runtime._execute_verified_klap_v2_raw(
+        device, "set_brightness", {"brightness": 50}, timeout=1.0
+    ))
+    assert calls == [
+        ("smartlife.iot.dimmer", "set_brightness", {"brightness": 50}),
+        ("system", "get_sysinfo", None),
+    ]
+    assert state.brightness == 50
+    assert state.is_on is True
