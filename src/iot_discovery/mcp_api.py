@@ -23,6 +23,7 @@ from .state_providers import (
 )
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
+from .control_readiness import assess_control_readiness
 from .registry import DeviceRegistry
 
 Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
@@ -152,6 +153,20 @@ def create_mcp_server(
         for device in await registry.list_devices():
             if device.id == device_id:
                 return plan_device_command(device, operation, parameters or {}).model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Assess control readiness for one normalized command without minting a grant or executing it.")
+    async def control_readiness(
+        device_id: str, operation: str, parameters: dict[str, Any] | None = None,
+        expected_ip: str | None = None, expected_mac: str | None = None
+    ) -> dict[str, Any]:
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                result = assess_control_readiness(
+                    device, operation, parameters or {}, await state_store.get(device_id),
+                    expected_ip=expected_ip, expected_mac=expected_mac,
+                )
+                return result.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
     @server.tool(description="Probe matched device adapters using read-only network requests. No device-control command is sent.")

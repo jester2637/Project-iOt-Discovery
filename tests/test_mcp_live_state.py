@@ -20,6 +20,7 @@ def test_mcp_exposes_read_only_live_state_tools():
     assert "registry_integrity" in names
     assert "adapter_runtime" in names
     assert "control_executors" in names
+    assert "control_readiness" in names
     assert "state_providers" in names
     assert "get_provider_state" in names
     assert "set_live_state" not in names

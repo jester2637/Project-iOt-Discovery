@@ -40,6 +40,7 @@ from .control_execution import (
     execute_control_command,
 )
 from .commands import plan_device_command
+from .control_readiness import assess_control_readiness
 from .auth import authorize
 from .events import EventBroker
 from .identity_links import find_identity_candidates
@@ -90,6 +91,11 @@ class DiscoveryRequest(BaseModel):
 class CommandPlanRequest(BaseModel):
     operation: str
     parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class ControlReadinessRequest(CommandPlanRequest):
+    expected_ip: str | None = None
+    expected_mac: str | None = None
 
 
 class DeviceOverrideRequest(BaseModel):
@@ -594,6 +600,21 @@ async def command_plan(device_id: str, request: CommandPlanRequest) -> dict[str,
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return plan.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.post("/devices/{device_id}/control-readiness")
+async def control_readiness(device_id: str, request: ControlReadinessRequest) -> dict[str, object]:
+    target = next((item for item in await registry.list_devices() if item.id == device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    try:
+        result = assess_control_readiness(
+            target, request.operation, request.parameters, await live_state.get(device_id),
+            expected_ip=request.expected_ip, expected_mac=request.expected_mac,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return result.model_dump(mode="json")
 
 
 @app.post("/devices/{device_id}/control-grant")
