@@ -215,6 +215,10 @@ def test_safe_control_profile_catalog_is_read_only():
     assert "office-power-roundtrip" in rows
     assert rows["office-power-roundtrip"]["operation"] == "power.set"
     assert rows["office-power-roundtrip"]["target_parameters"] == {"on": False}
+    assert "laundry-brightness-roundtrip" in rows
+    assert rows["laundry-brightness-roundtrip"]["operation"] == "light.set_brightness"
+    assert rows["laundry-brightness-roundtrip"]["target_parameters"] == {"brightness": 50}
+    assert rows["laundry-brightness-roundtrip"]["required_state"] == {"power.on": False}
 
 
 def test_openapi_exposes_only_read_only_safe_control_planning_surface():

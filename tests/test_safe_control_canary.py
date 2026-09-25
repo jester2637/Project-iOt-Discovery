@@ -1,0 +1,127 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import safe_control_canary as canary
+
+
+def laundry_session():
+    return {
+        "device_id": "2c568630-b1a6-4efb-9b57-15aa91ee4065",
+        "device_name": "Laundry Room Dimmer",
+        "adapter_id": "kasa-local",
+        "operation": "light.set_brightness",
+        "state_provider_id": "kasa-local",
+        "target_parameters": {"brightness": 50},
+        "baseline_parameters": {"brightness": 72},
+        "state_key": "light.brightness",
+        "baseline_value": 72,
+        "target_value": 50,
+        "guard_state": {"power.on": False},
+    }
+
+
+def test_dropin_scopes_exact_laundry_brightness_profile():
+    text = canary._dropin_text(
+        laundry_session(),
+        {"adapter_id": "kasa-local", "implemented": True,
+         "enabled": False, "enable_env": "IOT_DISCOVERY_KASA_WRITE_ENABLED"},
+    )
+    assert "IOT_DISCOVERY_CONTROL_ENABLED=1" in text
+    assert "IOT_DISCOVERY_KASA_WRITE_ENABLED=1" in text
+    assert "IOT_DISCOVERY_CONTROL_ADAPTERS=kasa-local" in text
+    assert "IOT_DISCOVERY_CONTROL_OPERATIONS=light.set_brightness" in text
+    assert "IOT_DISCOVERY_CONTROL_DEVICES=2c568630-b1a6-4efb-9b57-15aa91ee4065" in text
+    assert "power.set" not in text
+
+
+def test_activation_helper_contains_no_grant_or_execution_path():
+    source = (SCRIPTS / "safe_control_canary.py").read_text(encoding="utf-8")
+    assert "/control-grant" not in source
+    assert "/execute" not in source
+    assert "X-Control-Grant" not in source
+
+
+def test_pre_activation_requires_closed_control_chain():
+    plan = {"session_plannable": True, "session": laundry_session(), "readiness": {
+        "identity_ready": True, "expected_ip_matches": True,
+        "expected_mac_matches": True, "state_fresh": True,
+        "change_needed": True, "executor_implemented": True,
+        "global_control_enabled": False, "control_token_configured": False,
+    }}
+    assert canary._validate_pre_activation(plan) == plan["session"]
+
+
+def test_profile_plan_refreshes_bound_provider_before_planning(monkeypatch):
+    calls = []
+    profile = {
+        "profile_id": "laundry-brightness-roundtrip",
+        "device_id": laundry_session()["device_id"], "adapter_id": "kasa-local",
+        "operation": "light.set_brightness", "state_provider_id": "kasa-local",
+        "target_parameters": {"brightness": 50}, "expected_ip": "192.168.99.6",
+        "expected_mac": "9c:a2:f4:b7:30:be", "expected_model": "KS230",
+        "required_capabilities": ["kasa.local", "kasa.dimmer"],
+        "required_state": {"power.on": False},
+    }
+    def fake_api(path, **kwargs):
+        calls.append((path, kwargs.get("method", "GET")))
+        if path == "/control-session-profiles":
+            return [profile]
+        if path.endswith("/providers/kasa-local/state"):
+            return {"normalized_values": {"light.brightness": 72, "power.on": False}}
+        if path.endswith("/plan"):
+            return {"session_plannable": True, "profile": dict(profile)}
+        raise AssertionError(path)
+    monkeypatch.setattr(canary, "_api", fake_api)
+    assert canary._profile_plan("laundry-brightness-roundtrip")["session_plannable"] is True
+    assert calls[1][0].endswith("/providers/kasa-local/state")
+    assert calls[2] == ("/control-session-profiles/laundry-brightness-roundtrip/plan", "POST")
+
+
+def test_enable_rolls_back_created_artifacts_on_validation_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(canary, "CRED_DIR", tmp_path / "creds")
+    monkeypatch.setattr(canary, "TOKEN_FILE", tmp_path / "creds" / "token")
+    monkeypatch.setattr(canary, "MANIFEST_FILE", tmp_path / "creds" / "manifest.json")
+    monkeypatch.setattr(canary, "DROPIN_DIR", tmp_path / "dropins")
+    monkeypatch.setattr(canary, "DROPIN_FILE", tmp_path / "dropins" / "canary.conf")
+    monkeypatch.setattr(canary, "_require_root", lambda: None)
+    monkeypatch.setattr(canary, "_run", lambda *args: None)
+    monkeypatch.setattr(canary, "_validate_closed_policy", lambda: None)
+    session = laundry_session()
+    plan = {"profile": {"profile_id": "laundry-brightness-roundtrip"}, "session": session}
+    monkeypatch.setattr(canary, "_profile_plan", lambda profile_id: plan)
+    monkeypatch.setattr(canary, "_validate_pre_activation", lambda payload: session)
+    monkeypatch.setattr(canary, "_executor", lambda adapter: {
+        "adapter_id": adapter, "implemented": True, "enabled": False,
+        "enable_env": "IOT_DISCOVERY_KASA_WRITE_ENABLED",
+    })
+    calls = {"restart": 0}
+    monkeypatch.setattr(canary, "_restart", lambda: calls.__setitem__("restart", calls["restart"] + 1))
+    monkeypatch.setattr(
+        canary, "_validate_post_activation",
+        lambda profile_id, expected: (_ for _ in ()).throw(RuntimeError("post failed")),
+    )
+    monkeypatch.setattr(canary, "_api", lambda path, **kwargs: {
+        "enabled": False, "allowed_devices": [], "allowed_adapters": [], "allowed_operations": []
+    })
+    with pytest.raises(RuntimeError, match="post failed"):
+        canary.enable("laundry-brightness-roundtrip")
+    assert calls["restart"] == 2
+    assert not canary.TOKEN_FILE.exists()
+    assert not canary.MANIFEST_FILE.exists()
+    assert not canary.DROPIN_FILE.exists()
+
+
+def test_legacy_office_artifacts_block_generic_arming(monkeypatch, tmp_path):
+    monkeypatch.setattr(canary, "DROPIN_FILE", tmp_path / "safe.conf")
+    monkeypatch.setattr(canary, "TOKEN_FILE", tmp_path / "safe.token")
+    monkeypatch.setattr(canary, "MANIFEST_FILE", tmp_path / "safe.json")
+    legacy = tmp_path / "office-canary.conf"
+    legacy.write_text("legacy")
+    monkeypatch.setattr(canary, "LEGACY_DROPIN_FILE", legacy)
+    monkeypatch.setattr(canary, "LEGACY_TOKEN_FILE", tmp_path / "office.token")
+    with pytest.raises(RuntimeError, match="Legacy Office canary artifacts"):
+        canary._validate_no_conflicting_artifacts()
