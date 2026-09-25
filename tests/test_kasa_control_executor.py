@@ -81,7 +81,15 @@ def allowed(operation):
     )
 
 
+def enable_policy(monkeypatch, operation):
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", "kasa-local")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", operation)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", "kasa-1")
+
+
 def test_kasa_write_gate_blocks_before_network(monkeypatch):
+    enable_policy(monkeypatch, "power.set")
     monkeypatch.delenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", raising=False)
 
     async def should_not_open(*args, **kwargs):
@@ -98,6 +106,7 @@ def test_kasa_write_gate_blocks_before_network(monkeypatch):
 
 
 def test_kasa_power_write_executes_only_after_gate_and_authorization(monkeypatch):
+    enable_policy(monkeypatch, "power.set")
     monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
     fake = FakeKasaDevice()
 
@@ -120,6 +129,7 @@ def test_kasa_power_write_executes_only_after_gate_and_authorization(monkeypatch
 
 
 def test_kasa_brightness_write_uses_normalized_value(monkeypatch):
+    enable_policy(monkeypatch, "light.set_brightness")
     monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "true")
     fake = FakeKasaDevice()
 
@@ -151,5 +161,22 @@ def test_kasa_write_rejects_mismatched_authorization_before_network(monkeypatch)
         asyncio.run(
             execute_kasa_command(
                 kasa_device(), "power.set", {"on": True}, authorization=wrong
+            )
+        )
+
+
+def test_kasa_runtime_rechecks_global_policy_before_network(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "0")
+
+    async def should_not_open(*args, **kwargs):
+        raise AssertionError("network access must not occur while global control is disabled")
+
+    monkeypatch.setattr(kasa_runtime, "_open_verified_kasa_device", should_not_open)
+    with pytest.raises(PermissionError, match="disabled by default"):
+        asyncio.run(
+            execute_kasa_command(
+                kasa_device(), "power.set", {"on": True},
+                authorization=allowed("power.set"),
             )
         )

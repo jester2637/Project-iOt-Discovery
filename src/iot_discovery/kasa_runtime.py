@@ -14,6 +14,7 @@ from kasa.exceptions import AuthenticationError, KasaException, TimeoutError as 
 from pydantic import BaseModel
 
 from .control_authorization import ControlAuthorization, require_control_authorization
+from .control_policy import assert_write_allowed
 
 from .models import DeviceRecord
 
@@ -356,6 +357,7 @@ async def execute_kasa_command(
     timeout: float = 3.0,
 ) -> KasaWriteResult:
     _require_kasa_authorization(authorization, device, operation)
+    assert_write_allowed("kasa-local", operation, device.id)
     if not kasa_write_enabled():
         raise PermissionError("Kasa physical writes are disabled by provider gate.")
 
