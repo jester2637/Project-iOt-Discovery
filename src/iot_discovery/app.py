@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .capabilities import build_capability_contract
 from .command_planners import command_planner_catalog
+from .registry_integrity import registry_integrity_report
 from .discovery_registry import (
     discovery_source_catalog,
     discovery_source_names,
@@ -478,6 +479,11 @@ async def discovery_sources() -> list[dict[str, object]]:
 @app.get("/command-planners")
 async def command_planners() -> list[dict[str, object]]:
     return command_planner_catalog()
+
+
+@app.get("/registry-integrity")
+async def registry_integrity() -> dict[str, object]:
+    return registry_integrity_report()
 
 
 @app.get("/control-policy")

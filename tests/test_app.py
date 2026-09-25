@@ -57,6 +57,14 @@ def test_command_planner_catalog_is_non_mutating():
     assert all(item["mutating"] is False for item in payload)
 
 
+def test_registry_integrity_endpoint_is_clean():
+    response = client.get("/registry-integrity")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["issues"] == []
+
+
 def test_adapter_catalog_is_read_only_planned():
     response = client.get("/adapters")
     assert response.status_code == 200

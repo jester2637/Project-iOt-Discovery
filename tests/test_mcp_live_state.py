@@ -17,6 +17,7 @@ def test_mcp_exposes_read_only_live_state_tools():
     assert "list_live_state" in names
     assert "discovery_sources" in names
     assert "command_planners" in names
+    assert "registry_integrity" in names
     assert "adapter_runtime" in names
     assert "control_executors" in names
     assert "state_providers" in names
