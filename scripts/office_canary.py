@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib import request
+from urllib import error, request
 
 SERVICE = "iot-discovery.service"
 BASE_URL = "http://127.0.0.1:8080"
@@ -147,11 +147,24 @@ def _managed_dropin_present() -> bool:
         return False
 
 
+def _wait_for_api(timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            _api("/health")
+            return
+        except (error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+            last_error = exc
+            time.sleep(0.25)
+    raise RuntimeError("iot-discovery became active but its HTTP API did not become ready.") from last_error
+
+
 def _restart() -> None:
     _run("systemctl", "daemon-reload")
     _run("systemctl", "restart", SERVICE)
-    time.sleep(1)
     _run("systemctl", "is-active", "--quiet", SERVICE)
+    _wait_for_api()
 
 
 def disable(*, quiet: bool = False) -> None:
