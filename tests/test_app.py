@@ -74,7 +74,8 @@ def test_adapter_catalog_is_read_only_planned():
     rows = {item["id"]: item for item in adapters}
     assert rows["kasa-local"]["probe_implemented"] is True
     assert rows["kasa-local"]["state_reader_implemented"] is True
-    assert rows["kasa-local"]["control_executor_implemented"] is False
+    assert rows["kasa-local"]["control_executor_implemented"] is True
+    assert rows["kasa-local"]["control_executor_enabled"] is False
 
 
 def test_unknown_device_capability_contract_is_404():
@@ -95,12 +96,14 @@ def test_control_policy_endpoint_is_readable():
     assert "reason" in payload
 
 
-def test_control_executor_catalog_exposes_no_kasa_writer():
+def test_control_executor_catalog_exposes_gated_kasa_writer():
     response = client.get("/control-executors")
     assert response.status_code == 200
-    payload = response.json()
-    assert payload == [{"adapter_id": "upnp-av", "implemented": True, "mutating": True}]
-    assert all(item["adapter_id"] != "kasa-local" for item in payload)
+    rows = {item["adapter_id"]: item for item in response.json()}
+    assert rows["kasa-local"]["implemented"] is True
+    assert rows["kasa-local"]["enabled"] is False
+    assert rows["kasa-local"]["enable_env"] == "IOT_DISCOVERY_KASA_WRITE_ENABLED"
+    assert rows["upnp-av"]["enabled"] is True
 
 
 def test_state_provider_catalog_is_read_only():

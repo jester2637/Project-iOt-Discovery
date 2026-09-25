@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .control_policy import current_control_policy
-from .control_execution import has_control_executor
+from .control_execution import control_executor_enabled, has_control_executor
 from .command_planners import build_transport_plan, match_command_planner
 from .models import DeviceRecord
 
@@ -31,6 +31,7 @@ class CommandPlan(BaseModel):
     dry_run: bool = True
     policy_allowed: bool = False
     adapter_implemented: bool = False
+    executor_enabled: bool = False
     authorization_required: bool = True
     executable: bool = False
     transport_details: dict[str, Any] = Field(default_factory=dict)
@@ -115,10 +116,13 @@ def plan_device_command(
             reasons.append(f"Device is not explicitly enabled for writes: {device.id}")
 
     adapter_implemented = has_control_executor(adapter_id)
+    executor_enabled = control_executor_enabled(adapter_id)
     if adapter_id and not adapter_implemented:
         reasons.append(f"Write executor is not implemented for adapter: {adapter_id}")
-    if adapter_implemented:
-        reasons.append("Scoped control bearer authorization is required for execution.")
+    elif adapter_implemented and not executor_enabled:
+        reasons.append(f"Write executor is disabled by provider gate: {adapter_id}")
+    if adapter_implemented and executor_enabled:
+        reasons.append("Scoped control grant authorization is required for execution.")
 
     return CommandPlan(
         device_id=device.id,
@@ -129,6 +133,7 @@ def plan_device_command(
         protocol=protocol,
         policy_allowed=policy_allowed,
         adapter_implemented=adapter_implemented,
+        executor_enabled=executor_enabled,
         authorization_required=True,
         executable=False,
         transport_details=transport_details,

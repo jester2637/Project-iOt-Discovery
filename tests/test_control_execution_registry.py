@@ -4,8 +4,10 @@ import pytest
 
 from iot_discovery.control_authorization import ControlAuthorization
 from iot_discovery.control_execution import (
+    ControlExecutorDisabled,
     ControlExecutorNotImplemented,
     control_executor_catalog,
+    control_executor_enabled,
     execute_control_command,
     has_control_executor,
 )
@@ -27,6 +29,13 @@ def allowed(adapter_id: str, operation: str, device_id: str) -> ControlAuthoriza
     )
 
 
+def enable_policy(monkeypatch, adapter_id: str, operation: str, device_id: str):
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", adapter_id)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", operation)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", device_id)
+
+
 def kasa_switch() -> DeviceRecord:
     return DeviceRecord(
         id="kasa-switch-1",
@@ -35,24 +44,27 @@ def kasa_switch() -> DeviceRecord:
     )
 
 
-def test_registry_contains_only_existing_upnp_executor():
-    assert control_executor_catalog() == [
-        {"adapter_id": "upnp-av", "implemented": True, "mutating": True}
-    ]
+def test_registry_contains_gated_kasa_executor(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", raising=False)
+    rows = {item["adapter_id"]: item for item in control_executor_catalog()}
+    assert rows["kasa-local"]["implemented"] is True
+    assert rows["kasa-local"]["enabled"] is False
+    assert rows["kasa-local"]["enable_env"] == "IOT_DISCOVERY_KASA_WRITE_ENABLED"
+    assert rows["upnp-av"]["enabled"] is True
     assert has_control_executor("upnp-av") is True
-    assert has_control_executor("kasa-local") is False
+    assert has_control_executor("kasa-local") is True
+    assert control_executor_enabled("kasa-local") is False
 
 
-def test_kasa_execution_is_explicitly_unimplemented():
+def test_kasa_execution_is_blocked_by_provider_gate(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", raising=False)
     device = kasa_switch()
+    enable_policy(monkeypatch, "kasa-local", "power.set", device.id)
     decision = allowed("kasa-local", "power.set", device.id)
-    with pytest.raises(ControlExecutorNotImplemented, match="kasa-local"):
+    with pytest.raises(ControlExecutorDisabled, match="provider gate"):
         asyncio.run(
             execute_control_command(
-                device,
-                "kasa-local",
-                "power.set",
-                {"on": True},
+                device, "kasa-local", "power.set", {"on": True},
                 authorization=decision,
             )
         )
@@ -81,6 +93,7 @@ def test_registered_upnp_executor_dispatches_through_registry(monkeypatch):
         names={"Living Room TV"},
         capabilities={"media.upnp_renderer"},
     )
+    enable_policy(monkeypatch, "upnp-av", "media.stop", device.id)
     decision = allowed("upnp-av", "media.stop", device.id)
     sentinel = object()
 
@@ -103,3 +116,50 @@ def test_registered_upnp_executor_dispatches_through_registry(monkeypatch):
         )
     )
     assert result is sentinel
+
+
+def test_gated_kasa_executor_dispatches_when_enabled(monkeypatch):
+    from iot_discovery import kasa_runtime
+
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    device = kasa_switch()
+    enable_policy(monkeypatch, "kasa-local", "power.set", device.id)
+    decision = allowed("kasa-local", "power.set", device.id)
+    sentinel = object()
+
+    async def fake_executor(target, operation, parameters, *, authorization, timeout):
+        assert target is device
+        assert operation == "power.set"
+        assert parameters == {"on": True}
+        assert authorization is decision
+        return sentinel
+
+    monkeypatch.setattr(kasa_runtime, "execute_kasa_command", fake_executor)
+    result = asyncio.run(
+        execute_control_command(
+            device, "kasa-local", "power.set", {"on": True},
+            authorization=decision,
+        )
+    )
+    assert result is sentinel
+
+
+def test_dispatcher_rechecks_current_policy_before_provider(monkeypatch):
+    from iot_discovery import kasa_runtime
+
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    device = kasa_switch()
+    decision = allowed("kasa-local", "power.set", device.id)
+
+    async def should_not_execute(*args, **kwargs):
+        raise AssertionError("provider executor must not run while global control is disabled")
+
+    monkeypatch.setattr(kasa_runtime, "execute_kasa_command", should_not_execute)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "0")
+    with pytest.raises(PermissionError, match="disabled by default"):
+        asyncio.run(
+            execute_control_command(
+                device, "kasa-local", "power.set", {"on": True},
+                authorization=decision,
+            )
+        )
