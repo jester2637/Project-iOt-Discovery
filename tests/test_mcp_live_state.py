@@ -16,5 +16,8 @@ def test_mcp_exposes_read_only_live_state_tools():
     assert "get_live_state" in names
     assert "list_live_state" in names
     assert "control_executors" in names
+    assert "state_providers" in names
+    assert "get_provider_state" in names
     assert "set_live_state" not in names
     assert "execute_kasa_command" not in names
+    assert "set_provider_state" not in names

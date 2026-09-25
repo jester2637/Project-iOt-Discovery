@@ -15,11 +15,15 @@ from . import __version__
 from .discovery import ble, kasa, mdns, neighbors, ssdp
 from .capabilities import adapter_catalog, build_capability_contract
 from .adapter_probes import probe_device_adapters
-from .upnp_runtime import read_upnp_av_state
-from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
+from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
 from .kasa_reconcile import reconcile_kasa_metadata
-from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
+from .live_state import LiveStateStore
 from .control_policy import current_control_policy
+from .state_providers import (
+    StateProviderNotImplemented,
+    read_state_provider,
+    state_provider_catalog,
+)
 from .control_authorization import evaluate_control_authorization
 from .control_execution import (
     ControlExecutorNotImplemented,
@@ -257,9 +261,12 @@ async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
         for item in devices:
             result["attempted"] += 1
             try:
-                state = await read_kasa_state(item, timeout=3.0)
+                provider_read = await read_state_provider(
+                    item, "kasa-local", timeout=3.0
+                )
                 await _publish_live_state(
-                    item.id, "kasa-local", kasa_state_values(state), LIVE_STATE_STALE_AFTER,
+                    item.id, provider_read.provider_id,
+                    provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
                 )
             except Exception as exc:
                 result["errors"][item.id] = _safe_kasa_state_error(exc)
@@ -493,9 +500,48 @@ async def security_policy() -> dict[str, object]:
     }
 
 
+@app.get("/state-providers")
+async def state_providers() -> list[dict[str, object]]:
+    return state_provider_catalog()
+
+
 @app.get("/kasa-credential-status")
 async def kasa_credential_status() -> dict[str, object]:
     return current_kasa_credential_status().model_dump(mode="json")
+
+
+@app.get("/devices/{device_id}/providers/{provider_id}/state")
+async def provider_state(
+    device_id: str, provider_id: str,
+    timeout: float = Query(default=3.0, ge=0.5, le=10.0),
+) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id != device_id:
+            continue
+        try:
+            provider_read = await read_state_provider(
+                item, provider_id, timeout=timeout
+            )
+        except StateProviderNotImplemented as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except KasaCredentialsNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except KasaReadFailure as exc:
+            raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snapshot = await _publish_live_state(
+            item.id, provider_read.provider_id, provider_read.normalized_values,
+            LIVE_STATE_STALE_AFTER,
+        )
+        state_payload = provider_read.state.model_dump(mode="json")
+        return {
+            "provider_id": provider_read.provider_id,
+            "state": state_payload,
+            "normalized_values": provider_read.normalized_values,
+            "live_state": snapshot,
+        }
+    raise HTTPException(status_code=404, detail="Device not found")
 
 
 @app.get("/devices/{device_id}/kasa-state")
@@ -504,7 +550,9 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
         if item.id != device_id:
             continue
         try:
-            state = await read_kasa_state(item, timeout=timeout)
+            provider_read = await read_state_provider(
+                item, "kasa-local", timeout=timeout
+            )
         except KasaCredentialsNotConfigured as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except KasaReadFailure as exc:
@@ -512,9 +560,10 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await _publish_live_state(
-            item.id, "kasa-local", kasa_state_values(state), LIVE_STATE_STALE_AFTER,
+            item.id, provider_read.provider_id,
+            provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
         )
-        return state.model_dump(mode="json")
+        return provider_read.state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
 
@@ -646,11 +695,14 @@ async def upnp_av_state(
 ) -> dict[str, object]:
     for item in await registry.list_devices():
         if item.id == device_id:
-            state = await read_upnp_av_state(item, timeout=timeout)
-            await _publish_live_state(
-                item.id, "upnp-av", upnp_av_state_values(state), LIVE_STATE_STALE_AFTER,
+            provider_read = await read_state_provider(
+                item, "upnp-av", timeout=timeout
             )
-            return state.model_dump(mode="json")
+            await _publish_live_state(
+                item.id, provider_read.provider_id,
+                provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
+            )
+            return provider_read.state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
 

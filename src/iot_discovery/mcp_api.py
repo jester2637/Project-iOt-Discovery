@@ -9,10 +9,14 @@ from . import __version__
 from .identity_links import find_identity_candidates
 from .capabilities import build_capability_contract
 from .adapter_probes import probe_device_adapters as run_adapter_probes
-from .upnp_runtime import read_upnp_av_state
-from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
-from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
+from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
+from .live_state import LiveStateStore
 from .control_policy import current_control_policy
+from .state_providers import (
+    StateProviderNotImplemented,
+    read_state_provider,
+    state_provider_catalog,
+)
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
 from .registry import DeviceRegistry
@@ -72,6 +76,10 @@ def create_mcp_server(
     @server.tool(description="List implemented control executors. Informational only; no command is executed.")
     async def control_executors() -> list[dict[str, object]]:
         return control_executor_catalog()
+
+    @server.tool(description="List read-only state providers and their matching capabilities.")
+    async def state_providers() -> list[dict[str, object]]:
+        return state_provider_catalog()
 
     @server.tool(description="Search known devices by name, vendor, model, address, source, or capability.")
     async def search_devices(query: str = "", limit: int = 50) -> list[dict[str, Any]]:
@@ -136,18 +144,55 @@ def create_mcp_server(
                 return [item.model_dump(mode="json") for item in results]
         raise ValueError(f"Unknown device_id: {device_id}")
 
+    @server.tool(description="Read current state through a registered read-only provider and update the normalized live-state cache.")
+    async def get_provider_state(
+        device_id: str, provider_id: str, timeout: float = 3.0
+    ) -> dict[str, Any]:
+        if timeout < 0.5 or timeout > 10:
+            raise ValueError("timeout must be between 0.5 and 10 seconds")
+        for device in await registry.list_devices():
+            if device.id != device_id:
+                continue
+            try:
+                provider_read = await read_state_provider(
+                    device, provider_id, timeout=timeout
+                )
+            except StateProviderNotImplemented as exc:
+                raise ValueError(str(exc)) from exc
+            except KasaCredentialsNotConfigured:
+                return {
+                    "provider_id": provider_id,
+                    "available": False,
+                    "reason": "credentials_not_configured",
+                }
+            except KasaReadFailure as exc:
+                return {"provider_id": provider_id, **exc.as_dict()}
+            snapshot = await state_store.update(
+                device.id, provider_read.provider_id,
+                provider_read.normalized_values, stale_after_seconds=300.0,
+            )
+            return {
+                "provider_id": provider_read.provider_id,
+                "state": provider_read.state.model_dump(mode="json"),
+                "normalized_values": provider_read.normalized_values,
+                "live_state": snapshot.model_dump(mode="json"),
+            }
+        raise ValueError(f"Unknown device_id: {device_id}")
+
     @server.tool(description="Read current UPnP AV volume, mute, and transport state using only allowlisted non-mutating SOAP actions.")
     async def get_upnp_av_state(device_id: str, timeout: float = 3.0) -> dict[str, Any]:
         if timeout < 0.5 or timeout > 10:
             raise ValueError("timeout must be between 0.5 and 10 seconds")
         for device in await registry.list_devices():
             if device.id == device_id:
-                state = await read_upnp_av_state(device, timeout=timeout)
-                await state_store.update(
-                    device.id, "upnp-av", upnp_av_state_values(state),
-                    stale_after_seconds=300.0,
+                provider_read = await read_state_provider(
+                    device, "upnp-av", timeout=timeout
                 )
-                return state.model_dump(mode="json")
+                await state_store.update(
+                    device.id, provider_read.provider_id,
+                    provider_read.normalized_values, stale_after_seconds=300.0,
+                )
+                return provider_read.state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
     @server.tool(description="Return whether Kasa credentials are configured without exposing credential values.")
@@ -162,16 +207,18 @@ def create_mcp_server(
             if device.id != device_id:
                 continue
             try:
-                state = await read_kasa_state(device, timeout=timeout)
+                provider_read = await read_state_provider(
+                    device, "kasa-local", timeout=timeout
+                )
             except KasaCredentialsNotConfigured:
                 return {"available": False, "reason": "credentials_not_configured"}
             except KasaReadFailure as exc:
                 return exc.as_dict()
             await state_store.update(
-                device.id, "kasa-local", kasa_state_values(state),
-                stale_after_seconds=300.0,
+                device.id, provider_read.provider_id,
+                provider_read.normalized_values, stale_after_seconds=300.0,
             )
-            return state.model_dump(mode="json")
+            return provider_read.state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
     @server.tool(description="Return cached vendor-neutral live state for one device, including field freshness and source.")

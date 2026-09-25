@@ -55,11 +55,12 @@ Key endpoints include:
 - `GET /stats` and `GET /categories`
 - `GET /identity-candidates`
 - `GET /adapters`
-- `GET /control-policy`, `GET /control-executors`, and `GET /security-policy`
+- `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
 - `GET /live-state` and `GET /devices/{device_id}/live-state` (normalized cached state)
+- `GET /devices/{device_id}/providers/{provider_id}/state` (provider-neutral read-only state query)
 - `POST /devices/{device_id}/command-plan` (dry-run only)
 - `GET /observations` and per-device observation history
 - `GET /events` and `WS /ws/events`
@@ -76,12 +77,14 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `category_stats`
 - `control_policy`
 - `control_executors`
+- `state_providers`
 - `search_devices`
 - `list_identity_candidates`
 - `get_device`
 - `get_device_capability_contract`
 - `plan_command`
 - `probe_device_adapters`
+- `get_provider_state`
 - `get_upnp_av_state`
 - `kasa_credential_status`
 - `get_kasa_state`
@@ -111,7 +114,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 150 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 158 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -126,6 +129,12 @@ When Kasa credentials are configured, the appliance performs a read-only authent
 The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, but the Kasa adapter remains `adapter_implemented=false` and every Kasa plan remains `executable=false`. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
 
 This planning layer is intentionally separate from execution authorization. Even if future control policy scopes are configured for `kasa-local`, Project iOt Discovery still has no Kasa write executor in this milestone. Physical device mutation requires a separate deliberate implementation and security review.
+
+### Provider-neutral state provider registry
+
+Read-only provider dispatch is centralized behind an immutable state-provider registry. The registry currently contains `kasa-local` and `upnp-av`, including the capability each provider matches and a read-only flag. Existing Kasa and UPnP state endpoints retain their original response formats but delegate their network reads and normalization through the shared registry. The Kasa background live-state refresh uses the same provider path, while Kasa metadata reconciliation remains separate because it serves identity/display metadata rather than generic live state.
+
+A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endpoint and MCP `get_provider_state` tool return provider-native state alongside normalized values and the updated live-state snapshot. `GET /state-providers` and MCP `state_providers` expose the read-only catalog. No state-provider write operation or mutating MCP tool is registered.
 
 ### Provider-neutral control execution registry
 

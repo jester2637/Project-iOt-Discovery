@@ -70,6 +70,21 @@ def test_control_executor_catalog_exposes_no_kasa_writer():
     assert all(item["adapter_id"] != "kasa-local" for item in payload)
 
 
+def test_state_provider_catalog_is_read_only():
+    response = client.get("/state-providers")
+    assert response.status_code == 200
+    payload = response.json()
+    assert {item["provider_id"] for item in payload} == {"kasa-local", "upnp-av"}
+    assert all(item["read_only"] is True for item in payload)
+
+
+def test_openapi_exposes_generic_read_only_provider_state_route():
+    schema = client.get("/openapi.json").json()
+    path = "/devices/{device_id}/providers/{provider_id}/state"
+    assert path in schema["paths"]
+    assert set(schema["paths"][path]) == {"get"}
+
+
 def test_unknown_device_command_plan_is_404():
     response = client.post(
         "/devices/not-a-real-device/command-plan",
