@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib import error, request
+
+SERVICE = "iot-discovery.service"
+BASE_URL = "http://127.0.0.1:8080"
+CRED_DIR = Path("/etc/iot-discovery/credentials")
+TOKEN_FILE = CRED_DIR / "safe_control_canary_token"
+MANIFEST_FILE = CRED_DIR / "safe_control_session.json"
+DROPIN_DIR = Path(f"/etc/systemd/system/{SERVICE}.d")
+DROPIN_FILE = DROPIN_DIR / "safe-control-canary.conf"
+LEGACY_DROPIN_FILE = DROPIN_DIR / "office-canary.conf"
+LEGACY_TOKEN_FILE = CRED_DIR / "office_canary_control_token"
+MARKER = "# Project iOt Discovery safe-control canary - managed file"
+SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+SAFE_ENV = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def _api(path: str, *, method: str = "GET", payload: dict | None = None, headers: dict | None = None):
+    if payload is None:
+        data = b"" if method == "POST" else None
+    else:
+        data = json.dumps(payload).encode()
+    merged = {"Content-Type": "application/json"}
+    if headers:
+        merged.update(headers)
+    req = request.Request(BASE_URL + path, data=data, method=method, headers=merged)
+    with request.urlopen(req, timeout=10) as response:
+        return json.loads(response.read().decode())
+
+
+def _run(*args: str) -> None:
+    subprocess.run(args, check=True)
+
+
+def _require_root() -> None:
+    if os.geteuid() != 0:
+        raise SystemExit("Run safe_control_canary.py with sudo.")
+
+
+def _managed_dropin_present() -> bool:
+    try:
+        return DROPIN_FILE.read_text(encoding="utf-8").startswith(MARKER)
+    except OSError:
+        return False
+
+
+def _atomic_write(path: Path, text: str, mode: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+        os.chmod(path, mode)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _wait_for_api(timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            _api("/health")
+            return
+        except (error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+            last_error = exc
+            time.sleep(0.25)
+    raise RuntimeError("iot-discovery became active but its HTTP API did not become ready.") from last_error
+
+
+def _restart() -> None:
+    _run("systemctl", "daemon-reload")
+    _run("systemctl", "restart", SERVICE)
+    _run("systemctl", "is-active", "--quiet", SERVICE)
+    _wait_for_api()
+
+
+def _profile_plan(profile_id: str) -> dict:
+    _assert_safe_value("profile", profile_id)
+    profiles = _api("/control-session-profiles")
+    profile = next((row for row in profiles if row.get("profile_id") == profile_id), None)
+    if profile is None:
+        raise RuntimeError(f"Unknown registered safe-control profile: {profile_id}")
+    provider = profile.get("state_provider_id") or profile.get("adapter_id")
+    if not isinstance(provider, str) or not provider:
+        raise RuntimeError("Registered profile has no valid state provider.")
+    device_id = str(profile.get("device_id") or "")
+    _assert_safe_value("device", device_id)
+    _assert_safe_value("provider", provider)
+    _api(f"/devices/{device_id}/providers/{provider}/state")
+    plan = _api(f"/control-session-profiles/{profile_id}/plan", method="POST")
+    planned_profile = plan.get("profile") or {}
+    critical = ("profile_id", "device_id", "adapter_id", "operation", "state_provider_id",
+                "target_parameters", "expected_ip", "expected_mac", "expected_model", "required_state")
+    if any(planned_profile.get(key) != profile.get(key) for key in critical):
+        raise RuntimeError("Safe-control catalog and plan profile are inconsistent.")
+    if set(planned_profile.get("required_capabilities") or []) != set(profile.get("required_capabilities") or []):
+        raise RuntimeError("Safe-control catalog and plan capabilities are inconsistent.")
+    return plan
+
+
+def _executor(adapter_id: str) -> dict:
+    rows = _api("/control-executors")
+    match = next((row for row in rows if row.get("adapter_id") == adapter_id), None)
+    if match is None or match.get("implemented") is not True:
+        raise RuntimeError(f"No implemented control executor for {adapter_id}.")
+    enable_env = match.get("enable_env")
+    if enable_env is not None and not SAFE_ENV.fullmatch(str(enable_env)):
+        raise RuntimeError("Executor provider-gate environment name is unsafe.")
+    return match
+
+
+def _assert_safe_value(label: str, value: str) -> None:
+    if not SAFE_VALUE.fullmatch(value):
+        raise RuntimeError(f"Unsafe {label} value in registered profile: {value!r}")
+
+
+def _validate_no_conflicting_artifacts() -> None:
+    if DROPIN_FILE.exists() or TOKEN_FILE.exists() or MANIFEST_FILE.exists():
+        raise RuntimeError("A safe-control canary artifact already exists; disable it first.")
+    if LEGACY_DROPIN_FILE.exists() or LEGACY_TOKEN_FILE.exists():
+        raise RuntimeError("Legacy Office canary artifacts must be removed before generic arming.")
+
+
+def _validate_closed_policy() -> None:
+    policy = _api("/control-policy")
+    if policy.get("enabled"):
+        raise RuntimeError("Refusing to arm while another control policy is enabled.")
+    for key in ("allowed_devices", "allowed_adapters", "allowed_operations"):
+        if policy.get(key):
+            raise RuntimeError(f"Refusing to arm with pre-existing control scope: {key}")
+
+
+def _validate_pre_activation(plan: dict) -> dict:
+    if plan.get("session_plannable") is not True or not isinstance(plan.get("session"), dict):
+        raise RuntimeError("Registered safe-control profile is not currently plannable.")
+    readiness = plan.get("readiness") or {}
+    checks = {
+        "identity_ready": True,
+        "expected_ip_matches": True,
+        "expected_mac_matches": True,
+        "state_fresh": True,
+        "change_needed": True,
+        "executor_implemented": True,
+        "global_control_enabled": False,
+        "control_token_configured": False,
+    }
+    failed = [key for key, expected in checks.items() if readiness.get(key) != expected]
+    if failed:
+        raise RuntimeError("Pre-activation validation failed: " + ", ".join(failed))
+    return plan["session"]
+
+
+def _dropin_text(session: dict, executor: dict) -> str:
+    device_id = str(session["device_id"])
+    adapter_id = str(session["adapter_id"])
+    operation = str(session["operation"])
+    for label, value in (("device", device_id), ("adapter", adapter_id), ("operation", operation)):
+        _assert_safe_value(label, value)
+    lines = [
+        MARKER,
+        "[Service]",
+        f"LoadCredential=control_token:{TOKEN_FILE}",
+        "Environment=IOT_DISCOVERY_CONTROL_ENABLED=1",
+        f"Environment=IOT_DISCOVERY_CONTROL_ADAPTERS={adapter_id}",
+        f"Environment=IOT_DISCOVERY_CONTROL_OPERATIONS={operation}",
+        f"Environment=IOT_DISCOVERY_CONTROL_DEVICES={device_id}",
+    ]
+    enable_env = executor.get("enable_env")
+    if enable_env:
+        lines.append(f"Environment={enable_env}=1")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _write_manifest(plan: dict) -> None:
+    payload = {"profile": plan["profile"], "session": plan["session"]}
+    _atomic_write(MANIFEST_FILE, json.dumps(payload, indent=2, sort_keys=True) + "\n", 0o600)
+
+
+def load_token() -> str:
+    _require_root()
+    info = TOKEN_FILE.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o077):
+        raise RuntimeError("Safe-control token permissions are unsafe.")
+    token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    if not token:
+        raise RuntimeError("Safe-control token is empty.")
+    return token
+
+
+def load_manifest() -> dict:
+    _require_root()
+    info = MANIFEST_FILE.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o077):
+        raise RuntimeError("Safe-control manifest permissions are unsafe.")
+    payload = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+    if not isinstance(payload.get("profile"), dict) or not isinstance(payload.get("session"), dict):
+        raise RuntimeError("Safe-control manifest is malformed.")
+    return payload
+
+
+def _validate_post_activation(profile_id: str, expected_session: dict) -> None:
+    plan = _profile_plan(profile_id)
+    readiness = plan.get("readiness") or {}
+    session = plan.get("session") or {}
+    if plan.get("session_plannable") is not True:
+        raise RuntimeError("Post-activation session is no longer plannable.")
+    if readiness.get("activation_ready") is not True or readiness.get("blockers"):
+        raise RuntimeError("Post-activation readiness did not become clean.")
+    for key in ("device_id", "adapter_id", "operation", "target_parameters",
+                "baseline_parameters", "state_key", "guard_state"):
+        if session.get(key) != expected_session.get(key):
+            raise RuntimeError(f"Post-activation session changed unexpectedly: {key}")
+    policy = _api("/control-policy")
+    expected = {"allowed_devices": {session["device_id"]},
+                "allowed_adapters": {session["adapter_id"]},
+                "allowed_operations": {session["operation"]}}
+    if policy.get("enabled") is not True:
+        raise RuntimeError("Effective control policy is not enabled after arming.")
+    for key, wanted in expected.items():
+        if set(policy.get(key) or []) != wanted:
+            raise RuntimeError(f"Effective control scope mismatch: {key}")
+    executor = _executor(session["adapter_id"])
+    if executor.get("enabled") is not True:
+        raise RuntimeError("Control executor provider gate did not become enabled.")
+
+
+def disable(*, quiet: bool = False) -> None:
+    _require_root()
+    if DROPIN_FILE.exists() and not _managed_dropin_present():
+        raise RuntimeError(f"Refusing to remove unmanaged drop-in: {DROPIN_FILE}")
+    DROPIN_FILE.unlink(missing_ok=True)
+    TOKEN_FILE.unlink(missing_ok=True)
+    MANIFEST_FILE.unlink(missing_ok=True)
+    _restart()
+    policy = _api("/control-policy")
+    if policy.get("enabled") or any(policy.get(key) for key in (
+        "allowed_devices", "allowed_adapters", "allowed_operations"
+    )):
+        raise RuntimeError("Control policy did not return to the disabled empty-scope state.")
+    if not quiet:
+        print("Safe-control canary disabled; control gates returned to service defaults.")
+
+
+def enable(profile_id: str) -> None:
+    _require_root()
+    _run("systemctl", "is-active", "--quiet", SERVICE)
+    _validate_closed_policy()
+    _validate_no_conflicting_artifacts()
+    plan = _profile_plan(profile_id)
+    session = _validate_pre_activation(plan)
+    executor = _executor(session["adapter_id"])
+    token = secrets.token_urlsafe(48)
+    CRED_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(CRED_DIR, 0o700)
+    DROPIN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
+    os.chmod(DROPIN_DIR, 0o755)
+    try:
+        _atomic_write(TOKEN_FILE, token, 0o600)
+        _write_manifest(plan)
+        _atomic_write(DROPIN_FILE, _dropin_text(session, executor), 0o644)
+        _restart()
+        _validate_post_activation(profile_id, session)
+    except Exception:
+        disable(quiet=True)
+        raise
+    print(f"Safe-control profile ARMED but not executed: {profile_id}")
+    print(f"Device: {session['device_name']} / {session['device_id']}")
+    print(f"Operation: {session['operation']}")
+    print(f"Baseline: {session['baseline_parameters']} -> Target: {session['target_parameters']}")
+    print(f"Guard state: {session.get('guard_state') or {}}")
+
+
+def status() -> None:
+    policy = _api("/control-policy")
+    summary = {"policy": policy, "armed": DROPIN_FILE.exists()}
+    if os.geteuid() == 0 and MANIFEST_FILE.exists():
+        manifest = load_manifest()
+        summary["profile_id"] = manifest["profile"].get("profile_id")
+        summary["session"] = manifest["session"]
+    print(json.dumps(summary, indent=2))
+
+
+def main() -> None:
+    action = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if action == "enable":
+        if len(sys.argv) != 3:
+            raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id>")
+        enable(sys.argv[2])
+    elif action == "disable":
+        disable()
+    elif action == "status":
+        status()
+    else:
+        raise SystemExit(
+            "usage: safe_control_canary.py [status|disable|enable <registered-profile-id>]"
+        )
+
+
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from .commands import plan_device_command
 from .control_readiness import ControlReadiness
+from .live_state import DeviceLiveState
 from .models import DeviceRecord
 
 
@@ -23,6 +24,7 @@ class SafeControlProfile(BaseModel):
     expected_mac: str | None = None
     expected_model: str | None = None
     required_capabilities: set[str] = Field(default_factory=set)
+    required_state: dict[str, Any] = Field(default_factory=dict)
 
 
 class SafeControlSession(BaseModel):
@@ -39,6 +41,7 @@ class SafeControlSession(BaseModel):
     state_key: str
     baseline_value: Any
     target_value: Any
+    guard_state: dict[str, Any] = Field(default_factory=dict)
     expected_ip: str | None = None
     expected_mac: str | None = None
     expected_model: str | None = None
@@ -57,6 +60,22 @@ _PROFILES: Mapping[str, SafeControlProfile] = MappingProxyType({
         expected_mac="48:22:54:2e:65:95",
         expected_model="HS200",
         required_capabilities={"kasa.local", "power.switch"},
+        required_state={"power.on": True},
+    ),
+
+    "laundry-brightness-roundtrip": SafeControlProfile(
+        profile_id="laundry-brightness-roundtrip",
+        display_name="Laundry Room KS230 brightness round trip",
+        device_id="2c568630-b1a6-4efb-9b57-15aa91ee4065",
+        adapter_id="kasa-local",
+        operation="light.set_brightness",
+        state_provider_id="kasa-local",
+        target_parameters={"brightness": 50},
+        expected_ip="192.168.99.6",
+        expected_mac="9c:a2:f4:b7:30:be",
+        expected_model="KS230",
+        required_capabilities={"kasa.local", "kasa.dimmer"},
+        required_state={"power.on": False},
     ),
 })
 
@@ -103,6 +122,7 @@ def build_safe_control_session(
     profile: SafeControlProfile,
     device: DeviceRecord,
     readiness: ControlReadiness,
+    live: DeviceLiveState,
 ) -> SafeControlSession:
     validate_profile_identity(profile, device)
     plan = plan_device_command(device, profile.operation, profile.target_parameters)
@@ -126,6 +146,15 @@ def build_safe_control_session(
     if readiness.change_needed is not True:
         raise ValueError("Safe-control target must differ from the fresh baseline state.")
 
+    guard_state: dict[str, Any] = {}
+    for key, expected in profile.required_state.items():
+        field = live.fields.get(key)
+        if field is None or not field.fresh:
+            raise ValueError(f"Required guard state is missing or stale: {key}")
+        if field.value != expected:
+            raise ValueError(f"Required guard state mismatch for {key}: expected {expected!r}, got {field.value!r}")
+        guard_state[key] = field.value
+
     baseline_parameters = state_parameters(profile.operation, readiness.current_value)
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return SafeControlSession(
@@ -142,6 +171,7 @@ def build_safe_control_session(
         state_key=readiness.state_key,
         baseline_value=readiness.current_value,
         target_value=readiness.desired_value,
+        guard_state=guard_state,
         expected_ip=profile.expected_ip,
         expected_mac=profile.expected_mac,
         expected_model=profile.expected_model,
@@ -164,6 +194,8 @@ def validate_session_against_profile(
         raise ValueError("Session state provider does not match the requested profile.")
     if session.target_parameters != profile.target_parameters:
         raise ValueError("Session target parameters do not match the requested profile.")
+    if session.guard_state != profile.required_state:
+        raise ValueError("Session guard state does not match the requested profile.")
     if session.expected_model != profile.expected_model:
         raise ValueError("Session model binding does not match the requested profile.")
     if session.expected_ip != profile.expected_ip or session.expected_mac != profile.expected_mac:

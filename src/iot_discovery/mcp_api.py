@@ -171,12 +171,13 @@ def create_mcp_server(
         for device in await registry.list_devices():
             if device.id != profile.device_id:
                 continue
+            live = await state_store.get(device.id)
             readiness = assess_control_readiness(
-                device, profile.operation, profile.target_parameters, await state_store.get(device.id),
+                device, profile.operation, profile.target_parameters, live,
                 expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
             )
             try:
-                session = build_safe_control_session(profile, device, readiness)
+                session = build_safe_control_session(profile, device, readiness, live)
                 return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": True, "session": session.model_dump(mode="json"), "errors": []}
             except ValueError as exc:
                 return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": False, "session": None, "errors": [str(exc)]}

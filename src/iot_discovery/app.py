@@ -619,12 +619,13 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
     target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
     if target is None:
         raise HTTPException(status_code=404, detail="Safe-control profile device not found")
+    live = await live_state.get(target.id)
     readiness = assess_control_readiness(
-        target, profile.operation, profile.target_parameters, await live_state.get(target.id),
+        target, profile.operation, profile.target_parameters, live,
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     )
     try:
-        session = build_safe_control_session(profile, target, readiness)
+        session = build_safe_control_session(profile, target, readiness, live)
         return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": True, "session": session.model_dump(mode="json"), "errors": []}
     except ValueError as exc:
         return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": False, "session": None, "errors": [str(exc)]}

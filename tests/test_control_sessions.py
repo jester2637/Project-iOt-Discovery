@@ -47,7 +47,7 @@ def test_registered_office_profile_builds_recovery_from_live_baseline():
         device, profile.operation, profile.target_parameters, live,
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     )
-    session = build_safe_control_session(profile, device, readiness)
+    session = build_safe_control_session(profile, device, readiness, live)
     assert session.target_parameters == {"on": False}
     assert session.baseline_parameters == {"on": True}
     assert session.state_key == "power.on"
@@ -79,7 +79,7 @@ def test_brightness_session_recovers_to_arbitrary_captured_baseline():
         device, profile.operation, profile.target_parameters, live,
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     )
-    session = build_safe_control_session(profile, device, readiness)
+    session = build_safe_control_session(profile, device, readiness, live)
     assert session.target_parameters == {"brightness": 50}
     assert session.baseline_parameters == {"brightness": 73}
     assert session.baseline_value == 73
@@ -102,12 +102,12 @@ def test_noop_target_cannot_build_safe_control_session():
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     )
     with pytest.raises(ValueError, match="differ from the fresh baseline"):
-        build_safe_control_session(profile, device, readiness)
+        build_safe_control_session(profile, device, readiness, live)
 
 
 def test_profile_catalog_is_read_only_data_surface():
     catalog = safe_control_profile_catalog()
-    assert [item["profile_id"] for item in catalog] == ["office-power-roundtrip"]
+    assert [item["profile_id"] for item in catalog] == ["office-power-roundtrip", "laundry-brightness-roundtrip"]
     assert catalog[0]["operation"] == "power.set"
     assert catalog[0]["target_parameters"] == {"on": False}
 
@@ -121,4 +121,40 @@ def test_baseline_state_provider_must_match_profile_binding():
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     ).model_copy(update={"state_source": "some-other-provider"})
     with pytest.raises(ValueError, match="Baseline state source mismatch"):
-        build_safe_control_session(profile, device, readiness)
+        build_safe_control_session(profile, device, readiness, live)
+
+
+def laundry_device() -> DeviceRecord:
+    profile = safe_control_profile("laundry-brightness-roundtrip")
+    return DeviceRecord(
+        id=profile.device_id, names={"Laundry Room Dimmer"},
+        ip_addresses={"192.168.99.6"}, mac_addresses={"9c:a2:f4:b7:30:be"},
+        capabilities={"kasa.local", "kasa.dimmer", "power.switch"},
+        model="KS230", device_type="smart_switch", category="smart_home",
+    )
+
+
+def test_registered_laundry_profile_captures_brightness_and_power_guard():
+    profile = safe_control_profile("laundry-brightness-roundtrip")
+    device = laundry_device()
+    live = asyncio.run(live_state(device.id, {"light.brightness": 72, "power.on": False}))
+    readiness = assess_control_readiness(
+        device, profile.operation, profile.target_parameters, live,
+        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+    )
+    session = build_safe_control_session(profile, device, readiness, live)
+    assert session.target_parameters == {"brightness": 50}
+    assert session.baseline_parameters == {"brightness": 72}
+    assert session.guard_state == {"power.on": False}
+
+
+def test_laundry_profile_rejects_power_on_guard_state():
+    profile = safe_control_profile("laundry-brightness-roundtrip")
+    device = laundry_device()
+    live = asyncio.run(live_state(device.id, {"light.brightness": 72, "power.on": True}))
+    readiness = assess_control_readiness(
+        device, profile.operation, profile.target_parameters, live,
+        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+    )
+    with pytest.raises(ValueError, match="Required guard state mismatch"):
+        build_safe_control_session(profile, device, readiness, live)

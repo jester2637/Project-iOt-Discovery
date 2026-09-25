@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 231 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 243 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -182,6 +182,10 @@ Run `python3 scripts/office_canary.py status` for a read-only status check. Run 
 Registered safe-control profiles describe a deliberately reviewed canary intent: exact device ID, expected network identity/model/capabilities, control adapter, normalized operation, target parameters, and expected read-state provider. `GET /control-session-profiles` and the read-only MCP `control_session_profiles` tool expose those profiles without opening any write gate. `POST /control-session-profiles/{profile_id}/plan` and MCP `plan_control_session` combine a profile with fresh normalized state to produce a session plan containing the target plus recovery parameters derived from the captured baseline.
 
 Session planning fails closed on identity mismatch, stale/missing state, provider-source mismatch, unsupported recovery state, or a no-op target. The generic REST/MCP surface has no arm, grant, execute, or disarm operation. Physical activation remains a separately reviewed canary process; the existing Office-specific helper remains the only live-validated activation path at this milestone.
+
+Profiles may also declare fresh guard-state requirements that must remain unchanged during a canary. The Laundry Room KS230 brightness profile is pinned to device ID `2c568630-b1a6-4efb-9b57-15aa91ee4065`, `192.168.99.6`, `9c:a2:f4:b7:30:be`, targets 50% brightness, captures the current brightness as its recovery value, and requires `power.on=false` as a guard.
+
+The root-only local CLI `scripts/safe_control_canary.py` can arm only a code-registered profile. It forces a fresh provider read, writes a root-owned session manifest and random control-token credential, opens only the exact session device/adapter/operation scopes, validates the effective policy after restart, and rolls back partial or failed activation. `scripts/safe_control_roundtrip.py` consumes that manifest, uses a separate single-use grant for the target and recovery legs, verifies normalized state plus guard state after each leg, and disarms only after the captured baseline is restored. Neither helper is exposed through REST or MCP.
 
 ### Intent-bound control grants
 
