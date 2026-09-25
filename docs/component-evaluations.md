@@ -6,13 +6,14 @@ Project iOt Discovery prefers mature reusable components when they improve capab
 
 | Item | Result |
 | --- | --- |
-| Candidate | `sandeepraju/kasa-mcp` 0.2.0 |
-| Role evaluated | Southbound Kasa MCP provider |
+| Candidate | `sandeepraju/kasa-mcp` v0.2.0 |
+| Role evaluated | Southbound Kasa MCP provider / reference implementation |
 | Evaluation date | 2026-09-25 |
-| Outcome | **KEEP OURS** |
-| Test mode | Localhost-only MCP HTTP, read-only tools only |
-| Fleet coverage | 0 of 18 devices discovered |
+| Transport dependency | `tplink-smarthome-api` v5.x |
+| Outcome | **KEEP OURS** for transport; **BORROW** interface patterns |
 
-Direct `get_device_info` tests against representative HS200, HS220, KS200M, and KS230 devices all attempted TCP port 9999 and returned connection refused. The current site firmware advertises authenticated KLAP v2 instead, which the Project iOt Discovery `python-kasa` compatibility path supports.
+The candidate exposes a concise MCP surface for discovery, device info, power, brightness, color temperature, and realtime energy statistics. Its tool schemas are separated from tool handlers, which is a useful pattern for Project iOt Discovery's own northbound MCP contract.
 
-The candidate MCP remains useful as an interface/reference implementation, but it is not suitable as the primary Kasa transport for this appliance. Project iOt Discovery keeps Kasa MCP capability northbound through its own MCP server, while device access remains behind the normalized adapter, authorization, and audit boundaries.
+The candidate documents the legacy Kasa protocol on UDP/TCP port 9999. Local TCP 9999 probes against representative HS200, HS220, KS200M, and KS230 devices on this appliance all returned connection refused. These devices instead advertise authenticated KLAP v2 and are working through Project iOt Discovery's `python-kasa` compatibility path.
+
+Project iOt Discovery therefore keeps its Kasa southbound adapter rather than inserting the candidate MCP as a provider. This preserves full local fleet coverage and keeps identity, normalized capabilities, authorization, audit, and vendor-neutral MCP semantics in one control plane.
