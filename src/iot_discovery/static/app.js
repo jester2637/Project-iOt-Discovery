@@ -4,6 +4,7 @@ const state = {
   filter: "all",
   search: "",
   selected: null,
+  liveState: {},
   socket: null,
 };
 
@@ -112,6 +113,60 @@ function renderKasaState(payload) {
   </div>`;
 }
 
+function liveStateLabel(key) {
+  const labels = {
+    "power.on": "Power",
+    "light.brightness": "Brightness",
+    "media.volume": "Volume",
+    "media.muted": "Muted",
+    "media.transport_state": "Transport",
+    "media.transport_status": "Transport status",
+    "media.transport_speed": "Speed",
+  };
+  return labels[key] || key;
+}
+
+function liveStateValue(key, value) {
+  if (key === "power.on") return value === true ? "On" : value === false ? "Off" : "Unknown";
+  if (key === "light.brightness") return Number.isFinite(value) ? `${value}%` : "Unknown";
+  if (key === "media.muted") return value === true ? "Yes" : value === false ? "No" : "Unknown";
+  return String(value ?? "Unknown");
+}
+
+function liveStateAge(seconds) {
+  if (!Number.isFinite(seconds)) return "unknown age";
+  if (seconds < 60) return `${Math.round(seconds)}s old`;
+  return `${Math.round(seconds / 60)}m old`;
+}
+
+function renderNormalizedLiveState(payload) {
+  if (!payload?.available) return '<span class="subtext">No current normalized state cached.</span>';
+  const fields = Object.entries(payload.fields || {});
+  if (!fields.length) return '<span class="subtext">No current normalized state cached.</span>';
+  return `<div class="live-state-grid">${fields.map(([key, field]) => `
+    <div class="live-state-field">
+      <span>${escapeHtml(liveStateLabel(key))}</span>
+      <strong>${escapeHtml(liveStateValue(key, field?.value))}</strong>
+      <small>${escapeHtml(field?.source || "unknown")} · ${field?.fresh ? "Fresh" : "Stale"} · ${escapeHtml(liveStateAge(field?.age_seconds))}</small>
+    </div>`).join("")}</div>`;
+}
+
+function cacheLiveState(items) {
+  state.liveState = Object.fromEntries((items || []).map((item) => [item.device_id, item]));
+}
+
+async function refreshDeviceLiveState(deviceId) {
+  const response = await fetch(`/devices/${encodeURIComponent(deviceId)}/live-state`);
+  if (!response.ok) return null;
+  const payload = await response.json();
+  state.liveState[deviceId] = payload;
+  if (state.selected?.id === deviceId) {
+    const output = $("normalizedLiveStateOutput");
+    if (output) output.innerHTML = renderNormalizedLiveState(payload);
+  }
+  return payload;
+}
+
 function matchesFilter(device) {
   const category = device.category || "unknown";
   if (state.filter === "lan") return (device.ip_addresses || []).length > 0;
@@ -166,11 +221,12 @@ function renderStats(stats) {
 }
 
 async function refresh() {
-  const [devicesRes, statsRes, candidatesRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
+  if (liveStateRes.ok) cacheLiveState(await liveStateRes.json());
   renderStats(await statsRes.json());
   renderDevices();
 }
@@ -181,6 +237,9 @@ function eventText(event) {
   if (event.type === "scan.source_completed") return [`${p.source} complete`, `${p.count ?? 0} observations`];
   if (event.type === "scan.source_failed") return [`${p.source} failed`, p.error || "adapter error"];
   if (event.type === "scan.completed") return [`Scan complete`, `${p.observations ?? 0} observations · ${p.device_count ?? 0} devices · ${p.new_devices ?? 0} new`];
+  if (event.type === "state.updated") return ["Live state updated", `${p.source || "adapter"} · ${p.device_id || "device"}`];
+  if (event.type === "state.refresh_started") return ["Live state refresh", `${p.provider || "provider"} · ${p.trigger || "automatic"}`];
+  if (event.type === "state.refresh_completed") return ["Live state refreshed", `${p.provider || "provider"} · ${p.updated ?? 0} devices`];
   if (event.type === "registry.cleared") return ["Registry cleared", "Persistent device data reset"];
   if (event.type === "service.started") return ["Service online", `v${p.version || ""}`];
   if (event.type === "scan.loop_error") return ["Background scan error", p.error || "unknown error"];
@@ -220,11 +279,30 @@ function connectEvents() {
     const event = JSON.parse(message.data);
     if (event.type === "snapshot") {
       state.devices = event.payload.devices || [];
+      cacheLiveState(event.payload.live_state || []);
       renderStats(event.payload.stats || {});
       renderDevices();
       return;
     }
     addActivity(event);
+    if (event.type === "state.updated" && event.payload?.device_id && event.payload?.state) {
+      state.liveState[event.payload.device_id] = event.payload.state;
+      if (state.selected?.id === event.payload.device_id) {
+        const output = $("normalizedLiveStateOutput");
+        if (output) output.innerHTML = renderNormalizedLiveState(event.payload.state);
+      }
+    }
+    if (event.type === "state.refresh_completed") {
+      try {
+        const response = await fetch("/live-state");
+        if (response.ok) cacheLiveState(await response.json());
+        if (state.selected?.id) {
+          const output = $("normalizedLiveStateOutput");
+          if (output) output.innerHTML = renderNormalizedLiveState(state.liveState[state.selected.id]);
+        }
+      } catch (_) {}
+    }
+    if (event.type === "registry.cleared") state.liveState = {};
     if (event.type === "scan.started") els.scanStatus.textContent = "Scanning…";
     if (event.type === "scan.completed") {
       els.scanStatus.textContent = "Updated just now";
@@ -273,17 +351,23 @@ async function showDevice(id) {
   let contract = null;
   let policy = null;
   let kasaCredentialStatus = null;
+  let normalizedLiveState = state.liveState[id] || null;
   try {
-    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse] = await Promise.all([
+    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse, liveStateResponse] = await Promise.all([
       fetch(`/devices/${encodeURIComponent(id)}/observations?limit=12`),
       fetch(`/devices/${encodeURIComponent(id)}/capability-contract`),
       fetch("/control-policy"),
       fetch("/kasa-credential-status"),
+      fetch(`/devices/${encodeURIComponent(id)}/live-state`),
     ]);
     if (historyResponse.ok) history = await historyResponse.json();
     if (contractResponse.ok) contract = await contractResponse.json();
     if (policyResponse.ok) policy = await policyResponse.json();
     if (kasaCredentialResponse.ok) kasaCredentialStatus = await kasaCredentialResponse.json();
+    if (liveStateResponse.ok) {
+      normalizedLiveState = await liveStateResponse.json();
+      state.liveState[id] = normalizedLiveState;
+    }
   } catch (_) {}
 
   const matches = state.candidates
@@ -324,6 +408,7 @@ async function showDevice(id) {
     <div class="detail-card"><label>Control readiness</label><div>${escapeHtml(readiness)}</div></div>
     <div class="detail-card"><label>Matched adapters</label><div>${lines(adapters)}</div></div>
     <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
+    <div class="detail-card detail-wide"><label>Normalized live state</label><div id="normalizedLiveStateOutput">${renderNormalizedLiveState(normalizedLiveState)}</div></div>
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
     <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
@@ -361,6 +446,7 @@ async function showDevice(id) {
         const response = await fetch(`/devices/${encodeURIComponent(id)}/adapters/upnp-av/state`);
         if (!response.ok) throw new Error(await response.text());
         output.textContent = JSON.stringify(await response.json(), null, 2);
+        await refreshDeviceLiveState(id);
       } catch (error) {
         output.textContent = String(error);
       } finally {
@@ -379,6 +465,7 @@ async function showDevice(id) {
         const response = await fetch(`/devices/${encodeURIComponent(id)}/kasa-state`);
         if (!response.ok) throw new Error(await response.text());
         output.innerHTML = renderKasaState(await response.json());
+        await refreshDeviceLiveState(id);
       } catch (error) {
         output.textContent = String(error);
       } finally {

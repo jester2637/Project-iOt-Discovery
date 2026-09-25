@@ -18,6 +18,7 @@ from .adapter_probes import probe_device_adapters
 from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
 from .kasa_reconcile import reconcile_kasa_metadata
+from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
 from .control_policy import current_control_policy
 from .control_authorization import evaluate_control_authorization
 from .commands import plan_device_command
@@ -36,11 +37,30 @@ SCAN_INTERVAL = float(os.environ.get("IOT_DISCOVERY_SCAN_INTERVAL", "60"))
 AUTO_DISCOVERY = os.environ.get("IOT_DISCOVERY_AUTO_SCAN", "1") != "0"
 KASA_METADATA_RECONCILE = os.environ.get("IOT_DISCOVERY_KASA_METADATA_RECONCILE", "1") != "0"
 KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL", "900")))
+LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
+LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
+LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 registry = DeviceRegistry(store=STORE)
 events = EventBroker()
+live_state = LiveStateStore(STORE)
 scan_lock = asyncio.Lock()
-kasa_metadata_lock = asyncio.Lock()
+kasa_read_lock = asyncio.Lock()
+
+
+async def _on_live_state_change(snapshot: Any, changed_fields: list[str], source: str) -> None:
+    await events.publish(
+        "state.updated",
+        {
+            "device_id": snapshot.device_id,
+            "source": source,
+            "changed_fields": changed_fields,
+            "state": snapshot.model_dump(mode="json"),
+        },
+    )
+
+
+live_state.set_change_callback(_on_live_state_change)
 
 
 class DiscoveryRequest(BaseModel):
@@ -170,9 +190,14 @@ mcp_proxy = RestartableMCPApp()
 
 
 async def _reconcile_kasa_metadata_internal(trigger: str) -> dict[str, Any]:
-    async with kasa_metadata_lock:
+    async with kasa_read_lock:
         await events.publish("kasa.metadata_reconcile_started", {"trigger": trigger})
-        result = await reconcile_kasa_metadata(registry, timeout=3.0)
+        result = await reconcile_kasa_metadata(
+            registry,
+            timeout=3.0,
+            state_store=live_state,
+            state_stale_after_seconds=LIVE_STATE_STALE_AFTER,
+        )
         await events.publish(
             "kasa.metadata_reconcile_completed",
             {
@@ -185,7 +210,61 @@ async def _reconcile_kasa_metadata_internal(trigger: str) -> dict[str, Any]:
                 "errors": result["errors"],
             },
         )
+        await events.publish(
+            "state.refresh_completed",
+            {
+                "provider": "kasa", "trigger": f"{trigger}:metadata",
+                "configured": result["configured"], "updated": result["updated"],
+                "errors": result["errors"],
+            },
+        )
         return result
+
+
+async def _publish_live_state(
+    device_id: str, source: str, values: dict[str, Any], stale_after_seconds: float,
+) -> dict[str, Any]:
+    snapshot = await live_state.update(
+        device_id, source, values, stale_after_seconds=stale_after_seconds,
+    )
+    return snapshot.model_dump(mode="json")
+
+
+def _safe_kasa_state_error(exc: Exception) -> dict[str, str]:
+    if isinstance(exc, KasaReadFailure):
+        return {"category": exc.category, "reason": exc.reason}
+    if isinstance(exc, KasaCredentialsNotConfigured):
+        return {"category": "credentials", "reason": "credentials_not_configured"}
+    return {"category": "internal", "reason": type(exc).__name__}
+
+
+async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
+    status = current_kasa_credential_status()
+    devices = [item for item in await registry.list_devices() if "kasa.local" in item.capabilities]
+    result: dict[str, Any] = {
+        "configured": status.configured, "eligible": len(devices),
+        "attempted": 0, "updated": 0, "errors": {},
+    }
+    if not status.configured:
+        return result
+    async with kasa_read_lock:
+        await events.publish("state.refresh_started", {"provider": "kasa", "trigger": trigger})
+        for item in devices:
+            result["attempted"] += 1
+            try:
+                state = await read_kasa_state(item, timeout=3.0)
+                await _publish_live_state(
+                    item.id, "kasa-local", kasa_state_values(state), LIVE_STATE_STALE_AFTER,
+                )
+            except Exception as exc:
+                result["errors"][item.id] = _safe_kasa_state_error(exc)
+                continue
+            result["updated"] += 1
+    await events.publish(
+        "state.refresh_completed",
+        {"provider": "kasa", "trigger": trigger, **result},
+    )
+    return result
 
 
 async def _auto_discovery_loop() -> None:
@@ -215,9 +294,24 @@ async def _kasa_metadata_loop() -> None:
         await asyncio.sleep(KASA_METADATA_REFRESH_INTERVAL)
 
 
+async def _kasa_live_state_loop() -> None:
+    await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
+    while True:
+        try:
+            await _refresh_kasa_live_state_internal("automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "state.refresh_loop_error",
+                {"provider": "kasa", "error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    mcp_server = create_mcp_server(registry, _discover_internal)
+    mcp_server = create_mcp_server(registry, _discover_internal, live_state)
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
         json_response=True,
@@ -235,6 +329,9 @@ async def lifespan(_: FastAPI):
                     "scan_interval": SCAN_INTERVAL,
                     "kasa_metadata_reconcile": KASA_METADATA_RECONCILE,
                     "kasa_metadata_refresh_interval": KASA_METADATA_REFRESH_INTERVAL,
+                    "live_state_auto_refresh": LIVE_STATE_AUTO_REFRESH,
+                    "live_state_refresh_interval": LIVE_STATE_REFRESH_INTERVAL,
+                    "live_state_stale_after": LIVE_STATE_STALE_AFTER,
                 },
             )
             tasks: list[asyncio.Task[None]] = []
@@ -242,6 +339,8 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(_auto_discovery_loop()))
             if KASA_METADATA_RECONCILE:
                 tasks.append(asyncio.create_task(_kasa_metadata_loop()))
+            if LIVE_STATE_AUTO_REFRESH:
+                tasks.append(asyncio.create_task(_kasa_live_state_loop()))
             try:
                 yield
             finally:
@@ -277,6 +376,7 @@ async def api_info() -> dict[str, object]:
 
 @app.get("/health")
 async def health() -> dict[str, object]:
+    live_state_stats = await live_state.stats()
     return {
         "status": "ok",
         "version": __version__,
@@ -287,6 +387,10 @@ async def health() -> dict[str, object]:
         "scan_interval_seconds": SCAN_INTERVAL,
         "kasa_metadata_reconcile": KASA_METADATA_RECONCILE,
         "kasa_metadata_refresh_interval_seconds": KASA_METADATA_REFRESH_INTERVAL,
+        "live_state_auto_refresh": LIVE_STATE_AUTO_REFRESH,
+        "live_state_refresh_interval_seconds": LIVE_STATE_REFRESH_INTERVAL,
+        "live_state_stale_after_seconds": LIVE_STATE_STALE_AFTER,
+        "live_state": live_state_stats,
         "live_events": "/ws/events",
         "mcp": "/mcp/",
         "control_enabled": current_control_policy().enabled,
@@ -304,6 +408,25 @@ async def device(device_id: str) -> DeviceRecord:
         if item.id == device_id:
             return item
     raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.get("/live-state")
+async def list_live_state(fresh_only: bool = Query(default=False)) -> list[dict[str, object]]:
+    snapshots = await live_state.list(fresh_only=fresh_only)
+    return [item.model_dump(mode="json") for item in snapshots]
+
+
+@app.get("/live-state/stats")
+async def live_state_stats() -> dict[str, int]:
+    return await live_state.stats()
+
+
+@app.get("/devices/{device_id}/live-state")
+async def device_live_state(device_id: str) -> dict[str, object]:
+    known = {item.id for item in await registry.list_devices()}
+    if device_id not in known:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return (await live_state.get(device_id)).model_dump(mode="json")
 
 
 @app.put("/devices/{device_id}/override")
@@ -378,6 +501,9 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
             raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await _publish_live_state(
+            item.id, "kasa-local", kasa_state_values(state), LIVE_STATE_STALE_AFTER,
+        )
         return state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
@@ -498,6 +624,9 @@ async def upnp_av_state(
     for item in await registry.list_devices():
         if item.id == device_id:
             state = await read_upnp_av_state(item, timeout=timeout)
+            await _publish_live_state(
+                item.id, "upnp-av", upnp_av_state_values(state), LIVE_STATE_STALE_AFTER,
+            )
             return state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
@@ -551,6 +680,7 @@ async def clear_devices(authorization: str | None = Header(default=None)) -> dic
     if not decision.allowed:
         raise HTTPException(status_code=403, detail=decision.reason)
     await registry.clear()
+    await live_state.clear()
     await events.publish("registry.cleared", {})
     return {"status": "cleared"}
 
@@ -576,6 +706,7 @@ async def websocket_events(websocket: WebSocket) -> None:
                 "payload": {
                     "stats": await registry.stats(),
                     "devices": [item.model_dump(mode="json") for item in await registry.list_devices()],
+                    "live_state": [item.model_dump(mode="json") for item in await live_state.list()],
                 },
             }
         )
