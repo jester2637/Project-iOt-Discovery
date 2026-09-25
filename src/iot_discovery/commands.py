@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .control_policy import current_control_policy
+from .control_execution import has_control_executor
 from .models import DeviceRecord
 
 
@@ -165,7 +166,7 @@ def plan_device_command(
         if device.id not in policy.allowed_devices:
             reasons.append(f"Device is not explicitly enabled for writes: {device.id}")
 
-    adapter_implemented = adapter_id == "upnp-av"
+    adapter_implemented = has_control_executor(adapter_id)
     if adapter_id and not adapter_implemented:
         reasons.append(f"Write executor is not implemented for adapter: {adapter_id}")
     if adapter_implemented:

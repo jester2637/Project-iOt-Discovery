@@ -15,5 +15,6 @@ def test_mcp_exposes_read_only_live_state_tools():
     names = {tool.name for tool in tools}
     assert "get_live_state" in names
     assert "list_live_state" in names
+    assert "control_executors" in names
     assert "set_live_state" not in names
     assert "execute_kasa_command" not in names
