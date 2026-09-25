@@ -54,6 +54,7 @@ Key endpoints include:
 - `GET /devices` and `GET /devices/{device_id}`
 - `GET /stats` and `GET /categories`
 - `GET /identity-candidates`
+- `GET /discovery-sources` (registered non-mutating discovery sources)
 - `GET /adapters` (runtime readiness for probe/state/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
@@ -74,6 +75,7 @@ Automatic scans default to every 60 seconds. Override with `IOT_DISCOVERY_SCAN_I
 The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Current tools are:
 
 - `registry_stats`
+- `discovery_sources`
 - `category_stats`
 - `adapter_runtime`
 - `control_policy`
@@ -115,7 +117,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 162 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 170 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -130,6 +132,12 @@ When Kasa credentials are configured, the appliance performs a read-only authent
 The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, but the Kasa adapter remains `adapter_implemented=false` and every Kasa plan remains `executable=false`. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
 
 This planning layer is intentionally separate from execution authorization. Even if future control policy scopes are configured for `kasa-local`, Project iOt Discovery still has no Kasa write executor in this milestone. Physical device mutation requires a separate deliberate implementation and security review.
+
+### Discovery source registry
+
+Discovery dispatch now uses an immutable source registry instead of a source-specific conditional chain. The registry contains the existing `ble`, `kasa`, `mdns`, `neighbor`, and `ssdp` scanners and records whether each scanner accepts a timeout. All discovery sources are explicitly non-mutating, and runtime dispatch refuses any future registry entry marked mutating. Automatic scans, manual REST scans, and MCP scans resolve their supported source list from the same registry.
+
+`GET /discovery-sources` and the read-only MCP `discovery_sources` tool expose the current catalog. Unknown source IDs fail closed before any scanner runs, and the existing neighbor scanner retains its no-timeout call signature while the other scanners receive the requested timeout.
 
 ### Adapter runtime readiness
 

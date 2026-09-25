@@ -36,6 +36,19 @@ def test_identity_candidates_endpoint_returns_reviewable_links():
         assert {"left_device_id", "right_device_id", "confidence", "evidence"} <= set(payload[0])
 
 
+def test_discovery_source_registry_snapshot_is_immutable():
+    from iot_discovery import app as app_module
+    assert isinstance(app_module.DISCOVERY_SOURCES, frozenset)
+
+
+def test_discovery_source_catalog_is_non_mutating():
+    response = client.get("/discovery-sources")
+    assert response.status_code == 200
+    payload = response.json()
+    assert {item["source_id"] for item in payload} == {"ble", "kasa", "mdns", "neighbor", "ssdp"}
+    assert all(item["mutating"] is False for item in payload)
+
+
 def test_adapter_catalog_is_read_only_planned():
     response = client.get("/adapters")
     assert response.status_code == 200

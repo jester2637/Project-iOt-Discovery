@@ -7,6 +7,7 @@ from mcp.server.mcpserver import MCPServer
 
 from . import __version__
 from .identity_links import find_identity_candidates
+from .discovery_registry import discovery_source_catalog, discovery_source_names
 from .capabilities import build_capability_contract
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters as run_adapter_probes
@@ -69,6 +70,10 @@ def create_mcp_server(
         unknown = counts.get("unknown", 0)
         total = sum(counts.values())
         return {"counts": counts, "classified": total - unknown, "unknown": unknown, "total": total}
+
+    @server.tool(description="List registered non-mutating discovery sources.")
+    async def discovery_sources() -> list[dict[str, object]]:
+        return discovery_source_catalog()
 
     @server.tool(description="List adapter runtime readiness for probes, state readers, and control executors.")
     async def adapter_runtime() -> list[dict[str, object]]:
@@ -251,7 +256,7 @@ def create_mcp_server(
         sources: list[str] | None = None,
         timeout: float = 3.0,
     ) -> dict[str, Any]:
-        selected = sources or ["ble", "kasa", "mdns", "neighbor", "ssdp"]
+        selected = sources or list(discovery_source_names())
         if timeout < 0.5 or timeout > 15:
             raise ValueError("timeout must be between 0.5 and 15 seconds")
         result = await discoverer(selected, timeout, "mcp")
