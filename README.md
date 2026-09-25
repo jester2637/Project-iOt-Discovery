@@ -55,7 +55,8 @@ Key endpoints include:
 - `GET /stats` and `GET /categories`
 - `GET /identity-candidates`
 - `GET /discovery-sources` (registered non-mutating discovery sources)
-- `GET /adapters` (runtime readiness for probe/state/control surfaces)
+- `GET /command-planners` (registered non-mutating command planners)
+- `GET /adapters` (runtime readiness for probe/state/planner/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
@@ -76,6 +77,7 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 
 - `registry_stats`
 - `discovery_sources`
+- `command_planners`
 - `category_stats`
 - `adapter_runtime`
 - `control_policy`
@@ -117,7 +119,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 170 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 177 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -139,9 +141,15 @@ Discovery dispatch now uses an immutable source registry instead of a source-spe
 
 `GET /discovery-sources` and the read-only MCP `discovery_sources` tool expose the current catalog. Unknown source IDs fail closed before any scanner runs, and the existing neighbor scanner retains its no-timeout call signature while the other scanners receive the requested timeout.
 
+### Command planner registry
+
+Command planning now resolves provider adapters through an immutable planner registry instead of a provider-specific conditional chain. The registry maps normalized operations plus required discovery capabilities to the existing `upnp-av` and `kasa-local` transport-plan builders. Planning remains non-mutating, and Kasa continues to have no control executor.
+
+`GET /command-planners` and the read-only MCP `command_planners` tool expose the catalog. Planner selection fails closed if multiple planners ever match the same device/operation or if a future planner is marked mutating. The adapter runtime matrix also reports `command_planner_implemented` alongside probe, state-reader, and control-executor readiness.
+
 ### Adapter runtime readiness
 
-Adapter probing now dispatches through an immutable probe registry instead of provider-specific conditionals. `GET /adapters` retains the existing catalog fields and adds `probe_implemented`, `state_reader_implemented`, and `control_executor_implemented`, making the difference between planned integration and working runtime support explicit. MCP exposes the same matrix through the read-only `adapter_runtime` tool.
+Adapter probing now dispatches through an immutable probe registry instead of provider-specific conditionals. `GET /adapters` retains the existing catalog fields and adds `probe_implemented`, `state_reader_implemented`, `command_planner_implemented`, and `control_executor_implemented`, making the difference between planned integration and working runtime support explicit. MCP exposes the same matrix through the read-only `adapter_runtime` tool.
 
 The current matrix shows both `kasa-local` and `upnp-av` with implemented read-only probes and state readers. Only the pre-existing `upnp-av` control executor is registered; `kasa-local` remains non-executable. Adapters without a registered probe return a read-only `not_implemented` result without network activity.
 

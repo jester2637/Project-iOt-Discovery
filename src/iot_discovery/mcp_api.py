@@ -9,6 +9,7 @@ from . import __version__
 from .identity_links import find_identity_candidates
 from .discovery_registry import discovery_source_catalog, discovery_source_names
 from .capabilities import build_capability_contract
+from .command_planners import command_planner_catalog
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
@@ -74,6 +75,10 @@ def create_mcp_server(
     @server.tool(description="List registered non-mutating discovery sources.")
     async def discovery_sources() -> list[dict[str, object]]:
         return discovery_source_catalog()
+
+    @server.tool(description="List registered non-mutating command planners.")
+    async def command_planners() -> list[dict[str, object]]:
+        return command_planner_catalog()
 
     @server.tool(description="List adapter runtime readiness for probes, state readers, and control executors.")
     async def adapter_runtime() -> list[dict[str, object]]:

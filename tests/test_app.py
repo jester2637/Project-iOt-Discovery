@@ -49,6 +49,14 @@ def test_discovery_source_catalog_is_non_mutating():
     assert all(item["mutating"] is False for item in payload)
 
 
+def test_command_planner_catalog_is_non_mutating():
+    response = client.get("/command-planners")
+    assert response.status_code == 200
+    payload = response.json()
+    assert {item["adapter_id"] for item in payload} == {"kasa-local", "upnp-av"}
+    assert all(item["mutating"] is False for item in payload)
+
+
 def test_adapter_catalog_is_read_only_planned():
     response = client.get("/adapters")
     assert response.status_code == 200
