@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 218 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 231 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -177,6 +177,12 @@ The first appliance canary is intentionally pinned to the Office HS200 (`192.168
 
 Run `python3 scripts/office_canary.py status` for a read-only status check. Run `sudo python3 scripts/office_canary.py disable` to remove the canary drop-in and token and restart the service. Control tokens supplied through systemd `LoadCredential=control_token:...` take precedence over the development environment variable and are never returned by status APIs.
 
+### Safe-control session planning
+
+Registered safe-control profiles describe a deliberately reviewed canary intent: exact device ID, expected network identity/model/capabilities, control adapter, normalized operation, target parameters, and expected read-state provider. `GET /control-session-profiles` and the read-only MCP `control_session_profiles` tool expose those profiles without opening any write gate. `POST /control-session-profiles/{profile_id}/plan` and MCP `plan_control_session` combine a profile with fresh normalized state to produce a session plan containing the target plus recovery parameters derived from the captured baseline.
+
+Session planning fails closed on identity mismatch, stale/missing state, provider-source mismatch, unsupported recovery state, or a no-op target. The generic REST/MCP surface has no arm, grant, execute, or disarm operation. Physical activation remains a separately reviewed canary process; the existing Office-specific helper remains the only live-validated activation path at this milestone.
+
 ### Intent-bound control grants
 
 The long-lived control Bearer token no longer authorizes physical execution directly. It may only mint a short-lived control grant after the current device, adapter, and operation policy scopes are validated and a registered control executor exists. Grants are bound to the normalized command intent, stored only as token hashes in memory, expire after 60 seconds by default (configurable from 5 to 300 seconds), and are consumed on first use. Service restart invalidates every outstanding grant.
@@ -187,7 +193,7 @@ The long-lived control Bearer token no longer authorizes physical execution dire
 
 Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry contains `upnp-av` and `kasa-local`. Kasa execution supports only the allowlisted normalized operations `power.set` and `light.set_brightness`, re-verifies device identity before authenticated access, and remains disabled unless `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool, including implementation and enablement state. Unsupported or disabled execution attempts are fail-closed and auditable.
 
-Kasa write code is now present, but this milestone does not enable physical-control behavior on the appliance. A Kasa mutation requires the global control gate, the Kasa provider gate, explicit device/adapter/operation scopes, Bearer-authorized grant issuance, successful single-use grant consumption, and fresh policy validation in the dispatcher.
+Kasa write code is present and has been physically canary-validated on the Office HS200, but it remains disabled on the appliance outside an explicitly armed safe-control canary. A Kasa mutation requires the global control gate, the Kasa provider gate, explicit device/adapter/operation scopes, Bearer-authorized grant issuance, successful single-use grant consumption, and fresh policy validation in the dispatcher.
 
 ### Vendor-neutral live state
 
@@ -203,4 +209,4 @@ Read-only REST/dashboard/MCP access currently assumes a trusted local network. M
 
 Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control Bearer token can only mint an intent-bound single-use grant when control is enabled and the device/adapter/operation scopes match. Physical execution requires that grant through `X-Control-Grant`, rechecks policy, and consumes the grant before provider dispatch. MCP remains non-mutating. Control attempts and grant issuance are audited without storing Bearer tokens or grant secrets.
 
-The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. No live state-changing action has been validated against a physical device yet.
+The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. A live Office HS200 canary successfully completed ON → OFF → verified OFF → ON → verified ON using separate single-use grants, after which the canary automatically removed its control token/drop-in and returned the appliance to the disabled default state.

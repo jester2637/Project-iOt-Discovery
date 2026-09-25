@@ -24,6 +24,9 @@ from .state_providers import (
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
 from .control_readiness import assess_control_readiness
+from .control_sessions import (
+    build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
+)
 from .registry import DeviceRegistry
 
 Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
@@ -154,6 +157,30 @@ def create_mcp_server(
             if device.id == device_id:
                 return plan_device_command(device, operation, parameters or {}).model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="List registered safe-control session profiles. Read-only; no control gate is opened.")
+    async def control_session_profiles() -> list[dict[str, object]]:
+        return safe_control_profile_catalog()
+
+    @server.tool(description="Plan one registered safe-control session from fresh normalized state. Read-only; no grant is minted and no command is executed.")
+    async def plan_control_session(profile_id: str) -> dict[str, Any]:
+        try:
+            profile = safe_control_profile(profile_id)
+        except KeyError as exc:
+            raise ValueError(str(exc)) from exc
+        for device in await registry.list_devices():
+            if device.id != profile.device_id:
+                continue
+            readiness = assess_control_readiness(
+                device, profile.operation, profile.target_parameters, await state_store.get(device.id),
+                expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+            )
+            try:
+                session = build_safe_control_session(profile, device, readiness)
+                return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": True, "session": session.model_dump(mode="json"), "errors": []}
+            except ValueError as exc:
+                return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": False, "session": None, "errors": [str(exc)]}
+        raise ValueError(f"Profile device is not present: {profile.device_id}")
 
     @server.tool(description="Assess control readiness for one normalized command without minting a grant or executing it.")
     async def control_readiness(
