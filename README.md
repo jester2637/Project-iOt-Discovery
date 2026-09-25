@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 210 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 218 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -172,6 +172,10 @@ A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endp
 `POST /devices/{device_id}/control-readiness` and the read-only MCP `control_readiness` tool assess a normalized command intent without minting a grant or executing it. The assessment reports identity/address evidence, fresh normalized current state, desired state, whether a change is actually needed, planner/executor readiness, global and provider gate state, exact device/adapter/operation scope status, and whether the control token is configured. Optional `expected_ip` and `expected_mac` values bind a canary assessment to the operator-selected network identity and fail closed on mismatch.
 
 For operations with a normalized current-state field, stale or missing state blocks canary activation. A request that already matches the fresh current state is also not activation-ready because it would not produce an observable test. `activation_ready=true` means configuration prerequisites are satisfied to proceed to one-time grant issuance; an intent-bound single-use grant is still required before `/execute` can dispatch a physical mutation. The readiness path itself performs no device mutation and is safe to expose through MCP.
+
+The first appliance canary is intentionally pinned to the Office HS200 (`192.168.99.107`, `48:22:54:2e:65:95`). Run `sudo python3 scripts/office_canary.py enable` to arm only that device for `kasa-local` `power.set`. The helper validates the exact registry identity, requires a fresh ON state for the planned OFF test, generates a root-only random `control_token` systemd credential, applies only the exact Office/device/adapter/operation scopes, restarts the service, and rolls back automatically unless the effective policy remains Office-only and readiness becomes clean. It does not mint a grant and contains no execution path.
+
+Run `python3 scripts/office_canary.py status` for a read-only status check. Run `sudo python3 scripts/office_canary.py disable` to remove the canary drop-in and token and restart the service. Control tokens supplied through systemd `LoadCredential=control_token:...` take precedence over the development environment variable and are never returned by status APIs.
 
 ### Intent-bound control grants
 
