@@ -14,7 +14,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=IOT_DISCOVERY_DATA_DIR=/home/iotuser/project-iot-discovery/data
 Environment=IOT_DISCOVERY_AUTO_SCAN=1
 Environment=IOT_DISCOVERY_SCAN_INTERVAL=60
-ExecStart=/home/iotuser/project-iot-discovery/.venv/bin/uvicorn iot_discovery.app:app --host 0.0.0.0 --port 8080
+ExecStart=/home/iotuser/project-iot-discovery/.venv/bin/python -m iot_discovery.server
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
