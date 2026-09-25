@@ -3,6 +3,7 @@ from __future__ import annotations
 from .adapter_probes import has_adapter_probe
 from .capabilities import adapter_catalog
 from .control_execution import has_control_executor
+from .command_planners import has_command_planner
 from .state_providers import has_state_provider
 
 
@@ -14,6 +15,7 @@ def adapter_runtime_catalog() -> list[dict[str, object]]:
             **adapter,
             "probe_implemented": has_adapter_probe(adapter_id),
             "state_reader_implemented": has_state_provider(adapter_id),
+            "command_planner_implemented": has_command_planner(adapter_id),
             "control_executor_implemented": has_control_executor(adapter_id),
         })
     return result

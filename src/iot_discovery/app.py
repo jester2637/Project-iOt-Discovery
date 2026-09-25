@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .capabilities import build_capability_contract
+from .command_planners import command_planner_catalog
 from .discovery_registry import (
     discovery_source_catalog,
     discovery_source_names,
@@ -472,6 +473,11 @@ async def adapters() -> list[dict[str, object]]:
 @app.get("/discovery-sources")
 async def discovery_sources() -> list[dict[str, object]]:
     return discovery_source_catalog()
+
+
+@app.get("/command-planners")
+async def command_planners() -> list[dict[str, object]]:
+    return command_planner_catalog()
 
 
 @app.get("/control-policy")
