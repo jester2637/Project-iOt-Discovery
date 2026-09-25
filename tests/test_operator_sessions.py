@@ -1,0 +1,225 @@
+import inspect
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from iot_discovery.app import app
+from iot_discovery.operator_sessions import (
+    COOKIE_NAME,
+    OperatorSessionError,
+    OperatorSessionManager,
+    current_operator_session_policy,
+    token_digest,
+)
+
+
+def write_ticket(path, token, expires_at):
+    path.write_text(json.dumps({
+        "version": 1,
+        "token_digest": token_digest(token),
+        "created_at": expires_at - 60,
+        "expires_at": expires_at,
+    }), encoding="utf-8")
+
+
+def test_operator_sessions_default_disabled(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", raising=False)
+    assert current_operator_session_policy().enabled is False
+
+
+def test_manager_rejects_when_disabled(monkeypatch, tmp_path):
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", raising=False)
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(tmp_path / "pair.json"))
+    with pytest.raises(OperatorSessionError, match="disabled"):
+        OperatorSessionManager().consume_pairing_token(
+            "a" * 24, scheme="https", client_host="192.168.1.10", user_agent="test"
+        )
+
+
+def test_manager_rejects_plain_http_lan_without_consuming_ticket(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    write_ticket(path, token, time.time() + 120)
+    with pytest.raises(OperatorSessionError, match="requires HTTPS"):
+        OperatorSessionManager().consume_pairing_token(
+            token, scheme="http", client_host="192.168.1.10", user_agent="test"
+        )
+    assert path.exists()
+
+
+def test_pairing_is_single_use_and_session_is_client_and_csrf_bound(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    now = [1000.0]
+    write_ticket(path, token, now[0] + 120)
+    manager = OperatorSessionManager(clock=lambda: now[0])
+    issued = manager.consume_pairing_token(
+        token, scheme="https", client_host="192.168.1.10", user_agent="browser-a"
+    )
+    assert not path.exists()
+    assert token not in issued.cookie_value
+    assert manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.10", user_agent="browser-a"
+    ).authenticated is True
+    assert manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.11", user_agent="browser-a"
+    ).authenticated is False
+    assert manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.10", user_agent="browser-b"
+    ).authenticated is False
+    assert manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.10", user_agent="browser-a",
+        csrf_token="wrong", require_csrf=True,
+    ).authenticated is False
+    assert manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.10", user_agent="browser-a",
+        csrf_token=issued.csrf_token, require_csrf=True,
+    ).authenticated is True
+    with pytest.raises(OperatorSessionError, match="pairing failed"):
+        manager.consume_pairing_token(
+            token, scheme="https", client_host="192.168.1.10", user_agent="browser-a"
+        )
+
+
+def test_operator_session_expires(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSION_TTL", "60")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    now = [1000.0]
+    write_ticket(path, token, now[0] + 120)
+    manager = OperatorSessionManager(clock=lambda: now[0])
+    issued = manager.consume_pairing_token(
+        token, scheme="https", client_host="192.168.1.10", user_agent="browser-a"
+    )
+    now[0] += 61
+    status = manager.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.10", user_agent="browser-a"
+    )
+    assert status.authenticated is False
+    assert "expired" in status.reason
+
+
+def test_operator_pair_route_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", raising=False)
+    with TestClient(app, base_url="https://iot.test") as client:
+        response = client.post("/operator/pair", json={"token": "a" * 24})
+    assert response.status_code == 503
+
+
+def test_operator_pair_route_uses_secure_http_only_cookie_and_csrf(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    write_ticket(path, token, time.time() + 120)
+    with TestClient(app, base_url="https://iot.test") as client:
+        paired = client.post("/operator/pair", json={"token": token})
+        assert paired.status_code == 200
+        assert paired.headers["cache-control"] == "no-store"
+        body = paired.json()
+        assert body["authenticated"] is True
+        assert body["csrf_header"] == "X-IOT-Operator-CSRF"
+        cookie = paired.headers["set-cookie"]
+        assert "HttpOnly" in cookie
+        assert "SameSite=strict" in cookie
+        assert "Secure" in cookie
+        assert token not in cookie
+        status = client.get("/operator/session")
+        assert status.headers["cache-control"] == "no-store"
+        assert status.json()["authenticated"] is True
+        bad_logout = client.post("/operator/logout", headers={"X-IOT-Operator-CSRF": "wrong"})
+        assert bad_logout.status_code == 403
+        logout = client.post(
+            "/operator/logout", headers={"X-IOT-Operator-CSRF": body["csrf_token"]}
+        )
+        assert logout.status_code == 200
+        assert logout.headers["cache-control"] == "no-store"
+        assert logout.json()["authenticated"] is False
+        assert client.get("/operator/session").json()["authenticated"] is False
+
+
+def test_plain_http_lan_pairing_route_fails_closed(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    write_ticket(path, token, time.time() + 120)
+    with TestClient(app, base_url="http://192.168.99.129") as client:
+        response = client.post("/operator/pair", json={"token": token})
+    assert response.status_code == 403
+    assert path.exists()
+
+
+def test_security_policy_advertises_operator_boundary(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", raising=False)
+    with TestClient(app) as client:
+        payload = client.get("/security-policy").json()
+    assert payload["operator_sessions_enabled"] is False
+    assert payload["operator_pairing_requires_secure_transport"] is True
+    assert 60 <= payload["operator_session_ttl_seconds"] <= 3600
+    assert 30 <= payload["operator_pairing_ttl_seconds"] <= 600
+    assert payload["dashboard_mutating_control_exposed"] is False
+
+
+def test_operator_routes_do_not_expose_control_grant_or_execution():
+    with TestClient(app) as client:
+        schema = client.get("/openapi.json").json()
+    for path in ("/operator/pair", "/operator/session", "/operator/logout"):
+        assert path in schema["paths"]
+    pair_schema = json.dumps(schema["paths"]["/operator/pair"])
+    assert "control-grant" not in pair_schema
+    assert "X-Control-Grant" not in pair_schema
+    assert "IOT_DISCOVERY_CONTROL_TOKEN" not in pair_schema
+
+def test_pairing_helper_writes_only_digest(monkeypatch, tmp_path):
+    pairing_file = tmp_path / "pair.json"
+    env = os.environ.copy()
+    env["IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED"] = "1"
+    env["IOT_DISCOVERY_OPERATOR_PAIRING_FILE"] = str(pairing_file)
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "operator_pair.py")],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    token = lines[1]
+    stored = pairing_file.read_text(encoding="utf-8")
+    payload = json.loads(stored)
+    assert token not in stored
+    assert payload["token_digest"] == token_digest(token)
+    assert payload["expires_at"] > payload["created_at"]
+
+def test_malformed_pairing_ticket_fails_generically(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "pairing-token-value-123456789"
+    path.write_text(json.dumps({
+        "token_digest": token_digest(token), "expires_at": "not-a-timestamp"
+    }), encoding="utf-8")
+    with pytest.raises(OperatorSessionError, match="Operator pairing failed"):
+        OperatorSessionManager().consume_pairing_token(
+            token, scheme="https", client_host="192.168.1.10", user_agent="test"
+        )
+
+
+def test_operator_sessions_are_not_accepted_by_physical_control_handlers():
+    from iot_discovery import app as app_module
+
+    grant_source = inspect.getsource(app_module.issue_control_grant)
+    execute_source = inspect.getsource(app_module.execute_command)
+    assert "operator_sessions" not in grant_source
+    assert "operator_sessions" not in execute_source
+    assert "evaluate_control_authorization" in grant_source
+    assert "control_grants.consume" in execute_source
