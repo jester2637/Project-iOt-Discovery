@@ -132,3 +132,24 @@ def test_legacy_office_artifacts_block_generic_arming(monkeypatch, tmp_path):
     monkeypatch.setattr(canary, "LEGACY_TOKEN_FILE", tmp_path / "office.token")
     with pytest.raises(RuntimeError, match="Legacy Office canary artifacts"):
         canary._validate_no_conflicting_artifacts()
+
+
+def test_post_activation_treats_allowed_operation_order_as_irrelevant(monkeypatch):
+    expected = laundry_session()
+    actual = dict(expected)
+    actual["allowed_operations"] = list(reversed(expected["allowed_operations"]))
+    monkeypatch.setattr(canary, "_profile_plan", lambda profile_id: {
+        "session_plannable": True,
+        "readiness": {"activation_ready": True, "blockers": []},
+        "session": actual,
+    })
+    monkeypatch.setattr(canary, "_api", lambda path, **kwargs: {
+        "enabled": True,
+        "allowed_devices": [expected["device_id"]],
+        "allowed_adapters": [expected["adapter_id"]],
+        "allowed_operations": list(reversed(expected["allowed_operations"])),
+    })
+    monkeypatch.setattr(canary, "_executor", lambda adapter: {
+        "adapter_id": adapter, "implemented": True, "enabled": True,
+    })
+    canary._validate_post_activation("laundry-brightness-roundtrip", expected)

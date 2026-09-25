@@ -232,9 +232,11 @@ def _validate_post_activation(profile_id: str, expected_session: dict) -> None:
         raise RuntimeError("Post-activation readiness did not become clean.")
     for key in ("device_id", "adapter_id", "operation", "target_parameters",
                 "baseline_parameters", "state_key", "baseline_state",
-                "recovery_commands", "allowed_operations"):
+                "recovery_commands"):
         if session.get(key) != expected_session.get(key):
             raise RuntimeError(f"Post-activation session changed unexpectedly: {key}")
+    if set(session.get("allowed_operations") or []) != set(expected_session.get("allowed_operations") or []):
+        raise RuntimeError("Post-activation session changed unexpectedly: allowed_operations")
     policy = _api("/control-policy")
     expected = {"allowed_devices": {session["device_id"]},
                 "allowed_adapters": {session["adapter_id"]},
