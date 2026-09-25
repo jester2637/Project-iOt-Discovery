@@ -31,3 +31,24 @@ def test_display_name_prefers_friendly_name_over_machine_identifier():
         names={"AC000W018187501", "SIMPLEconnect Fan M2-b71959"},
     )
     assert device.display_name == "SIMPLEconnect Fan M2-b71959"
+
+
+def test_display_name_uses_authenticated_kasa_alias_before_observed_names():
+    device = DeviceRecord(
+        id="1",
+        names={"Old Kasa Name", "192-168-1-40.local"},
+        metadata={"kasa": {"authenticated_alias": "Front Door Dimmer"}},
+    )
+    assert device.display_name == "Front Door Dimmer"
+
+
+def test_manual_override_beats_authenticated_kasa_alias():
+    device = DeviceRecord(
+        id="1",
+        names={"Observed Name"},
+        metadata={
+            "kasa": {"authenticated_alias": "Front Door Dimmer"},
+            "override": {"name": "Entry Lights"},
+        },
+    )
+    assert device.display_name == "Entry Lights"

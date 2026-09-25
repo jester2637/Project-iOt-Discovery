@@ -12,3 +12,7 @@ def test_dashboard_surfaces_kasa_read_state_readiness():
     assert "Kasa read-state readiness" in script.text
     assert "Read Kasa state" in script.text
     assert "Credentials not configured. Use the appliance credential installer when ready." in script.text
+    assert "renderKasaState" in script.text
+    assert "kasa-state-grid" in script.text
+    assert "Brightness" in script.text
+    assert "Alias" in script.text

@@ -43,6 +43,10 @@ function namePenalty(value) {
 }
 
 function displayName(device) {
+  const overrideName = String(device.metadata?.override?.name || "").trim();
+  if (overrideName) return overrideName;
+  const kasaAlias = String(device.metadata?.kasa?.authenticated_alias || "").trim();
+  if (kasaAlias) return kasaAlias;
   const names = [...(device.names || [])];
   if (names.length) {
     names.sort((a, b) => {
@@ -93,6 +97,19 @@ function recencyState(device, now = Date.now()) {
   if (ageSeconds <= 180) return {label: "Recent", age: formatSeenAge(device.last_seen, now)};
   if (ageSeconds <= 900) return {label: "Aging", age: formatSeenAge(device.last_seen, now)};
   return {label: "Stale", age: formatSeenAge(device.last_seen, now)};
+}
+
+function renderKasaState(payload) {
+  const power = payload?.is_on === true ? "On" : payload?.is_on === false ? "Off" : "Unknown";
+  const brightness = Number.isFinite(payload?.brightness) ? `${payload.brightness}%` : "Not supported";
+  const alias = String(payload?.alias || payload?.device_name || "Unknown");
+  const model = String(payload?.model || "Unknown");
+  return `<div class="kasa-state-grid">
+    <div><span>Power</span><strong>${escapeHtml(power)}</strong></div>
+    <div><span>Brightness</span><strong>${escapeHtml(brightness)}</strong></div>
+    <div><span>Model</span><strong>${escapeHtml(model)}</strong></div>
+    <div><span>Alias</span><strong>${escapeHtml(alias)}</strong></div>
+  </div>`;
 }
 
 function matchesFilter(device) {
@@ -309,7 +326,7 @@ async function showDevice(id) {
     <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
-    <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><pre id="kasaStateOutput">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</pre></div></div>
+    <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
     <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation"><option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option></select> <input id="planVolume" type="number" min="0" max="100" value="10" aria-label="Volume"> <button id="planCommandButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
     <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
@@ -361,7 +378,7 @@ async function showDevice(id) {
       try {
         const response = await fetch(`/devices/${encodeURIComponent(id)}/kasa-state`);
         if (!response.ok) throw new Error(await response.text());
-        output.textContent = JSON.stringify(await response.json(), null, 2);
+        output.innerHTML = renderKasaState(await response.json());
       } catch (error) {
         output.textContent = String(error);
       } finally {

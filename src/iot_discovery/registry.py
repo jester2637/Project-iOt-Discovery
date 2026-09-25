@@ -22,8 +22,8 @@ def _apply_classification(device: DeviceRecord) -> DeviceRecord:
 
 
 def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> DeviceRecord:
+    device.metadata.pop("override", None)
     if not override:
-        device.metadata.pop("override", None)
         return device
     name = override.get("name")
     if name:

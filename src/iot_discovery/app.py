@@ -17,6 +17,7 @@ from .capabilities import adapter_catalog, build_capability_contract
 from .adapter_probes import probe_device_adapters
 from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
+from .kasa_reconcile import reconcile_kasa_metadata
 from .control_policy import current_control_policy
 from .control_authorization import evaluate_control_authorization
 from .commands import plan_device_command
@@ -33,10 +34,13 @@ STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = Path(os.environ.get("IOT_DISCOVERY_DATA_DIR", "data"))
 SCAN_INTERVAL = float(os.environ.get("IOT_DISCOVERY_SCAN_INTERVAL", "60"))
 AUTO_DISCOVERY = os.environ.get("IOT_DISCOVERY_AUTO_SCAN", "1") != "0"
+KASA_METADATA_RECONCILE = os.environ.get("IOT_DISCOVERY_KASA_METADATA_RECONCILE", "1") != "0"
+KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL", "900")))
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 registry = DeviceRegistry(store=STORE)
 events = EventBroker()
 scan_lock = asyncio.Lock()
+kasa_metadata_lock = asyncio.Lock()
 
 
 class DiscoveryRequest(BaseModel):
@@ -165,6 +169,25 @@ class RestartableMCPApp:
 mcp_proxy = RestartableMCPApp()
 
 
+async def _reconcile_kasa_metadata_internal(trigger: str) -> dict[str, Any]:
+    async with kasa_metadata_lock:
+        await events.publish("kasa.metadata_reconcile_started", {"trigger": trigger})
+        result = await reconcile_kasa_metadata(registry, timeout=3.0)
+        await events.publish(
+            "kasa.metadata_reconcile_completed",
+            {
+                "trigger": trigger,
+                "configured": result["configured"],
+                "eligible": result["eligible"],
+                "attempted": result["attempted"],
+                "updated": result["updated"],
+                "aliases": result["aliases"],
+                "errors": result["errors"],
+            },
+        )
+        return result
+
+
 async def _auto_discovery_loop() -> None:
     await asyncio.sleep(5)
     while True:
@@ -175,6 +198,21 @@ async def _auto_discovery_loop() -> None:
         except Exception as exc:
             await events.publish("scan.loop_error", {"error": f"{type(exc).__name__}: {exc}"})
         await asyncio.sleep(SCAN_INTERVAL)
+
+
+async def _kasa_metadata_loop() -> None:
+    await asyncio.sleep(15)
+    while True:
+        try:
+            await _reconcile_kasa_metadata_internal("automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "kasa.metadata_reconcile_loop_error",
+                {"error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(KASA_METADATA_REFRESH_INTERVAL)
 
 
 @asynccontextmanager
@@ -191,16 +229,25 @@ async def lifespan(_: FastAPI):
         async with mcp_http_app.router.lifespan_context(mcp_http_app):
             await events.publish(
                 "service.started",
-                {"version": __version__, "auto_discovery": AUTO_DISCOVERY, "scan_interval": SCAN_INTERVAL},
+                {
+                    "version": __version__,
+                    "auto_discovery": AUTO_DISCOVERY,
+                    "scan_interval": SCAN_INTERVAL,
+                    "kasa_metadata_reconcile": KASA_METADATA_RECONCILE,
+                    "kasa_metadata_refresh_interval": KASA_METADATA_REFRESH_INTERVAL,
+                },
             )
-            task: asyncio.Task[None] | None = None
+            tasks: list[asyncio.Task[None]] = []
             if AUTO_DISCOVERY:
-                task = asyncio.create_task(_auto_discovery_loop())
+                tasks.append(asyncio.create_task(_auto_discovery_loop()))
+            if KASA_METADATA_RECONCILE:
+                tasks.append(asyncio.create_task(_kasa_metadata_loop()))
             try:
                 yield
             finally:
-                if task is not None:
+                for task in tasks:
                     task.cancel()
+                for task in tasks:
                     with suppress(asyncio.CancelledError):
                         await task
                 await events.publish("service.stopped", {"version": __version__})
@@ -238,6 +285,8 @@ async def health() -> dict[str, object]:
         "discovery_sources": sorted(DISCOVERY_SOURCES),
         "auto_discovery": AUTO_DISCOVERY,
         "scan_interval_seconds": SCAN_INTERVAL,
+        "kasa_metadata_reconcile": KASA_METADATA_RECONCILE,
+        "kasa_metadata_refresh_interval_seconds": KASA_METADATA_REFRESH_INTERVAL,
         "live_events": "/ws/events",
         "mcp": "/mcp/",
         "control_enabled": current_control_policy().enabled,

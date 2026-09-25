@@ -70,6 +70,10 @@ class DeviceRecord(BaseModel):
         if override_name:
             return override_name
 
+        kasa_alias = str(self.metadata.get("kasa", {}).get("authenticated_alias") or "").strip()
+        if kasa_alias:
+            return kasa_alias
+
         def score(value: str) -> tuple[int, int, str]:
             lower = value.lower()
             penalty = 0
