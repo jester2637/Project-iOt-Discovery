@@ -199,3 +199,10 @@ def test_kasa_credential_status_does_not_expose_values(monkeypatch):
 def test_unknown_kasa_state_device_is_404():
     response = client.get("/devices/not-a-real-device/kasa-state")
     assert response.status_code == 404
+
+
+def test_openapi_exposes_read_only_control_readiness_route():
+    schema = client.get("/openapi.json").json()
+    path = "/devices/{device_id}/control-readiness"
+    assert path in schema["paths"]
+    assert "post" in schema["paths"][path]
