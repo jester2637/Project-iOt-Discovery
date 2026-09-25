@@ -24,39 +24,72 @@ class FakeStore:
         return len(self.audits)
 
 
-def test_authorized_unregistered_executor_is_audited_and_rejected(monkeypatch):
+class FakeResult:
+    executed = True
+    action = None
+
+    def model_dump(self, mode="json"):
+        return {"executed": True}
+
+
+def set_policy(monkeypatch, device_id, adapter, operation):
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", adapter)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", operation)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", device_id)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_TOKEN", "control-secret")
+
+
+def test_kasa_cannot_obtain_execution_grant(monkeypatch):
     app_module = importlib.import_module("iot_discovery.app")
     device = DeviceRecord(
-        id="kasa-switch-1",
-        names={"Office"},
+        id="kasa-switch-1", names={"Office"},
         capabilities={"kasa.local", "power.switch"},
     )
     store = FakeStore()
     monkeypatch.setattr(app_module, "registry", FakeRegistry(device))
     monkeypatch.setattr(app_module, "STORE", store)
-    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "1")
-    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", "kasa-local")
-    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", "power.set")
-    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", device.id)
-    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_TOKEN", "control-secret")
-
+    app_module.control_grants.clear()
+    set_policy(monkeypatch, device.id, "kasa-local", "power.set")
     request = app_module.CommandPlanRequest(
-        operation="power.set",
-        parameters={"on": True},
+        operation="power.set", parameters={"on": True}
     )
     with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(
-            app_module.execute_command(
-                device.id,
-                request,
-                authorization="Bearer control-secret",
-            )
-        )
-
+        asyncio.run(app_module.issue_control_grant(
+            device.id, request, authorization="Bearer control-secret"
+        ))
     assert exc_info.value.status_code == 501
-    assert "kasa-local" in str(exc_info.value.detail)
-    assert len(store.audits) == 1
-    assert store.audits[0]["device_id"] == device.id
-    assert store.audits[0]["adapter_id"] == "kasa-local"
-    assert store.audits[0]["operation"] == "power.set"
-    assert store.audits[0]["outcome"] == "unsupported"
+    assert store.audits[-1]["outcome"] == "grant_unsupported"
+
+
+def test_upnp_execution_requires_and_consumes_single_use_grant(monkeypatch):
+    app_module = importlib.import_module("iot_discovery.app")
+    device = DeviceRecord(
+        id="tv-1", names={"Living Room TV"},
+        capabilities={"media.upnp_renderer"},
+    )
+    store = FakeStore()
+    monkeypatch.setattr(app_module, "registry", FakeRegistry(device))
+    monkeypatch.setattr(app_module, "STORE", store)
+    app_module.control_grants.clear()
+    set_policy(monkeypatch, device.id, "upnp-av", "media.stop")
+
+    async def fake_execute(*args, **kwargs):
+        return FakeResult()
+
+    monkeypatch.setattr(app_module, "execute_control_command", fake_execute)
+    request = app_module.CommandPlanRequest(operation="media.stop", parameters={})
+    grant = asyncio.run(app_module.issue_control_grant(
+        device.id, request, authorization="Bearer control-secret"
+    ))
+    assert grant["grant"] not in str(store.audits)
+    assert store.audits[-1]["outcome"] == "grant_issued"
+    result = asyncio.run(app_module.execute_command(
+        device.id, request, control_grant=grant["grant"]
+    ))
+    assert result == {"executed": True}
+    with pytest.raises(HTTPException) as replay:
+        asyncio.run(app_module.execute_command(
+            device.id, request, control_grant=grant["grant"]
+        ))
+    assert replay.value.status_code == 403
