@@ -62,6 +62,14 @@ def test_control_policy_endpoint_is_readable():
     assert "reason" in payload
 
 
+def test_control_executor_catalog_exposes_no_kasa_writer():
+    response = client.get("/control-executors")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload == [{"adapter_id": "upnp-av", "implemented": True, "mutating": True}]
+    assert all(item["adapter_id"] != "kasa-local" for item in payload)
+
+
 def test_unknown_device_command_plan_is_404():
     response = client.post(
         "/devices/not-a-real-device/command-plan",

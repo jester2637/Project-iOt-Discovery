@@ -13,6 +13,7 @@ from .upnp_runtime import read_upnp_av_state
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
 from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
 from .control_policy import current_control_policy
+from .control_execution import control_executor_catalog
 from .commands import plan_device_command
 from .registry import DeviceRegistry
 
@@ -67,6 +68,10 @@ def create_mcp_server(
     @server.tool(description="Return the current mutating-control policy. Writes are disabled by default.")
     async def control_policy() -> dict[str, Any]:
         return current_control_policy().model_dump(mode="json")
+
+    @server.tool(description="List implemented control executors. Informational only; no command is executed.")
+    async def control_executors() -> list[dict[str, object]]:
+        return control_executor_catalog()
 
     @server.tool(description="Search known devices by name, vendor, model, address, source, or capability.")
     async def search_devices(query: str = "", limit: int = 50) -> list[dict[str, Any]]:

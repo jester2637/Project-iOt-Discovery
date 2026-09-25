@@ -15,12 +15,17 @@ from . import __version__
 from .discovery import ble, kasa, mdns, neighbors, ssdp
 from .capabilities import adapter_catalog, build_capability_contract
 from .adapter_probes import probe_device_adapters
-from .upnp_runtime import read_upnp_av_state, execute_upnp_av_command
+from .upnp_runtime import read_upnp_av_state
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
 from .kasa_reconcile import reconcile_kasa_metadata
 from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
 from .control_policy import current_control_policy
 from .control_authorization import evaluate_control_authorization
+from .control_execution import (
+    ControlExecutorNotImplemented,
+    control_executor_catalog,
+    execute_control_command,
+)
 from .commands import plan_device_command
 from .auth import authorize
 from .events import EventBroker
@@ -467,6 +472,11 @@ async def control_policy() -> dict[str, object]:
     return current_control_policy().model_dump(mode="json")
 
 
+@app.get("/control-executors")
+async def control_executors() -> list[dict[str, object]]:
+    return control_executor_catalog()
+
+
 @app.get("/security-policy")
 async def security_policy() -> dict[str, object]:
     admin = authorize("admin", None)
@@ -558,22 +568,35 @@ async def execute_command(
         raise HTTPException(status_code=403, detail="; ".join(decision.reasons))
 
     try:
-        if plan.adapter_id != "upnp-av":
-            raise HTTPException(status_code=501, detail="Adapter execution is not implemented")
-        result = await execute_upnp_av_command(
+        result = await execute_control_command(
             target,
+            plan.adapter_id,
             request.operation,
             request.parameters,
             authorization=decision,
         )
+        result_payload = result.model_dump(mode="json")
+        action = getattr(result, "action", None)
+        audit_detail = {"result": result_payload}
+        if action is not None:
+            audit_detail["action"] = action.model_dump(mode="json")
         STORE.save_control_audit(
             device_id=device_id,
             adapter_id=plan.adapter_id,
             operation=request.operation,
             outcome="success" if result.executed else "failed",
-            detail={"action": result.action.model_dump(mode="json") if result.action else None},
+            detail=audit_detail,
         )
         return result.model_dump(mode="json")
+    except ControlExecutorNotImplemented as exc:
+        STORE.save_control_audit(
+            device_id=device_id,
+            adapter_id=plan.adapter_id,
+            operation=request.operation,
+            outcome="unsupported",
+            detail={"error": str(exc)},
+        )
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
