@@ -95,7 +95,7 @@ class DeviceOverrideRequest(BaseModel):
     note: str | None = None
 
 
-DISCOVERY_SOURCES = set(discovery_source_names())
+DISCOVERY_SOURCES = frozenset(discovery_source_names())
 
 
 async def _run_source(name: str, timeout: float) -> list[Observation]:

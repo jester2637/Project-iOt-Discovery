@@ -51,3 +51,14 @@ def test_neighbor_source_preserves_no_timeout_signature(monkeypatch):
     result = asyncio.run(run_discovery_source("neighbor", 9.0))
     assert len(result) == 1
     assert result[0].source == DiscoverySource.NEIGHBOR
+
+
+def test_mutating_discovery_source_fails_closed(monkeypatch):
+    blocked = discovery_registry.DiscoverySourceSpec(
+        "blocked", "iot_discovery.discovery.mdns", mutating=True
+    )
+    monkeypatch.setattr(
+        discovery_registry, "_DISCOVERY_SOURCES", {"blocked": blocked}
+    )
+    with pytest.raises(PermissionError, match="marked mutating"):
+        asyncio.run(run_discovery_source("blocked", 3.0))

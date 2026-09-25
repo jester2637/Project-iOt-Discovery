@@ -56,6 +56,10 @@ async def run_discovery_source(
         raise DiscoverySourceNotImplemented(
             f"Discovery source is not implemented: {source_id}"
         )
+    if spec.mutating:
+        raise PermissionError(
+            f"Discovery source is marked mutating and cannot run: {source_id}"
+        )
     module = import_module(spec.module)
     scanner = getattr(module, spec.callable_name)
     if spec.uses_timeout:

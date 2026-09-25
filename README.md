@@ -135,7 +135,7 @@ This planning layer is intentionally separate from execution authorization. Even
 
 ### Discovery source registry
 
-Discovery dispatch now uses an immutable source registry instead of a source-specific conditional chain. The registry contains the existing `ble`, `kasa`, `mdns`, `neighbor`, and `ssdp` scanners and records whether each scanner accepts a timeout. All discovery sources are explicitly non-mutating. Automatic scans, manual REST scans, and MCP scans resolve their supported source list from the same registry.
+Discovery dispatch now uses an immutable source registry instead of a source-specific conditional chain. The registry contains the existing `ble`, `kasa`, `mdns`, `neighbor`, and `ssdp` scanners and records whether each scanner accepts a timeout. All discovery sources are explicitly non-mutating, and runtime dispatch refuses any future registry entry marked mutating. Automatic scans, manual REST scans, and MCP scans resolve their supported source list from the same registry.
 
 `GET /discovery-sources` and the read-only MCP `discovery_sources` tool expose the current catalog. Unknown source IDs fail closed before any scanner runs, and the existing neighbor scanner retains its no-timeout call signature while the other scanners receive the requested timeout.
 
