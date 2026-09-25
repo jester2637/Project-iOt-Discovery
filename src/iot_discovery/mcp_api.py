@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from . import __version__
 from .identity_links import find_identity_candidates
 from .capabilities import build_capability_contract
+from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
 from .live_state import LiveStateStore
@@ -68,6 +69,10 @@ def create_mcp_server(
         unknown = counts.get("unknown", 0)
         total = sum(counts.values())
         return {"counts": counts, "classified": total - unknown, "unknown": unknown, "total": total}
+
+    @server.tool(description="List adapter runtime readiness for probes, state readers, and control executors.")
+    async def adapter_runtime() -> list[dict[str, object]]:
+        return adapter_runtime_catalog()
 
     @server.tool(description="Return the current mutating-control policy. Writes are disabled by default.")
     async def control_policy() -> dict[str, Any]:

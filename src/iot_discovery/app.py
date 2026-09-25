@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .discovery import ble, kasa, mdns, neighbors, ssdp
-from .capabilities import adapter_catalog, build_capability_contract
+from .capabilities import build_capability_contract
+from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
 from .kasa_reconcile import reconcile_kasa_metadata
@@ -471,7 +472,7 @@ async def stats() -> dict[str, int]:
 
 @app.get("/adapters")
 async def adapters() -> list[dict[str, object]]:
-    return adapter_catalog()
+    return adapter_runtime_catalog()
 
 
 @app.get("/control-policy")

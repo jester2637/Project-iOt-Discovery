@@ -15,6 +15,7 @@ def test_mcp_exposes_read_only_live_state_tools():
     names = {tool.name for tool in tools}
     assert "get_live_state" in names
     assert "list_live_state" in names
+    assert "adapter_runtime" in names
     assert "control_executors" in names
     assert "state_providers" in names
     assert "get_provider_state" in names
