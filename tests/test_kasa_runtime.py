@@ -19,8 +19,10 @@ class FakeFeature:
 class FakeDevice:
     mac = "48:22:54:aa:bb:cc"
     model = "HS220"
+    alias = "Kitchen Dimmer"
     is_on = True
     features = {"brightness": FakeFeature()}
+    sys_info = {"brightness": 37}
     protocol = FakeProtocol()
     updated = False
 
@@ -69,7 +71,23 @@ def test_kasa_state_reads_only_after_authenticated_update(monkeypatch):
     assert state.read_only is True
     assert state.is_on is True
     assert state.brightness == 42
+    assert state.alias == "Kitchen Dimmer"
     assert state.model == "HS220"
+
+
+def test_brightness_falls_back_to_authenticated_sys_info():
+    fake = FakeDevice()
+    fake.features = {}
+    fake.sys_info = {"brightness": 37}
+    assert kasa_runtime._brightness_from_device(fake) == 37
+
+
+def test_alias_is_trimmed_and_empty_alias_is_ignored():
+    fake = FakeDevice()
+    fake.alias = "  Hallway  "
+    assert kasa_runtime._alias_from_device(fake) == "Hallway"
+    fake.alias = "   "
+    assert kasa_runtime._alias_from_device(fake) is None
 
 
 def test_kasa_state_rejects_mismatched_identity_before_update(monkeypatch):
