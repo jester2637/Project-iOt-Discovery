@@ -113,7 +113,7 @@ cd /home/iotuser/project-iot-discovery
 sudo ./scripts/install-service.sh
 ```
 
-The service runs as `iotuser`, listens on `0.0.0.0:8080`, starts at boot, stores data under the project `data/` directory, and restarts on failure.
+The service runs as `iotuser`, listens on `0.0.0.0:8080`, starts at boot, stores data under the project `data/` directory, and restarts on failure. The appliance launcher preserves HTTP by default and enables native Uvicorn TLS only when both `IOT_DISCOVERY_TLS_CERTFILE` and `IOT_DISCOVERY_TLS_KEYFILE` are configured; partial or unreadable TLS configuration fails closed at startup.
 
 ## Validation
 
@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 264 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 275 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -186,6 +186,19 @@ Session planning fails closed on identity mismatch, stale/missing state, provide
 Profiles may also declare fresh baseline-state requirements that must match before a canary is armed and be restored during recovery. They are not assumed to remain unchanged while the target mutation is in progress. The Laundry Room KS230 brightness profile is pinned to device ID `2c568630-b1a6-4efb-9b57-15aa91ee4065`, `192.168.99.6`, `9c:a2:f4:b7:30:be`, targets 50% brightness, captures the current brightness as its recovery value, and requires `power.on=false` at baseline and after recovery.
 
 The root-only local CLI `scripts/safe_control_canary.py` can arm only a code-registered profile. It forces a fresh provider read, writes a root-owned session manifest and random control-token credential, opens only the exact session device/adapter/operation scopes needed for both target and recovery, validates the effective policy after restart, and rolls back partial or failed activation. `scripts/safe_control_roundtrip.py` consumes that manifest, uses a separate single-use grant for every target/recovery command, tolerates transient post-write read failures while continuing all recovery commands, and disarms only after the captured baseline state is restored. Baseline requirements are preconditions/recovery targets rather than invariants during a mutation. Neither helper is exposed through REST or MCP.
+
+### Local HTTPS foundation
+
+Native HTTPS support is optional and dependency-free beyond the appliance's existing OpenSSL installation. `scripts/generate_local_tls.py` creates a private local CA plus a one-year server certificate under the ignored `data/tls/` directory. The certificate includes the appliance hostname, `<hostname>.local`, and each `--ip` address supplied as subject alternative names. Existing TLS material is never overwritten automatically. Private keys remain local and are excluded by `.gitignore`.
+
+For this appliance, generate material as the service user before enabling TLS:
+
+```bash
+cd /home/iotuser/project-iot-discovery
+./.venv/bin/python scripts/generate_local_tls.py --ip 192.168.99.129
+```
+
+Trust `data/tls/local-ca.crt` on each operator device and verify the printed SHA-256 CA fingerprint through the trusted SSH channel. Only after that trust bootstrap, run `sudo ./scripts/install_local_tls.sh` to install the current unit plus the TLS drop-in and restart the service on the same configured port using HTTPS. `sudo ./scripts/install_local_tls.sh --remove` removes only the TLS drop-in and returns the service to HTTP. The TLS installer never enables operator sessions or any device-control gate.
 
 ### Dashboard operator sessions
 
