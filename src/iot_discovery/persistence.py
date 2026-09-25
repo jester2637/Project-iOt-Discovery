@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import sqlite3
@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class SQLiteStore:
@@ -91,6 +91,18 @@ class SQLiteStore:
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS live_state_fields (
+                    device_id TEXT NOT NULL,
+                    state_key TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    stale_after_seconds REAL NOT NULL,
+                    value_json TEXT NOT NULL,
+                    PRIMARY KEY(device_id, state_key),
+                    FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_live_state_source
+                    ON live_state_fields(source);
                 """
             )
             connection.execute(
@@ -239,6 +251,72 @@ class SQLiteStore:
             }
             for row in rows
         ]
+
+    def save_live_state_fields(
+        self,
+        device_id: str,
+        source: str,
+        values: dict[str, Any],
+        *,
+        observed_at: str,
+        stale_after_seconds: float,
+        replace_source: bool = True,
+    ) -> None:
+        with self._connect() as connection:
+            if replace_source:
+                connection.execute(
+                    "DELETE FROM live_state_fields WHERE device_id = ? AND source = ?",
+                    (device_id, source),
+                )
+            for state_key, value in values.items():
+                connection.execute(
+                    """
+                    INSERT INTO live_state_fields(
+                        device_id, state_key, source, observed_at,
+                        stale_after_seconds, value_json
+                    ) VALUES(?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(device_id, state_key) DO UPDATE SET
+                        source=excluded.source,
+                        observed_at=excluded.observed_at,
+                        stale_after_seconds=excluded.stale_after_seconds,
+                        value_json=excluded.value_json
+                    """,
+                    (
+                        device_id, state_key, source, observed_at,
+                        float(stale_after_seconds), json.dumps(value, sort_keys=True),
+                    ),
+                )
+
+    def load_live_state_fields(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT device_id, state_key, source, observed_at,
+                       stale_after_seconds, value_json
+                FROM live_state_fields ORDER BY device_id, state_key
+                """
+            ).fetchall()
+        return [
+            {
+                "device_id": row["device_id"],
+                "state_key": row["state_key"],
+                "source": row["source"],
+                "observed_at": row["observed_at"],
+                "stale_after_seconds": float(row["stale_after_seconds"]),
+                "value": json.loads(row["value_json"]),
+            }
+            for row in rows
+        ]
+
+    def clear_live_state(self, device_id: str | None = None) -> None:
+        with self._connect() as connection:
+            if device_id is None:
+                connection.execute("DELETE FROM live_state_fields")
+            else:
+                connection.execute(
+                    "DELETE FROM live_state_fields WHERE device_id = ?",
+                    (device_id,),
+                )
 
     def save_device_override(
         self,

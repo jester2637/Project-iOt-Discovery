@@ -9,6 +9,7 @@ from .kasa_runtime import (
     current_kasa_credential_status,
     read_kasa_state,
 )
+from .live_state import LiveStateStore, kasa_state_values
 from .models import DeviceRecord, DiscoverySource, Observation, utcnow
 from .registry import DeviceRegistry
 
@@ -52,6 +53,8 @@ async def reconcile_kasa_metadata(
     registry: DeviceRegistry,
     *,
     timeout: float = 3.0,
+    state_store: LiveStateStore | None = None,
+    state_stale_after_seconds: float = 300.0,
 ) -> dict[str, Any]:
     status = current_kasa_credential_status()
     devices = [
@@ -74,6 +77,13 @@ async def reconcile_kasa_metadata(
         result["attempted"] += 1
         try:
             state = await read_kasa_state(device, timeout=timeout)
+            if state_store is not None:
+                await state_store.update(
+                    device.id,
+                    "kasa-local",
+                    kasa_state_values(state),
+                    stale_after_seconds=state_stale_after_seconds,
+                )
             observation = _metadata_observation(device, state)
             await registry.ingest(observation)
         except Exception as exc:

@@ -11,6 +11,7 @@ from .capabilities import build_capability_contract
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .upnp_runtime import read_upnp_av_state
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status, read_kasa_state
+from .live_state import LiveStateStore, kasa_state_values, upnp_av_state_values
 from .control_policy import current_control_policy
 from .commands import plan_device_command
 from .registry import DeviceRegistry
@@ -38,7 +39,10 @@ def _device_summary(device: Any) -> dict[str, Any]:
     }
 
 
-def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPServer:
+def create_mcp_server(
+    registry: DeviceRegistry, discoverer: Discoverer, live_state: LiveStateStore | None = None,
+) -> MCPServer:
+    state_store = live_state or LiveStateStore()
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -134,6 +138,10 @@ def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPSe
         for device in await registry.list_devices():
             if device.id == device_id:
                 state = await read_upnp_av_state(device, timeout=timeout)
+                await state_store.update(
+                    device.id, "upnp-av", upnp_av_state_values(state),
+                    stale_after_seconds=300.0,
+                )
                 return state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
@@ -154,8 +162,25 @@ def create_mcp_server(registry: DeviceRegistry, discoverer: Discoverer) -> MCPSe
                 return {"available": False, "reason": "credentials_not_configured"}
             except KasaReadFailure as exc:
                 return exc.as_dict()
+            await state_store.update(
+                device.id, "kasa-local", kasa_state_values(state),
+                stale_after_seconds=300.0,
+            )
             return state.model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Return cached vendor-neutral live state for one device, including field freshness and source.")
+    async def get_live_state(device_id: str) -> dict[str, Any]:
+        devices = {item.id for item in await registry.list_devices()}
+        if device_id not in devices:
+            raise ValueError(f"Unknown device_id: {device_id}")
+        return (await state_store.get(device_id)).model_dump(mode="json")
+
+    @server.tool(description="List cached vendor-neutral live state across devices. No network read or mutation is performed.")
+    async def list_live_state(fresh_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
+        snapshots = await state_store.list(fresh_only=fresh_only)
+        cap = max(1, min(limit, 200))
+        return [item.model_dump(mode="json") for item in snapshots[:cap]]
 
     @server.tool(description="Return recent discovery evidence for a device.")
     async def get_device_observations(device_id: str, limit: int = 20) -> list[dict[str, Any]]:

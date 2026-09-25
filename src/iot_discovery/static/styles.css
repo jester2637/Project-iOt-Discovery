@@ -152,6 +152,11 @@ pre { margin: 0; font: .68rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas
 .kasa-state-grid > div { padding: 9px 10px; border: 1px solid rgba(255,255,255,.06); border-radius: 9px; background: rgba(255,255,255,.02); }
 .kasa-state-grid span { display: block; color: var(--muted); font-size: .61rem; text-transform: uppercase; letter-spacing: .07em; }
 .kasa-state-grid strong { display: block; margin-top: 3px; color: var(--text); font-size: .8rem; font-weight: 720; }
+.live-state-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.live-state-field { padding: 9px 10px; border: 1px solid rgba(255,255,255,.06); border-radius: 9px; background: rgba(255,255,255,.02); }
+.live-state-field span { display: block; color: var(--muted); font-size: .61rem; text-transform: uppercase; letter-spacing: .07em; }
+.live-state-field strong { display: block; margin-top: 3px; color: var(--text); font-size: .8rem; font-weight: 720; }
+.live-state-field small { display: block; margin-top: 3px; color: var(--muted); font-size: .61rem; }
 footer { display: flex; justify-content: space-between; padding: 0 36px 28px; color: #5f7483; font-size: .69rem; }
 footer a { color: #8caeff; text-decoration: none; }
 
@@ -171,5 +176,6 @@ footer a { color: #8caeff; text-decoration: none; }
   .scan-status { margin-left: auto; }
   .detail-grid { grid-template-columns: 1fr; }
   .kasa-state-grid { grid-template-columns: 1fr; }
+  .live-state-grid { grid-template-columns: 1fr; }
   footer { padding-left: 18px; padding-right: 18px; }
 }

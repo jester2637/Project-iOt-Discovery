@@ -1,0 +1,19 @@
+import asyncio
+
+from iot_discovery.live_state import LiveStateStore
+from iot_discovery.mcp_api import create_mcp_server
+from iot_discovery.registry import DeviceRegistry
+
+
+async def _discoverer(sources, timeout, trigger):
+    return {}
+
+
+def test_mcp_exposes_read_only_live_state_tools():
+    server = create_mcp_server(DeviceRegistry(), _discoverer, LiveStateStore())
+    tools = asyncio.run(server.list_tools())
+    names = {tool.name for tool in tools}
+    assert "get_live_state" in names
+    assert "list_live_state" in names
+    assert "set_live_state" not in names
+    assert "execute_kasa_command" not in names

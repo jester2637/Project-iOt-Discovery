@@ -105,7 +105,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 119 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 132 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -114,6 +114,12 @@ Kasa discovery and adapter verification remain credential-free and read-only. Fo
 The appliance also pins `tzdata==2026.4` so legacy IANA timezone aliases returned by Kasa firmware (for example `US/Eastern` or `EST5EDT`) resolve consistently even on minimal Linux images that omit backward-compatibility links.
 
 When Kasa credentials are configured, the appliance performs a read-only authenticated metadata reconciliation every 15 minutes by default. The reconciliation refreshes the current Kasa alias/model into source metadata without persisting transient power or brightness state. Manual Project iOt Discovery name overrides remain authoritative; otherwise the current authenticated Kasa alias is preferred for display. Set `IOT_DISCOVERY_KASA_METADATA_RECONCILE=0` to disable this loop or `IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL` to change the interval (minimum 300 seconds).
+
+### Vendor-neutral live state
+
+Project iOt Discovery keeps normalized last-known device state in memory and persists the normalized fields to SQLite so state survives service restarts. Providers map their native values into vendor-neutral keys such as `power.on`, `light.brightness`, `media.volume`, `media.muted`, and `media.transport_state`. Every cached field records its provider, observation timestamp, freshness TTL, age, and fresh/stale status. The cache is available through `GET /live-state`, `GET /devices/{device_id}/live-state`, WebSocket snapshots/events, the dashboard, and the read-only MCP tools `get_live_state` and `list_live_state`.
+
+Authenticated Kasa state is refreshed read-only every 120 seconds by default and becomes stale after 2.5 refresh intervals. Set `IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH=0` to disable background refresh or `IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL` to change the interval (minimum 30 seconds). Kasa metadata reconciliation also seeds the same cache at startup. UPnP AV reads populate the same normalized state contract on demand. Persisted state keeps its original observation timestamp and freshness TTL, so old values correctly reappear as stale rather than fresh after a restart. Only normalized values, provider IDs, timestamps, and TTLs are stored; raw vendor payloads and credentials are not persisted. No state-changing action is implied by a cached value.
 
 On the appliance, configure credentials interactively with `sudo ./scripts/install-kasa-credentials.sh`. The installer reads the password with terminal echo disabled, writes root-owned `0600` source files under `/etc/iot-discovery/credentials`, installs a systemd `LoadCredential=` drop-in, and restarts the service. The credentials are then delivered to the service through systemd's runtime credential directory instead of long-lived environment variables. Run the same script with `--remove` to remove the Kasa credentials and drop-in. Real credentials should never be pasted into chat or committed to this repository.
 
