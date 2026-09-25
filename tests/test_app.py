@@ -42,6 +42,10 @@ def test_adapter_catalog_is_read_only_planned():
     adapters = response.json()
     assert adapters
     assert all(item["status"] == "planned" for item in adapters)
+    rows = {item["id"]: item for item in adapters}
+    assert rows["kasa-local"]["probe_implemented"] is True
+    assert rows["kasa-local"]["state_reader_implemented"] is True
+    assert rows["kasa-local"]["control_executor_implemented"] is False
 
 
 def test_unknown_device_capability_contract_is_404():

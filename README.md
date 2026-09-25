@@ -54,7 +54,7 @@ Key endpoints include:
 - `GET /devices` and `GET /devices/{device_id}`
 - `GET /stats` and `GET /categories`
 - `GET /identity-candidates`
-- `GET /adapters`
+- `GET /adapters` (runtime readiness for probe/state/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
@@ -75,6 +75,7 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 
 - `registry_stats`
 - `category_stats`
+- `adapter_runtime`
 - `control_policy`
 - `control_executors`
 - `state_providers`
@@ -114,7 +115,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 158 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 162 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -129,6 +130,12 @@ When Kasa credentials are configured, the appliance performs a read-only authent
 The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, but the Kasa adapter remains `adapter_implemented=false` and every Kasa plan remains `executable=false`. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
 
 This planning layer is intentionally separate from execution authorization. Even if future control policy scopes are configured for `kasa-local`, Project iOt Discovery still has no Kasa write executor in this milestone. Physical device mutation requires a separate deliberate implementation and security review.
+
+### Adapter runtime readiness
+
+Adapter probing now dispatches through an immutable probe registry instead of provider-specific conditionals. `GET /adapters` retains the existing catalog fields and adds `probe_implemented`, `state_reader_implemented`, and `control_executor_implemented`, making the difference between planned integration and working runtime support explicit. MCP exposes the same matrix through the read-only `adapter_runtime` tool.
+
+The current matrix shows both `kasa-local` and `upnp-av` with implemented read-only probes and state readers. Only the pre-existing `upnp-av` control executor is registered; `kasa-local` remains non-executable. Adapters without a registered probe return a read-only `not_implemented` result without network activity.
 
 ### Provider-neutral state provider registry
 

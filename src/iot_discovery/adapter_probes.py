@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
+from importlib import import_module
 import math
+from types import MappingProxyType
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 
@@ -198,21 +201,37 @@ async def probe_kasa_local(device: DeviceRecord, timeout: float = 3.0) -> Adapte
     )
 
 
+_PROBE_TARGETS: Mapping[str, tuple[str, str]] = MappingProxyType({
+    "kasa-local": ("iot_discovery.adapter_probes", "probe_kasa_local"),
+    "upnp-av": ("iot_discovery.adapter_probes", "probe_upnp_av"),
+})
+
+
+def has_adapter_probe(adapter_id: str | None) -> bool:
+    return bool(adapter_id and adapter_id in _PROBE_TARGETS)
+
+
+async def probe_adapter(
+    device: DeviceRecord, adapter_id: str, *, timeout: float = 3.0,
+    evidence: list[str] | None = None,
+) -> AdapterProbeResult:
+    target = _PROBE_TARGETS.get(adapter_id)
+    if target is None:
+        return AdapterProbeResult(
+            adapter_id=adapter_id,
+            status=ProbeStatus.NOT_IMPLEMENTED,
+            evidence=list(evidence or []),
+        )
+    module_name, callable_name = target
+    probe = getattr(import_module(module_name), callable_name)
+    return await probe(device, timeout=timeout)
+
+
 async def probe_device_adapters(device: DeviceRecord, timeout: float = 3.0) -> list[AdapterProbeResult]:
     contract = build_capability_contract(device)
-    results: list[AdapterProbeResult] = []
-    for adapter in contract.adapters:
-        if adapter.id == "upnp-av":
-            results.append(await probe_upnp_av(device, timeout=timeout))
-            continue
-        if adapter.id == "kasa-local":
-            results.append(await probe_kasa_local(device, timeout=timeout))
-            continue
-        results.append(
-            AdapterProbeResult(
-                adapter_id=adapter.id,
-                status=ProbeStatus.NOT_IMPLEMENTED,
-                evidence=list(adapter.evidence),
-            )
+    return [
+        await probe_adapter(
+            device, adapter.id, timeout=timeout, evidence=list(adapter.evidence)
         )
-    return results
+        for adapter in contract.adapters
+    ]

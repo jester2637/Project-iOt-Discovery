@@ -60,6 +60,10 @@ def state_provider_catalog() -> list[dict[str, object]]:
     ]
 
 
+def has_state_provider(provider_id: str | None) -> bool:
+    return bool(provider_id and provider_id in _STATE_PROVIDERS)
+
+
 def supports_state_provider(device: DeviceRecord, provider_id: str) -> bool:
     spec = _STATE_PROVIDERS.get(provider_id)
     return bool(spec and spec.capability in device.capabilities)
