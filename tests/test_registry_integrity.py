@@ -63,3 +63,26 @@ def test_writable_state_provider_is_error(monkeypatch):
     )
     report = registry_integrity_report()
     assert "state_provider_not_read_only" in issue_codes(report)
+
+
+def test_writable_probe_is_error(monkeypatch):
+    monkeypatch.setattr(
+        registry_integrity.adapter_probes,
+        "adapter_probe_catalog",
+        lambda: [{"adapter_id": "kasa-local", "implemented": True, "read_only": False}],
+    )
+    report = registry_integrity_report()
+    assert "probe_not_read_only" in issue_codes(report)
+
+
+def test_duplicate_runtime_adapter_id_is_error(monkeypatch):
+    monkeypatch.setattr(
+        registry_integrity.control_execution,
+        "control_executor_catalog",
+        lambda: [
+            {"adapter_id": "upnp-av", "implemented": True, "mutating": True},
+            {"adapter_id": "upnp-av", "implemented": True, "mutating": True},
+        ],
+    )
+    report = registry_integrity_report()
+    assert "duplicate_registry_id" in issue_codes(report)

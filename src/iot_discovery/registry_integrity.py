@@ -42,6 +42,14 @@ def registry_integrity_report() -> dict[str, Any]:
         })
 
     for registry_name in ("probes", "state_providers", "command_planners", "control_executors"):
+        for duplicate in _duplicates(registries[registry_name]):
+            issues.append({
+                "severity": "error",
+                "code": "duplicate_registry_id",
+                "registry": registry_name,
+                "item_id": duplicate,
+                "detail": f"Registry contains duplicate adapter ID: {duplicate}",
+            })
         for adapter_id in registries[registry_name]:
             if adapter_id not in canonical:
                 issues.append({
@@ -61,6 +69,17 @@ def registry_integrity_report() -> dict[str, Any]:
                 "registry": "control_executors",
                 "item_id": adapter_id,
                 "detail": f"Control executor has no registered command planner: {adapter_id}",
+            })
+
+    for item in probe_rows:
+        if not bool(item.get("read_only")):
+            adapter_id = str(item["adapter_id"])
+            issues.append({
+                "severity": "error",
+                "code": "probe_not_read_only",
+                "registry": "probes",
+                "item_id": adapter_id,
+                "detail": f"Adapter probe must be read-only: {adapter_id}",
             })
 
     for item in discovery_rows:
