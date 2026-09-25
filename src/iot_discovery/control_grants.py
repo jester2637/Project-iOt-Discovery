@@ -58,6 +58,7 @@ class ControlGrantStore:
         expired = [key for key, value in self._records.items() if value.expires_at <= now]
         for key in expired:
             self._records.pop(key, None)
+
     def issue(
         self,
         device_id: str,
@@ -68,7 +69,11 @@ class ControlGrantStore:
         authorization: ControlAuthorization,
         ttl_seconds: float | None = None,
     ) -> dict[str, Any]:
-        if authorization.device_id != device_id or authorization.adapter_id != adapter_id or authorization.operation != operation:
+        if (
+            authorization.device_id != device_id
+            or authorization.adapter_id != adapter_id
+            or authorization.operation != operation
+        ):
             raise PermissionError("Control authorization does not match grant intent.")
         require_control_authorization(authorization)
         ttl = control_grant_ttl_seconds() if ttl_seconds is None else ttl_seconds
@@ -94,7 +99,11 @@ class ControlGrantStore:
             "adapter_id": adapter_id,
             "operation": operation,
             "parameters": parameters,
-            "expires_at": datetime.fromtimestamp(expires_at, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "expires_at": (
+                datetime.fromtimestamp(expires_at, timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z")
+            ),
             "ttl_seconds": ttl,
             "single_use": True,
         }
