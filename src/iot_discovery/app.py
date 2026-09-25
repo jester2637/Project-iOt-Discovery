@@ -36,6 +36,7 @@ from .control_grants import ControlGrantStore, control_grant_ttl_seconds
 from .control_execution import (
     ControlExecutorNotImplemented,
     control_executor_catalog,
+    control_executor_enabled,
     execute_control_command,
 )
 from .commands import plan_device_command
@@ -627,6 +628,13 @@ async def issue_control_grant(
             detail={"error": f"Control executor is not implemented for adapter: {plan.adapter_id}"},
         )
         raise HTTPException(status_code=501, detail=f"Control executor is not implemented for adapter: {plan.adapter_id}")
+    if not control_executor_enabled(plan.adapter_id):
+        STORE.save_control_audit(
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="grant_provider_disabled",
+            detail={"error": f"Control executor is disabled by provider gate: {plan.adapter_id}"},
+        )
+        raise HTTPException(status_code=403, detail=f"Control executor is disabled by provider gate: {plan.adapter_id}")
     grant = control_grants.issue(
         device_id, plan.adapter_id, request.operation, plan.parameters,
         authorization=decision,

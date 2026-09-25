@@ -48,4 +48,5 @@ def test_explicit_policy_scope_marks_plan_ready_but_still_dry_run(monkeypatch):
     assert plan.adapter_implemented is True
     assert plan.authorization_required is True
     assert plan.executable is False
-    assert any("bearer authorization" in reason for reason in plan.reasons)
+    assert plan.executor_enabled is True
+    assert any("control grant authorization" in reason for reason in plan.reasons)

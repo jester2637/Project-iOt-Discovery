@@ -19,14 +19,17 @@ def test_adapter_runtime_matrix_matches_implemented_surfaces():
     assert rows["upnp-av"]["state_reader_implemented"] is True
     assert rows["upnp-av"]["command_planner_implemented"] is True
     assert rows["upnp-av"]["control_executor_implemented"] is True
+    assert rows["upnp-av"]["control_executor_enabled"] is True
     assert rows["kasa-local"]["probe_implemented"] is True
     assert rows["kasa-local"]["state_reader_implemented"] is True
     assert rows["kasa-local"]["command_planner_implemented"] is True
-    assert rows["kasa-local"]["control_executor_implemented"] is False
+    assert rows["kasa-local"]["control_executor_implemented"] is True
+    assert rows["kasa-local"]["control_executor_enabled"] is False
     assert rows["homekit-local"]["probe_implemented"] is False
     assert rows["homekit-local"]["state_reader_implemented"] is False
     assert rows["homekit-local"]["command_planner_implemented"] is False
     assert rows["homekit-local"]["control_executor_implemented"] is False
+    assert rows["homekit-local"]["control_executor_enabled"] is False
 
 
 def test_probe_registry_is_immutable():

@@ -33,9 +33,10 @@ def test_kasa_power_plan_is_normalized_and_non_executable(monkeypatch):
     assert plan.transport_details == {"method": "turn_on", "arguments": {}}
     assert plan.dry_run is True
     assert plan.policy_allowed is False
-    assert plan.adapter_implemented is False
+    assert plan.adapter_implemented is True
+    assert plan.executor_enabled is False
     assert plan.executable is False
-    assert any("not implemented" in reason for reason in plan.reasons)
+    assert any("provider gate" in reason for reason in plan.reasons)
 
 
 def test_kasa_power_off_plan_maps_to_turn_off():
@@ -54,7 +55,8 @@ def test_kasa_dimmer_brightness_plan_is_normalized_and_non_executable():
         "method": "set_brightness",
         "arguments": {"brightness": 34},
     }
-    assert plan.adapter_implemented is False
+    assert plan.adapter_implemented is True
+    assert plan.executor_enabled is False
     assert plan.executable is False
 
 
@@ -74,9 +76,10 @@ def test_kasa_stays_non_executable_even_with_policy_scopes(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", "kasa-switch-1")
     plan = plan_device_command(kasa_switch(), "power.set", {"on": True})
     assert plan.policy_allowed is True
-    assert plan.adapter_implemented is False
+    assert plan.adapter_implemented is True
+    assert plan.executor_enabled is False
     assert plan.executable is False
-    assert any("not implemented" in reason for reason in plan.reasons)
+    assert any("provider gate" in reason for reason in plan.reasons)
 
 
 @pytest.mark.parametrize("parameters", [{"on": 1}, {"on": "true"}, {}])
@@ -98,3 +101,15 @@ def test_brightness_rejects_boolean():
         plan_device_command(
             kasa_dimmer(), "light.set_brightness", {"brightness": True}
         )
+
+
+def test_kasa_plan_reports_provider_gate_when_deliberately_enabled(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    monkeypatch.delenv("IOT_DISCOVERY_CONTROL_ENABLED", raising=False)
+    plan = plan_device_command(kasa_switch(), "power.set", {"on": True})
+    assert plan.adapter_implemented is True
+    assert plan.executor_enabled is True
+    assert plan.policy_allowed is False
+    assert plan.dry_run is True
+    assert plan.executable is False
+    assert any("control grant authorization" in reason for reason in plan.reasons)

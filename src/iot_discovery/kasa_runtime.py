@@ -13,6 +13,9 @@ from kasa.transports import KlapTransportV2
 from kasa.exceptions import AuthenticationError, KasaException, TimeoutError as KasaTimeoutError, UnsupportedDeviceError
 from pydantic import BaseModel
 
+from .control_authorization import ControlAuthorization, require_control_authorization
+from .control_policy import assert_write_allowed
+
 from .models import DeviceRecord
 
 
@@ -55,6 +58,20 @@ class KasaState(BaseModel):
     is_on: bool
     brightness: int | None = None
     read_only: bool = True
+
+
+class KasaWriteResult(BaseModel):
+    adapter_id: str = "kasa-local"
+    operation: str
+    executed: bool = False
+    method: str
+    state: KasaState | None = None
+
+
+def kasa_write_enabled() -> bool:
+    return os.environ.get("IOT_DISCOVERY_KASA_WRITE_ENABLED", "0").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
 
 
 def _read_secret(path: Path) -> str:
@@ -223,73 +240,87 @@ async def _discover_verified_target(
     return discovered, _connection_metadata(discovered)
 
 
-async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
+async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0):
     credentials = _credentials_from_provider()
     if "kasa.local" not in device.capabilities:
         raise ValueError("Device is not a verified Kasa target")
-
     ipv4 = sorted(value for value in device.ip_addresses if ":" not in value)
     if not ipv4:
         raise ValueError("Device has no IPv4 address")
     expected_macs = {value.lower() for value in device.mac_addresses}
     timeout_seconds = max(1, int(math.ceil(timeout)))
-
     kasa_device = None
     try:
-        try:
-            registry_connection = _registry_connection_metadata(device)
-            if _requires_klap_v2(registry_connection):
-                probe, fresh_connection = await _discover_verified_target(
-                    ipv4[0], expected_macs, timeout_seconds
+        registry_connection = _registry_connection_metadata(device)
+        if _requires_klap_v2(registry_connection):
+            probe, fresh_connection = await _discover_verified_target(
+                ipv4[0], expected_macs, timeout_seconds
+            )
+            try:
+                await probe.protocol.close()
+            except Exception:
+                pass
+            if _requires_klap_v2(fresh_connection):
+                kasa_device = _build_klap_v2_device(
+                    ipv4[0], credentials, timeout_seconds, fresh_connection
                 )
-                try:
-                    await probe.protocol.close()
-                except Exception:
-                    pass
-                if _requires_klap_v2(fresh_connection):
-                    kasa_device = _build_klap_v2_device(
-                        ipv4[0], credentials, timeout_seconds, fresh_connection
-                    )
-                else:
-                    kasa_device = await Discover.discover_single(
-                        ipv4[0],
-                        discovery_timeout=timeout_seconds,
-                        timeout=timeout_seconds,
-                        credentials=credentials,
-                    )
             else:
                 kasa_device = await Discover.discover_single(
-                    ipv4[0],
-                    discovery_timeout=timeout_seconds,
-                    timeout=timeout_seconds,
-                    credentials=credentials,
+                    ipv4[0], discovery_timeout=timeout_seconds,
+                    timeout=timeout_seconds, credentials=credentials,
                 )
+        else:
+            kasa_device = await Discover.discover_single(
+                ipv4[0], discovery_timeout=timeout_seconds,
+                timeout=timeout_seconds, credentials=credentials,
+            )
+        if kasa_device is None:
+            raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
+        if not _requires_klap_v2(registry_connection):
+            found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
+            if expected_macs and (not found_mac or found_mac not in expected_macs):
+                raise KasaReadFailure(
+                    "identity", "identity_mismatch",
+                    "Kasa device identity did not match the registry record.",
+                )
+        await kasa_device.update()
+        return kasa_device
+    except KasaReadFailure:
+        if kasa_device is not None:
+            try:
+                await kasa_device.protocol.close()
+            except Exception:
+                pass
+        raise
+    except KasaException as exc:
+        if kasa_device is not None:
+            try:
+                await kasa_device.protocol.close()
+            except Exception:
+                pass
+        raise _safe_library_failure(exc) from exc
+    except OSError as exc:
+        if kasa_device is not None:
+            try:
+                await kasa_device.protocol.close()
+            except Exception:
+                pass
+        raise KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.") from exc
+    except Exception as exc:
+        if kasa_device is not None:
+            try:
+                await kasa_device.protocol.close()
+            except Exception:
+                pass
+        raise KasaReadFailure(
+            "internal", "unexpected_runtime_error",
+            "Kasa runtime hit an unexpected error.", code=type(exc).__name__,
+        ) from exc
 
-            if kasa_device is None:
-                raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
-            if not _requires_klap_v2(registry_connection):
-                found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
-                if expected_macs and (not found_mac or found_mac not in expected_macs):
-                    raise KasaReadFailure(
-                        "identity",
-                        "identity_mismatch",
-                        "Kasa device identity did not match the registry record.",
-                    )
-            await kasa_device.update()
-        except KasaReadFailure:
-            raise
-        except KasaException as exc:
-            raise _safe_library_failure(exc) from exc
-        except OSError as exc:
-            raise KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.") from exc
-        except Exception as exc:
-            raise KasaReadFailure(
-                "internal",
-                "unexpected_runtime_error",
-                "Kasa state read hit an unexpected runtime error.",
-                code=type(exc).__name__,
-            ) from exc
 
+async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
+    kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
+    try:
         return KasaState(
             device_id=device.id,
             device_name=device.display_name,
@@ -299,8 +330,73 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
             brightness=_brightness_from_device(kasa_device),
         )
     finally:
-        if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+        try:
+            await kasa_device.protocol.close()
+        except Exception:
+            pass
+
+
+def _require_kasa_authorization(
+    authorization: ControlAuthorization, device: DeviceRecord, operation: str,
+) -> None:
+    if authorization.device_id != device.id:
+        raise PermissionError("Control authorization is bound to a different device.")
+    if authorization.adapter_id != "kasa-local":
+        raise PermissionError("Control authorization is bound to a different adapter.")
+    if authorization.operation != operation:
+        raise PermissionError("Control authorization is bound to a different operation.")
+    require_control_authorization(authorization)
+
+
+async def execute_kasa_command(
+    device: DeviceRecord,
+    operation: str,
+    parameters: dict[str, Any] | None = None,
+    *,
+    authorization: ControlAuthorization,
+    timeout: float = 3.0,
+) -> KasaWriteResult:
+    _require_kasa_authorization(authorization, device, operation)
+    assert_write_allowed("kasa-local", operation, device.id)
+    if not kasa_write_enabled():
+        raise PermissionError("Kasa physical writes are disabled by provider gate.")
+
+    from .commands import plan_device_command
+
+    plan = plan_device_command(device, operation, parameters or {})
+    if plan.adapter_id != "kasa-local":
+        raise ValueError("The planned command is not handled by the Kasa local adapter")
+    method = str(plan.transport_details.get("method") or "")
+    allowed_methods = {"turn_on", "turn_off", "set_brightness"}
+    if method not in allowed_methods:
+        raise ValueError(f"Kasa write method is not allowlisted: {method}")
+
+    kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
+    try:
+        action = getattr(kasa_device, method, None)
+        if not callable(action):
+            raise RuntimeError(f"Kasa device does not support required method: {method}")
+        try:
+            if method == "set_brightness":
+                await action(int(plan.parameters["brightness"]))
+            else:
+                await action()
+            await kasa_device.update()
+        except KasaException as exc:
+            raise _safe_library_failure(exc) from exc
+        state = KasaState(
+            device_id=device.id,
+            device_name=device.display_name,
+            alias=_alias_from_device(kasa_device),
+            model=str(getattr(kasa_device, "model", "") or device.model or "") or None,
+            is_on=bool(kasa_device.is_on),
+            brightness=_brightness_from_device(kasa_device),
+        )
+        return KasaWriteResult(
+            operation=operation, executed=True, method=method, state=state
+        )
+    finally:
+        try:
+            await kasa_device.protocol.close()
+        except Exception:
+            pass

@@ -58,8 +58,8 @@ def test_kasa_cannot_obtain_execution_grant(monkeypatch):
         asyncio.run(app_module.issue_control_grant(
             device.id, request, authorization="Bearer control-secret"
         ))
-    assert exc_info.value.status_code == 501
-    assert store.audits[-1]["outcome"] == "grant_unsupported"
+    assert exc_info.value.status_code == 403
+    assert store.audits[-1]["outcome"] == "grant_provider_disabled"
 
 
 def test_upnp_execution_requires_and_consumes_single_use_grant(monkeypatch):
@@ -93,3 +93,49 @@ def test_upnp_execution_requires_and_consumes_single_use_grant(monkeypatch):
             device.id, request, control_grant=grant["grant"]
         ))
     assert replay.value.status_code == 403
+
+
+def test_kasa_provider_gate_does_not_override_global_control_disable(monkeypatch):
+    app_module = importlib.import_module("iot_discovery.app")
+    device = DeviceRecord(
+        id="kasa-switch-1", names={"Office"},
+        capabilities={"kasa.local", "power.switch"},
+    )
+    store = FakeStore()
+    monkeypatch.setattr(app_module, "registry", FakeRegistry(device))
+    monkeypatch.setattr(app_module, "STORE", store)
+    app_module.control_grants.clear()
+    set_policy(monkeypatch, device.id, "kasa-local", "power.set")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "0")
+    request = app_module.CommandPlanRequest(operation="power.set", parameters={"on": True})
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(app_module.issue_control_grant(
+            device.id, request, authorization="Bearer control-secret"
+        ))
+    assert exc_info.value.status_code == 403
+    assert store.audits[-1]["outcome"] == "grant_denied"
+
+
+def test_kasa_full_gate_chain_can_mint_grant_without_execution(monkeypatch):
+    app_module = importlib.import_module("iot_discovery.app")
+    device = DeviceRecord(
+        id="kasa-switch-1", names={"Office"},
+        capabilities={"kasa.local", "power.switch"},
+    )
+    store = FakeStore()
+    monkeypatch.setattr(app_module, "registry", FakeRegistry(device))
+    monkeypatch.setattr(app_module, "STORE", store)
+    app_module.control_grants.clear()
+    set_policy(monkeypatch, device.id, "kasa-local", "power.set")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    request = app_module.CommandPlanRequest(operation="power.set", parameters={"on": True})
+    grant = asyncio.run(app_module.issue_control_grant(
+        device.id, request, authorization="Bearer control-secret"
+    ))
+    assert grant["adapter_id"] == "kasa-local"
+    assert grant["operation"] == "power.set"
+    assert grant["parameters"] == {"on": True}
+    assert store.audits[-1]["outcome"] == "grant_issued"
+    assert grant["grant"] not in str(store.audits)
+    app_module.control_grants.clear()

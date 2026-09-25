@@ -123,11 +123,11 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 193 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 203 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
-Kasa discovery and adapter verification remain credential-free and read-only. For `python-kasa` 0.10.2, IOT-family devices advertising KLAP with `login_version=2` use a narrow local compatibility path that performs fresh credential-free MAC verification before constructing `KlapTransportV2`; all other devices remain on the library's normal transport selection. Optional authenticated Kasa state reads use a fail-closed secret-provider chain: systemd credentials named `kasa_username` and `kasa_password` are preferred, explicit `IOT_DISCOVERY_KASA_USERNAME_FILE` / `IOT_DISCOVERY_KASA_PASSWORD_FILE` secret files are the portable fallback, and direct `IOT_DISCOVERY_KASA_USERNAME` / `IOT_DISCOVERY_KASA_PASSWORD` environment values are retained only for development. Sources are never mixed to complete a partial credential pair. The status API/MCP tool expose only boolean configuration state plus the provider type, never credential values or file paths. Without a complete pair, the state runtime fails before device login/network I/O. No Kasa write executor is exposed.
+Kasa discovery and adapter verification remain credential-free and read-only. For `python-kasa` 0.10.2, IOT-family devices advertising KLAP with `login_version=2` use a narrow local compatibility path that performs fresh credential-free MAC verification before constructing `KlapTransportV2`; all other devices remain on the library's normal transport selection. Optional authenticated Kasa state reads use a fail-closed secret-provider chain: systemd credentials named `kasa_username` and `kasa_password` are preferred, explicit `IOT_DISCOVERY_KASA_USERNAME_FILE` / `IOT_DISCOVERY_KASA_PASSWORD_FILE` secret files are the portable fallback, and direct `IOT_DISCOVERY_KASA_USERNAME` / `IOT_DISCOVERY_KASA_PASSWORD` environment values are retained only for development. Sources are never mixed to complete a partial credential pair. The status API/MCP tool expose only boolean configuration state plus the provider type, never credential values or file paths. Without a complete pair, the state runtime fails before device login/network I/O. A Kasa write executor is implemented separately, but its provider gate defaults closed and does not affect read-only discovery or state paths.
 
 The appliance also pins `tzdata==2026.4` so legacy IANA timezone aliases returned by Kasa firmware (for example `US/Eastern` or `EST5EDT`) resolve consistently even on minimal Linux images that omit backward-compatibility links.
 
@@ -135,9 +135,9 @@ When Kasa credentials are configured, the appliance performs a read-only authent
 
 ### Vendor-neutral command planning
 
-The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, but the Kasa adapter remains `adapter_implemented=false` and every Kasa plan remains `executable=false`. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
+The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, and the Kasa adapter reports `adapter_implemented=true` while `executor_enabled=false` by default. Every command plan remains `executable=false` because planning never performs mutation. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
 
-This planning layer is intentionally separate from execution authorization. Even if future control policy scopes are configured for `kasa-local`, Project iOt Discovery still has no Kasa write executor in this milestone. Physical device mutation requires a separate deliberate implementation and security review.
+This planning layer is intentionally separate from execution authorization. Kasa physical mutation additionally requires `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`; policy scopes alone are insufficient. The global control gate, provider gate, scoped Bearer grant issuance, and single-use intent-bound grant must all agree before execution can reach the provider.
 
 ### Discovery source registry
 
@@ -151,15 +151,15 @@ Provider registries are continuously inspectable against the canonical adapter c
 
 ### Command planner registry
 
-Command planning now resolves provider adapters through an immutable planner registry instead of a provider-specific conditional chain. The registry maps normalized operations plus required discovery capabilities to the existing `upnp-av` and `kasa-local` transport-plan builders. Planning remains non-mutating, and Kasa continues to have no control executor.
+Command planning now resolves provider adapters through an immutable planner registry instead of a provider-specific conditional chain. The registry maps normalized operations plus required discovery capabilities to the existing `upnp-av` and `kasa-local` transport-plan builders. Planning remains non-mutating. Kasa now has an implemented executor behind an independent provider write gate that defaults disabled.
 
 `GET /command-planners` and the read-only MCP `command_planners` tool expose the catalog. Planner selection fails closed if multiple planners ever match the same device/operation or if a future planner is marked mutating. The adapter runtime matrix also reports `command_planner_implemented` alongside probe, state-reader, and control-executor readiness.
 
 ### Adapter runtime readiness
 
-Adapter probing now dispatches through an immutable probe registry instead of provider-specific conditionals. `GET /adapters` retains the existing catalog fields and adds `probe_implemented`, `state_reader_implemented`, `command_planner_implemented`, and `control_executor_implemented`, making the difference between planned integration and working runtime support explicit. MCP exposes the same matrix through the read-only `adapter_runtime` tool.
+Adapter probing now dispatches through an immutable probe registry instead of provider-specific conditionals. `GET /adapters` retains the existing catalog fields and adds `probe_implemented`, `state_reader_implemented`, `command_planner_implemented`, `control_executor_implemented`, and `control_executor_enabled`, making the difference between implemented code and currently enabled mutation explicit. MCP exposes the same matrix through the read-only `adapter_runtime` tool.
 
-The current matrix shows both `kasa-local` and `upnp-av` with implemented read-only probes and state readers. Only the pre-existing `upnp-av` control executor is registered; `kasa-local` remains non-executable. Adapters without a registered probe return a read-only `not_implemented` result without network activity.
+The current matrix shows both `kasa-local` and `upnp-av` with implemented probes, state readers, planners, and control executors. `upnp-av` has no provider-specific gate; `kasa-local` reports `control_executor_enabled=false` unless `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`. Adapters without a registered probe return a read-only `not_implemented` result without network activity.
 
 ### Provider-neutral state provider registry
 
@@ -175,9 +175,9 @@ The long-lived control Bearer token no longer authorizes physical execution dire
 
 ### Provider-neutral control execution registry
 
-Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry currently contains only the pre-existing `upnp-av` executor. `kasa-local` is deliberately not registered, so Kasa plans continue to report `adapter_implemented=false` and cannot execute even when policy scopes are configured. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool. Unsupported execution attempts are fail-closed and auditable.
+Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry contains `upnp-av` and `kasa-local`. Kasa execution supports only the allowlisted normalized operations `power.set` and `light.set_brightness`, re-verifies device identity before authenticated access, and remains disabled unless `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool, including implementation and enablement state. Unsupported or disabled execution attempts are fail-closed and auditable.
 
-Adding a future provider write path therefore requires an explicit executor registration plus device/adapter/operation policy scopes, Bearer-authorized grant issuance, and successful consumption of an intent-bound single-use grant. This milestone adds no new physical-control behavior.
+Kasa write code is now present, but this milestone does not enable physical-control behavior on the appliance. A Kasa mutation requires the global control gate, the Kasa provider gate, explicit device/adapter/operation scopes, Bearer-authorized grant issuance, successful single-use grant consumption, and fresh policy validation in the dispatcher.
 
 ### Vendor-neutral live state
 
@@ -189,7 +189,7 @@ On the appliance, configure credentials interactively with `sudo ./scripts/insta
 
 ## Prototype security boundary
 
-Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`. The MCP surface does not expose a mutating execution tool.
+Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`; Kasa writes also have an independent default-off `IOT_DISCOVERY_KASA_WRITE_ENABLED=0` gate. The MCP surface does not expose a mutating execution tool.
 
 Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control Bearer token can only mint an intent-bound single-use grant when control is enabled and the device/adapter/operation scopes match. Physical execution requires that grant through `X-Control-Grant`, rechecks policy, and consumes the grant before provider dispatch. MCP remains non-mutating. Control attempts and grant issuance are audited without storing Bearer tokens or grant secrets.
 
