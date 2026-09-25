@@ -235,9 +235,10 @@ def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch)
         assert "credentials" not in kwargs
         return FakeDiscoveryDevice()
 
-    def fake_builder(host, credentials, timeout_seconds, connection):
+    def fake_builder(host, credentials, timeout_seconds, connection, *, dimmer=False):
         assert credentials.username == "user@example.com"
         assert connection["login_version"] == 2
+        assert dimmer is True
         return fake_state
 
     monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
@@ -263,6 +264,27 @@ def test_klap_v2_builder_uses_v2_transport():
         device = kasa_runtime._build_klap_v2_device("192.0.2.44", credentials, 1, connection)
         assert type(device.protocol._transport).__name__ == "KlapTransportV2"
         assert device.protocol._transport._config.connection_type.login_version == 2
+        await device.protocol.close()
+
+    asyncio.run(build_and_check())
+
+
+def test_klap_v2_builder_uses_dimmer_runtime_when_registry_marks_dimmer():
+    connection = {
+        "device_family": "IOT.SMARTPLUGSWITCH",
+        "encryption_type": "KLAP",
+        "login_version": 2,
+        "https": False,
+        "http_port": 80,
+    }
+    credentials = kasa_runtime.Credentials(username="user@example.com", password="not-a-real-secret")
+
+    async def build_and_check():
+        device = kasa_runtime._build_klap_v2_device(
+            "192.0.2.45", credentials, 1, connection, dimmer=True
+        )
+        assert isinstance(device, kasa_runtime.IotDimmer)
+        assert type(device.protocol._transport).__name__ == "KlapTransportV2"
         await device.protocol.close()
 
     asyncio.run(build_and_check())

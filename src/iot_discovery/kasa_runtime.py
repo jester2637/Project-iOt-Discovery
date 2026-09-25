@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 from typing import Any
 
-from kasa import Credentials, DeviceConfig, Discover
+from kasa import Credentials, DeviceConfig, Discover, Module
 from kasa.deviceconfig import DeviceConnectionParameters
-from kasa.iot import IotPlug
+from kasa.iot import IotDimmer, IotPlug
 from kasa.protocols import IotProtocol
 from kasa.transports import KlapTransportV2
 from kasa.exceptions import AuthenticationError, KasaException, TimeoutError as KasaTimeoutError, UnsupportedDeviceError
@@ -196,7 +196,9 @@ def _build_klap_v2_device(
     credentials: Credentials,
     timeout_seconds: int,
     connection: dict[str, Any],
-) -> IotPlug:
+    *,
+    dimmer: bool = False,
+) -> IotPlug | IotDimmer:
     params = DeviceConnectionParameters.from_values(
         device_family=str(connection["device_family"]),
         encryption_type=str(connection["encryption_type"]),
@@ -211,7 +213,8 @@ def _build_klap_v2_device(
         connection_type=params,
     )
     protocol = IotProtocol(transport=KlapTransportV2(config=config))
-    return IotPlug(host, config=config, protocol=protocol)
+    device_type = IotDimmer if dimmer else IotPlug
+    return device_type(host, config=config, protocol=protocol)
 
 
 async def _discover_verified_target(
@@ -262,7 +265,8 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
                 pass
             if _requires_klap_v2(fresh_connection):
                 kasa_device = _build_klap_v2_device(
-                    ipv4[0], credentials, timeout_seconds, fresh_connection
+                    ipv4[0], credentials, timeout_seconds, fresh_connection,
+                    dimmer="kasa.dimmer" in device.capabilities,
                 )
             else:
                 kasa_device = await Discover.discover_single(
@@ -373,7 +377,13 @@ async def execute_kasa_command(
 
     kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
     try:
-        action = getattr(kasa_device, method, None)
+        if method == "set_brightness":
+            light = getattr(kasa_device, "modules", {}).get(Module.Light)
+            if light is None or not light.has_feature("brightness"):
+                raise RuntimeError("Kasa device does not expose a brightness-capable Light module")
+            action = getattr(light, "set_brightness", None)
+        else:
+            action = getattr(kasa_device, method, None)
         if not callable(action):
             raise RuntimeError(f"Kasa device does not support required method: {method}")
         try:
