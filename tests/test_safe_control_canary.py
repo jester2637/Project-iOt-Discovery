@@ -87,6 +87,8 @@ def test_enable_rolls_back_created_artifacts_on_validation_failure(monkeypatch, 
     monkeypatch.setattr(canary, "MANIFEST_FILE", tmp_path / "creds" / "manifest.json")
     monkeypatch.setattr(canary, "DROPIN_DIR", tmp_path / "dropins")
     monkeypatch.setattr(canary, "DROPIN_FILE", tmp_path / "dropins" / "canary.conf")
+    monkeypatch.setattr(canary, "LEGACY_DROPIN_FILE", tmp_path / "dropins" / "office-canary.conf")
+    monkeypatch.setattr(canary, "LEGACY_TOKEN_FILE", tmp_path / "creds" / "office-token")
     monkeypatch.setattr(canary, "_require_root", lambda: None)
     monkeypatch.setattr(canary, "_run", lambda *args: None)
     monkeypatch.setattr(canary, "_validate_closed_policy", lambda: None)
