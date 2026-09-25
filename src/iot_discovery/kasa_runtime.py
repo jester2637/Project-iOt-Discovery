@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 from pathlib import Path
@@ -217,6 +218,112 @@ def _build_klap_v2_device(
     return device_type(host, config=config, protocol=protocol)
 
 
+def _state_from_sysinfo(device: DeviceRecord, sysinfo: dict[str, Any]) -> KasaState:
+    brightness = sysinfo.get("brightness")
+    try:
+        normalized_brightness = int(brightness) if brightness is not None else None
+    except (TypeError, ValueError):
+        normalized_brightness = None
+    return KasaState(
+        device_id=device.id,
+        device_name=device.display_name,
+        alias=str(sysinfo.get("alias") or "") or None,
+        model=str(sysinfo.get("model") or device.model or "") or None,
+        is_on=bool(sysinfo.get("relay_state", 0)),
+        brightness=normalized_brightness,
+    )
+
+
+async def _open_verified_klap_v2_basic(device: DeviceRecord, timeout: float = 3.0) -> IotPlug:
+    credentials = _credentials_from_provider()
+    ipv4 = sorted(value for value in device.ip_addresses if ":" not in value)
+    if not ipv4:
+        raise ValueError("Device has no IPv4 address")
+    expected_macs = {value.lower() for value in device.mac_addresses}
+    timeout_seconds = max(1, int(math.ceil(timeout)))
+    try:
+        probe, fresh_connection = await _discover_verified_target(
+            ipv4[0], expected_macs, timeout_seconds
+        )
+        try:
+            await probe.protocol.close()
+        except Exception:
+            pass
+        if not _requires_klap_v2(fresh_connection):
+            raise KasaReadFailure(
+                "protocol", "transport_changed",
+                "Kasa device no longer reports the expected KLAP-v2 transport.",
+            )
+        return _build_klap_v2_device(
+            ipv4[0], credentials, timeout_seconds, fresh_connection, dimmer=False
+        )
+    except KasaReadFailure:
+        raise
+    except KasaException as exc:
+        raise _safe_library_failure(exc) from exc
+    except OSError as exc:
+        raise KasaReadFailure(
+            "connection", "connection_failed", "Kasa device connection failed."
+        ) from exc
+    except Exception as exc:
+        raise KasaReadFailure(
+            "internal", "unexpected_runtime_error",
+            "Kasa runtime hit an unexpected error.", code=type(exc).__name__,
+        ) from exc
+
+
+async def _read_verified_klap_v2_sysinfo(
+    device: DeviceRecord, timeout: float = 3.0,
+) -> dict[str, Any]:
+    kasa_device = await _open_verified_klap_v2_basic(device, timeout=timeout)
+    try:
+        return await kasa_device._query_helper("system", "get_sysinfo")
+    except KasaException as exc:
+        raise _safe_library_failure(exc) from exc
+    finally:
+        try:
+            await kasa_device.protocol.close()
+        except Exception:
+            pass
+
+
+async def _execute_verified_klap_v2_raw(
+    device: DeviceRecord, method: str, parameters: dict[str, Any], timeout: float = 3.0,
+) -> KasaState:
+    kasa_device = await _open_verified_klap_v2_basic(device, timeout=timeout)
+    try:
+        if method == "set_brightness":
+            await kasa_device._query_helper(
+                "smartlife.iot.dimmer", "set_brightness",
+                {"brightness": int(parameters["brightness"])},
+            )
+        elif method in {"turn_on", "turn_off"}:
+            await kasa_device._query_helper(
+                "system", "set_relay_state",
+                {"state": 1 if method == "turn_on" else 0},
+            )
+        else:
+            raise ValueError(f"Kasa raw KLAP-v2 write method is not allowlisted: {method}")
+    except KasaException as exc:
+        raise _safe_library_failure(exc) from exc
+    finally:
+        try:
+            await kasa_device.protocol.close()
+        except Exception:
+            pass
+    last_error: KasaReadFailure | None = None
+    for attempt in range(4):
+        try:
+            sysinfo = await _read_verified_klap_v2_sysinfo(device, timeout=timeout)
+            return _state_from_sysinfo(device, sysinfo)
+        except KasaReadFailure as exc:
+            last_error = exc
+            if attempt < 3:
+                await asyncio.sleep(0.15)
+    assert last_error is not None
+    raise last_error
+
+
 async def _discover_verified_target(
     host: str,
     expected_macs: set[str],
@@ -323,6 +430,9 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
 
 
 async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
+    if _requires_klap_v2(_registry_connection_metadata(device)):
+        sysinfo = await _read_verified_klap_v2_sysinfo(device, timeout=timeout)
+        return _state_from_sysinfo(device, sysinfo)
     kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
     try:
         return KasaState(
@@ -374,6 +484,14 @@ async def execute_kasa_command(
     allowed_methods = {"turn_on", "turn_off", "set_brightness"}
     if method not in allowed_methods:
         raise ValueError(f"Kasa write method is not allowlisted: {method}")
+
+    if _requires_klap_v2(_registry_connection_metadata(device)):
+        state = await _execute_verified_klap_v2_raw(
+            device, method, plan.parameters, timeout=timeout
+        )
+        return KasaWriteResult(
+            operation=operation, executed=True, method=method, state=state
+        )
 
     kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
     try:

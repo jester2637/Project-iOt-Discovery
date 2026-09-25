@@ -134,7 +134,7 @@ def laundry_device() -> DeviceRecord:
     )
 
 
-def test_registered_laundry_profile_captures_brightness_and_power_guard():
+def test_registered_laundry_profile_captures_brightness_and_power_recovery():
     profile = safe_control_profile("laundry-brightness-roundtrip")
     device = laundry_device()
     live = asyncio.run(live_state(device.id, {"light.brightness": 72, "power.on": False}))
@@ -145,10 +145,15 @@ def test_registered_laundry_profile_captures_brightness_and_power_guard():
     session = build_safe_control_session(profile, device, readiness, live)
     assert session.target_parameters == {"brightness": 50}
     assert session.baseline_parameters == {"brightness": 72}
-    assert session.guard_state == {"power.on": False}
+    assert session.baseline_state == {"power.on": False}
+    assert [item.model_dump(mode="json") for item in session.recovery_commands] == [
+        {"operation": "light.set_brightness", "parameters": {"brightness": 72}},
+        {"operation": "power.set", "parameters": {"on": False}},
+    ]
+    assert session.allowed_operations == {"light.set_brightness", "power.set"}
 
 
-def test_laundry_profile_rejects_power_on_guard_state():
+def test_laundry_profile_rejects_wrong_power_baseline_state():
     profile = safe_control_profile("laundry-brightness-roundtrip")
     device = laundry_device()
     live = asyncio.run(live_state(device.id, {"light.brightness": 72, "power.on": True}))
@@ -156,5 +161,5 @@ def test_laundry_profile_rejects_power_on_guard_state():
         device, profile.operation, profile.target_parameters, live,
         expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
     )
-    with pytest.raises(ValueError, match="Required guard state mismatch"):
+    with pytest.raises(ValueError, match="Required baseline state mismatch"):
         build_safe_control_session(profile, device, readiness, live)
