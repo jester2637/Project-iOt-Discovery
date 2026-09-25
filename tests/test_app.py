@@ -145,6 +145,9 @@ def test_security_policy_advertises_scoped_control_boundary():
     response = client.get("/security-policy")
     assert response.status_code == 200
     payload = response.json()
+    assert payload["control_grant_issuance_requires_bearer"] is True
+    assert payload["control_execution_requires_single_use_grant"] is True
+    assert 5 <= payload["control_grant_ttl_seconds"] <= 300
     assert payload["control_requires_explicit_device_scope"] is True
     assert payload["control_requires_explicit_adapter_scope"] is True
     assert payload["control_requires_explicit_operation_scope"] is True
@@ -153,8 +156,14 @@ def test_security_policy_advertises_scoped_control_boundary():
 
 def test_execute_route_exists_but_is_not_mcp_exposed():
     schema = client.get("/openapi.json").json()
+    assert "/devices/{device_id}/control-grant" in schema["paths"]
     assert "/devices/{device_id}/execute" in schema["paths"]
     assert "/control-audit" in schema["paths"]
+    grant_params = schema["paths"]["/devices/{device_id}/control-grant"]["post"]["parameters"]
+    execute_params = schema["paths"]["/devices/{device_id}/execute"]["post"]["parameters"]
+    assert "authorization" in {item["name"] for item in grant_params}
+    assert "X-Control-Grant" in {item["name"] for item in execute_params}
+    assert "authorization" not in {item["name"] for item in execute_params}
 
 
 def test_device_override_route_is_admin_protected():

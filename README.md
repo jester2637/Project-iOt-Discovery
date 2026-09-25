@@ -65,6 +65,8 @@ Key endpoints include:
 - `GET /live-state` and `GET /devices/{device_id}/live-state` (normalized cached state)
 - `GET /devices/{device_id}/providers/{provider_id}/state` (provider-neutral read-only state query)
 - `POST /devices/{device_id}/command-plan` (dry-run only)
+- `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
+- `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
 - `GET /events` and `WS /ws/events`
 - `POST /discover`
@@ -121,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 186 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 193 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -165,11 +167,17 @@ Read-only provider dispatch is centralized behind an immutable state-provider re
 
 A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endpoint and MCP `get_provider_state` tool return provider-native state alongside normalized values and the updated live-state snapshot. `GET /state-providers` and MCP `state_providers` expose the read-only catalog. No state-provider write operation or mutating MCP tool is registered.
 
+### Intent-bound control grants
+
+The long-lived control Bearer token no longer authorizes physical execution directly. It may only mint a short-lived control grant after the current device, adapter, and operation policy scopes are validated and a registered control executor exists. Grants are bound to the normalized command intent, stored only as token hashes in memory, expire after 60 seconds by default (configurable from 5 to 300 seconds), and are consumed on first use. Service restart invalidates every outstanding grant.
+
+`POST /devices/{device_id}/control-grant` accepts the scoped Bearer credential and returns the one-time grant. `POST /devices/{device_id}/execute` accepts only `X-Control-Grant`; it rechecks current policy before dispatch and has no Bearer fallback. Grant secrets are never written to the control audit log. MCP exposes neither grant issuance nor control execution.
+
 ### Provider-neutral control execution registry
 
 Physical execution dispatch is centralized behind a provider-neutral executor registry instead of hard-coded adapter branches in the REST route. The registry currently contains only the pre-existing `upnp-av` executor. `kasa-local` is deliberately not registered, so Kasa plans continue to report `adapter_implemented=false` and cannot execute even when policy scopes are configured. The registry is visible through read-only `GET /control-executors` and the MCP `control_executors` tool. Unsupported execution attempts are fail-closed and auditable.
 
-Adding a future provider write path therefore requires an explicit executor registration plus the existing bearer authorization and device/adapter/operation policy scopes. This milestone adds no new physical-control behavior.
+Adding a future provider write path therefore requires an explicit executor registration plus device/adapter/operation policy scopes, Bearer-authorized grant issuance, and successful consumption of an intent-bound single-use grant. This milestone adds no new physical-control behavior.
 
 ### Vendor-neutral live state
 
@@ -183,6 +191,6 @@ On the appliance, configure credentials interactively with `sudo ./scripts/insta
 
 Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`. The MCP surface does not expose a mutating execution tool.
 
-Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control bearer token authorizes the scoped REST execution boundary only when control is enabled and its scopes match. Live write execution is exposed only through a bearer-protected REST boundary and remains fail-closed unless control is explicitly enabled, device/adapter/operation scopes are configured, and a matching control bearer token is supplied. MCP remains non-mutating. Control attempts are written to the local audit log without storing bearer tokens.
+Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control Bearer token can only mint an intent-bound single-use grant when control is enabled and the device/adapter/operation scopes match. Physical execution requires that grant through `X-Control-Grant`, rechecks policy, and consumes the grant before provider dispatch. MCP remains non-mutating. Control attempts and grant issuance are audited without storing Bearer tokens or grant secrets.
 
 The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. No live state-changing action has been validated against a physical device yet.

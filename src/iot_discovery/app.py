@@ -32,6 +32,7 @@ from .state_providers import (
     state_provider_catalog,
 )
 from .control_authorization import evaluate_control_authorization
+from .control_grants import ControlGrantStore, control_grant_ttl_seconds
 from .control_execution import (
     ControlExecutorNotImplemented,
     control_executor_catalog,
@@ -60,6 +61,7 @@ STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 registry = DeviceRegistry(store=STORE)
 events = EventBroker()
 live_state = LiveStateStore(STORE)
+control_grants = ControlGrantStore()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 
@@ -504,7 +506,9 @@ async def security_policy() -> dict[str, object]:
         "admin_token_configured": admin.configured,
         "control_token_configured": control.configured,
         "admin_mutations_require_bearer": True,
-        "control_mutations_require_bearer": True,
+        "control_grant_issuance_requires_bearer": True,
+        "control_execution_requires_single_use_grant": True,
+        "control_grant_ttl_seconds": control_grant_ttl_seconds(),
         "control_requires_explicit_device_scope": True,
         "control_requires_explicit_adapter_scope": True,
         "control_requires_explicit_operation_scope": True,
@@ -591,50 +595,82 @@ async def command_plan(device_id: str, request: CommandPlanRequest) -> dict[str,
     raise HTTPException(status_code=404, detail="Device not found")
 
 
-@app.post("/devices/{device_id}/execute")
-async def execute_command(
+@app.post("/devices/{device_id}/control-grant")
+async def issue_control_grant(
     device_id: str,
     request: CommandPlanRequest,
     authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
-    target = None
-    for item in await registry.list_devices():
-        if item.id == device_id:
-            target = item
-            break
+    target = next((item for item in await registry.list_devices() if item.id == device_id), None)
     if target is None:
         raise HTTPException(status_code=404, detail="Device not found")
-
     try:
         plan = plan_device_command(target, request.operation, request.parameters)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not plan.adapter_id:
         raise HTTPException(status_code=400, detail="No control adapter matches this command")
-
     decision = evaluate_control_authorization(
-        device_id,
-        plan.adapter_id,
-        request.operation,
-        authorization,
+        device_id, plan.adapter_id, request.operation, authorization
     )
     if not decision.allowed:
         STORE.save_control_audit(
-            device_id=device_id,
-            adapter_id=plan.adapter_id,
-            operation=request.operation,
-            outcome="denied",
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="grant_denied",
             detail={"reasons": decision.reasons},
         )
         raise HTTPException(status_code=403, detail="; ".join(decision.reasons))
+    if not plan.adapter_implemented:
+        STORE.save_control_audit(
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="grant_unsupported",
+            detail={"error": f"Control executor is not implemented for adapter: {plan.adapter_id}"},
+        )
+        raise HTTPException(status_code=501, detail=f"Control executor is not implemented for adapter: {plan.adapter_id}")
+    grant = control_grants.issue(
+        device_id, plan.adapter_id, request.operation, plan.parameters,
+        authorization=decision,
+    )
+    STORE.save_control_audit(
+        device_id=device_id, adapter_id=plan.adapter_id,
+        operation=request.operation, outcome="grant_issued",
+        detail={"expires_at": grant["expires_at"], "single_use": True},
+    )
+    return grant
+
+
+@app.post("/devices/{device_id}/execute")
+async def execute_command(
+    device_id: str,
+    request: CommandPlanRequest,
+    control_grant: str | None = Header(default=None, alias="X-Control-Grant"),
+) -> dict[str, object]:
+    target = next((item for item in await registry.list_devices() if item.id == device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    try:
+        plan = plan_device_command(target, request.operation, request.parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not plan.adapter_id:
+        raise HTTPException(status_code=400, detail="No control adapter matches this command")
+    try:
+        decision = control_grants.consume(
+            control_grant, device_id, plan.adapter_id,
+            request.operation, plan.parameters,
+        )
+    except PermissionError as exc:
+        STORE.save_control_audit(
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="denied",
+            detail={"reasons": [str(exc)]},
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
         result = await execute_control_command(
-            target,
-            plan.adapter_id,
-            request.operation,
-            request.parameters,
-            authorization=decision,
+            target, plan.adapter_id, request.operation,
+            plan.parameters, authorization=decision,
         )
         result_payload = result.model_dump(mode="json")
         action = getattr(result, "action", None)
@@ -642,8 +678,7 @@ async def execute_command(
         if action is not None:
             audit_detail["action"] = action.model_dump(mode="json")
         STORE.save_control_audit(
-            device_id=device_id,
-            adapter_id=plan.adapter_id,
+            device_id=device_id, adapter_id=plan.adapter_id,
             operation=request.operation,
             outcome="success" if result.executed else "failed",
             detail=audit_detail,
@@ -651,10 +686,8 @@ async def execute_command(
         return result.model_dump(mode="json")
     except ControlExecutorNotImplemented as exc:
         STORE.save_control_audit(
-            device_id=device_id,
-            adapter_id=plan.adapter_id,
-            operation=request.operation,
-            outcome="unsupported",
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="unsupported",
             detail={"error": str(exc)},
         )
         raise HTTPException(status_code=501, detail=str(exc)) from exc
@@ -662,10 +695,8 @@ async def execute_command(
         raise
     except Exception as exc:
         STORE.save_control_audit(
-            device_id=device_id,
-            adapter_id=plan.adapter_id,
-            operation=request.operation,
-            outcome="error",
+            device_id=device_id, adapter_id=plan.adapter_id,
+            operation=request.operation, outcome="error",
             detail={"error": f"{type(exc).__name__}: {exc}"},
         )
         raise HTTPException(status_code=502, detail="Control execution failed") from exc
