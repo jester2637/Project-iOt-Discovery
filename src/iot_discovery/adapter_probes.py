@@ -207,6 +207,17 @@ _PROBE_TARGETS: Mapping[str, tuple[str, str]] = MappingProxyType({
 })
 
 
+def adapter_probe_catalog() -> list[dict[str, object]]:
+    return [
+        {
+            "adapter_id": adapter_id,
+            "implemented": True,
+            "read_only": True,
+        }
+        for adapter_id in sorted(_PROBE_TARGETS)
+    ]
+
+
 def has_adapter_probe(adapter_id: str | None) -> bool:
     return bool(adapter_id and adapter_id in _PROBE_TARGETS)
 

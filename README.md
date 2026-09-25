@@ -56,6 +56,7 @@ Key endpoints include:
 - `GET /identity-candidates`
 - `GET /discovery-sources` (registered non-mutating discovery sources)
 - `GET /command-planners` (registered non-mutating command planners)
+- `GET /registry-integrity` (cross-registry consistency and safety audit)
 - `GET /adapters` (runtime readiness for probe/state/planner/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
@@ -78,6 +79,7 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `registry_stats`
 - `discovery_sources`
 - `command_planners`
+- `registry_integrity`
 - `category_stats`
 - `adapter_runtime`
 - `control_policy`
@@ -119,7 +121,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 177 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 186 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -140,6 +142,10 @@ This planning layer is intentionally separate from execution authorization. Even
 Discovery dispatch now uses an immutable source registry instead of a source-specific conditional chain. The registry contains the existing `ble`, `kasa`, `mdns`, `neighbor`, and `ssdp` scanners and records whether each scanner accepts a timeout. All discovery sources are explicitly non-mutating, and runtime dispatch refuses any future registry entry marked mutating. Automatic scans, manual REST scans, and MCP scans resolve their supported source list from the same registry.
 
 `GET /discovery-sources` and the read-only MCP `discovery_sources` tool expose the current catalog. Unknown source IDs fail closed before any scanner runs, and the existing neighbor scanner retains its no-timeout call signature while the other scanners receive the requested timeout.
+
+### Registry integrity audit
+
+Provider registries are continuously inspectable against the canonical adapter catalog through `GET /registry-integrity` and the read-only MCP `registry_integrity` tool. The audit verifies that probe, state-provider, command-planner, and executor adapter IDs are canonical; control executors have matching planners; runtime registry IDs are unique; discovery sources and planners remain non-mutating; and probes/state providers remain read-only. Planned adapters are allowed to have no runtime implementation and are reported separately rather than treated as errors.
 
 ### Command planner registry
 
