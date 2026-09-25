@@ -147,7 +147,7 @@ function renderNormalizedLiveState(payload) {
     <div class="live-state-field">
       <span>${escapeHtml(liveStateLabel(key))}</span>
       <strong>${escapeHtml(liveStateValue(key, field?.value))}</strong>
-      <small>${escapeHtml(field?.source || "unknown")} Â· ${field?.fresh ? "Fresh" : "Stale"} Â· ${escapeHtml(liveStateAge(field?.age_seconds))}</small>
+      <small>${escapeHtml(field?.source || "unknown")} · ${field?.fresh ? "Fresh" : "Stale"} · ${escapeHtml(liveStateAge(field?.age_seconds))}</small>
     </div>`).join("")}</div>`;
 }
 
@@ -237,9 +237,9 @@ function eventText(event) {
   if (event.type === "scan.source_completed") return [`${p.source} complete`, `${p.count ?? 0} observations`];
   if (event.type === "scan.source_failed") return [`${p.source} failed`, p.error || "adapter error"];
   if (event.type === "scan.completed") return [`Scan complete`, `${p.observations ?? 0} observations · ${p.device_count ?? 0} devices · ${p.new_devices ?? 0} new`];
-  if (event.type === "state.updated") return ["Live state updated", `${p.source || "adapter"} Â· ${p.device_id || "device"}`];
-  if (event.type === "state.refresh_started") return ["Live state refresh", `${p.provider || "provider"} Â· ${p.trigger || "automatic"}`];
-  if (event.type === "state.refresh_completed") return ["Live state refreshed", `${p.provider || "provider"} Â· ${p.updated ?? 0} devices`];
+  if (event.type === "state.updated") return ["Live state updated", `${p.source || "adapter"} · ${p.device_id || "device"}`];
+  if (event.type === "state.refresh_started") return ["Live state refresh", `${p.provider || "provider"} · ${p.trigger || "automatic"}`];
+  if (event.type === "state.refresh_completed") return ["Live state refreshed", `${p.provider || "provider"} · ${p.updated ?? 0} devices`];
   if (event.type === "registry.cleared") return ["Registry cleared", "Persistent device data reset"];
   if (event.type === "service.started") return ["Service online", `v${p.version || ""}`];
   if (event.type === "scan.loop_error") return ["Background scan error", p.error || "unknown error"];

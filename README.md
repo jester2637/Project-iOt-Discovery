@@ -113,7 +113,7 @@ Kasa discovery and adapter verification remain credential-free and read-only. Fo
 
 The appliance also pins `tzdata==2026.4` so legacy IANA timezone aliases returned by Kasa firmware (for example `US/Eastern` or `EST5EDT`) resolve consistently even on minimal Linux images that omit backward-compatibility links.
 
-When Kasa credentials are configured, the appliance performs a read-only authenticated metadata reconciliation every 15 minutes by default. The reconciliation refreshes the current Kasa alias/model into source metadata without persisting transient power or brightness state. Manual Project iOt Discovery name overrides remain authoritative; otherwise the current authenticated Kasa alias is preferred for display. Set `IOT_DISCOVERY_KASA_METADATA_RECONCILE=0` to disable this loop or `IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL` to change the interval (minimum 300 seconds).
+When Kasa credentials are configured, the appliance performs a read-only authenticated metadata reconciliation every 15 minutes by default. The reconciliation refreshes the current Kasa alias/model into source metadata and seeds the normalized last-known state cache without storing raw Kasa payloads. Manual Project iOt Discovery name overrides remain authoritative; otherwise the current authenticated Kasa alias is preferred for display. Set `IOT_DISCOVERY_KASA_METADATA_RECONCILE=0` to disable this loop or `IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL` to change the interval (minimum 300 seconds).
 
 ### Vendor-neutral live state
 
