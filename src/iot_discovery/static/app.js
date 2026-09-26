@@ -11,6 +11,7 @@ const state = {
   safeControlProfile: null,
   operatorControlReadiness: null,
   controlCatalog: null,
+  controlInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
 };
@@ -459,6 +460,8 @@ function matchesFilter(device) {
   if (state.filter === "ble") return (device.ble_addresses || []).length > 0;
   if (["network", "media", "computer", "unknown"].includes(state.filter)) return category === state.filter;
   if (state.filter === "smart_home") return ["smart_home", "lighting", "climate", "hub", "security"].includes(category);
+  if (state.filter === "logical_control") return (state.controlInventory?.devices || []).some((item) => item.device_id === device.id);
+  if (state.filter === "reviewed_control") return (state.controlInventory?.devices || []).some((item) => item.device_id === device.id && (item.reviewed_operations || []).length > 0);
   return true;
 }
 
@@ -504,15 +507,18 @@ function renderStats(stats) {
   $("classifiedCount").textContent = state.devices.filter((d) => d.category && d.category !== "unknown").length;
   $("candidateCount").textContent = state.candidates.length;
   $("observationCount").textContent = stats.observations ?? 0;
+  $("logicalControlCount").textContent = state.controlInventory?.devices_with_logical_controls ?? 0;
+  $("reviewedControlCount").textContent = state.controlInventory?.devices_with_reviewed_control ?? 0;
 }
 
 async function refresh() {
-  const [devicesRes, statsRes, candidatesRes, liveStateRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
   if (liveStateRes.ok) cacheLiveState(await liveStateRes.json());
+  state.controlInventory = inventoryRes.ok ? await inventoryRes.json() : null;
   renderStats(await statsRes.json());
   renderDevices();
 }

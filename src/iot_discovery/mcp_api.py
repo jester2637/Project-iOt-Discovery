@@ -23,7 +23,7 @@ from .state_providers import (
 )
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
-from .control_catalog import build_device_control_catalog
+from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
     build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
@@ -151,6 +151,11 @@ def create_mcp_server(
             if device.id == device_id:
                 return build_capability_contract(device).model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(description="Return the fleet-wide logical-control inventory. Read-only; no control action is executed.")
+    async def control_inventory() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        return build_fleet_control_inventory(devices).model_dump(mode="json")
 
     @server.tool(description="Return planner-backed control capabilities for one device. Read-only; generic physical execution is never exposed.")
     async def get_device_control_catalog(device_id: str) -> dict[str, Any]:
