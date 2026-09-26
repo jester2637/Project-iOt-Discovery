@@ -1,0 +1,6 @@
+# Managed by Project iOt Discovery operator-session installer
+# Example only. Prefer scripts/install_operator_sessions.sh on the appliance.
+[Service]
+Environment=IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=1
+Environment=IOT_DISCOVERY_OPERATOR_SESSION_TTL=900
+Environment=IOT_DISCOVERY_OPERATOR_PAIRING_TTL=120
