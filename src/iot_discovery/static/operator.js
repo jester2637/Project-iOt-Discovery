@@ -7,6 +7,21 @@ const operatorUi = {
 const operatorCsrfKey = "iot_operator_csrf";
 const op = (id) => document.getElementById(id);
 
+function operatorSnapshot() {
+  return {
+    supported: operatorUi.supported,
+    secure: operatorSecureContext(),
+    policy: operatorUi.policy ? {...operatorUi.policy} : null,
+    session: operatorUi.session ? {...operatorUi.session} : null,
+  };
+}
+
+function publishOperatorStatus() {
+  renderOperatorIndicator();
+  window.dispatchEvent(new CustomEvent("iot-operator-status", {detail: operatorSnapshot()}));
+  return operatorSnapshot();
+}
+
 function operatorSecureContext() {
   const host = String(location.hostname || "").toLowerCase();
   return location.protocol === "https:" || ["localhost", "127.0.0.1", "::1"].includes(host);
@@ -82,8 +97,7 @@ async function refreshOperatorStatus() {
     );
     if (!operatorUi.supported || operatorUi.policy.operator_sessions_enabled !== true || !operatorSecureContext()) {
       operatorUi.session = null;
-      renderOperatorIndicator();
-      return;
+      return publishOperatorStatus();
     }
     const sessionResponse = await fetch("/operator/session", {cache: "no-store"});
     operatorUi.session = sessionResponse.ok
@@ -95,7 +109,7 @@ async function refreshOperatorStatus() {
     operatorUi.policy = null;
     operatorUi.session = null;
   }
-  renderOperatorIndicator();
+  return publishOperatorStatus();
 }
 
 function renderOperatorDialog() {
@@ -188,6 +202,48 @@ async function logoutOperator() {
     message.textContent = String(error?.message || error);
   }
 }
+
+function requireOperatorControlContext() {
+  if (!operatorSecureContext()) throw new Error("HTTPS is required for operator control.");
+  if (operatorUi.session?.authenticated !== true) throw new Error("Pair an operator session before control.");
+  if (operatorUi.policy?.operator_control_broker_enabled !== true) throw new Error("Operator control broker is closed on the appliance.");
+  const csrf = storedOperatorCsrf();
+  if (!csrf) throw new Error("This tab no longer has the operator CSRF value; pair again.");
+  return csrf;
+}
+
+async function operatorControlRequest(profileId, action, confirmation = null) {
+  const csrf = requireOperatorControlContext();
+  const headers = {"X-IOT-Operator-CSRF": csrf};
+  if (confirmation) headers["X-IOT-Operator-Confirmation"] = confirmation;
+  const response = await fetch(`/operator/control-session-profiles/${encodeURIComponent(profileId)}/${action}`, {
+    method: "POST",
+    headers,
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 403) await refreshOperatorStatus();
+    throw new Error(payload.detail || `Operator control ${action} failed.`);
+  }
+  return payload;
+}
+
+async function prepareOperatorSafeControl(profileId) {
+  return operatorControlRequest(profileId, "prepare");
+}
+
+async function executePreparedOperatorSafeControl(profileId, confirmation) {
+  if (!confirmation) throw new Error("Prepared operator confirmation is missing.");
+  return operatorControlRequest(profileId, "execute", confirmation);
+}
+
+window.iotOperator = Object.freeze({
+  getStatus: operatorSnapshot,
+  refreshStatus: refreshOperatorStatus,
+  prepareSafeControl: prepareOperatorSafeControl,
+  executeSafeControl: executePreparedOperatorSafeControl,
+});
 
 op("operatorButton")?.addEventListener("click", openOperatorDialog);
 op("closeOperatorDialog")?.addEventListener("click", () => op("operatorDialog")?.close());

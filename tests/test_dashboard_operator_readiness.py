@@ -39,22 +39,21 @@ def test_operator_readiness_is_read_only_and_defaults_closed(monkeypatch):
     assert payload["mutation_performed"] is False
 
 
-def test_dashboard_reads_operator_control_readiness_without_mutation_routes():
+def test_dashboard_combines_readiness_with_confirmed_operator_execution():
     with TestClient(app) as client:
         app_script = client.get("/static/app.js").text
         operator_script = client.get("/static/operator.js").text
     assert "/operator/control-session-profiles/${encodeURIComponent(profileId)}/readiness" in app_script
     assert "window.iotOperatorStatus = operatorStatusSnapshot" in operator_script
     assert "csrf_present: Boolean(storedOperatorCsrf())" in operator_script
-    forbidden = (
-        "/operator/control-session-profiles/${encodeURIComponent(profileId)}/execute",
-        "/control-grant",
-        "X-Control-Grant",
-        'headers: {"Authorization"',
-    )
-    for value in forbidden:
+    assert "prepareOperatorSafeControl" in operator_script
+    assert "executePreparedOperatorSafeControl" in operator_script
+    assert 'headers["X-IOT-Operator-Confirmation"] = confirmation' in operator_script
+    assert 'window.confirm(operatorConfirmationMessage(prepared))' in app_script
+    for value in ("/control-grant", "X-Control-Grant", 'headers: {"Authorization"', "control_token"):
         assert value not in app_script
         assert value not in operator_script
+    assert "/devices/" not in operator_script
 
 
 def test_operator_readiness_openapi_is_get_only_and_has_no_csrf_or_grant_header():

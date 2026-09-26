@@ -168,6 +168,14 @@ pre { margin: 0; font: .68rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas
 .safe-control-intro > strong { color: var(--text); font-size: .84rem; }
 .safe-control-intro > span, .safe-control-intro > small { color: var(--muted); font-size: .68rem; }
 .safe-control-intro > .secondary { justify-self: start; margin-top: 4px; }
+.safe-control-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.safe-control-actions .secondary { margin-top: 0; }
+.safe-control-operator-hint { color: var(--muted); line-height: 1.45; }
+.operator-control-action:not(:disabled) { border-color: rgba(255,125,142,.42); background: rgba(255,125,142,.08); }
+.operator-control-action:disabled { opacity: .52; cursor: not-allowed; }
+.operator-control-result { display: grid; gap: 4px; margin: 8px 0; padding: 9px 10px; border: 1px solid rgba(73,214,198,.28); border-radius: 9px; background: rgba(73,214,198,.06); }
+.operator-control-result strong { color: var(--accent); font-size: .72rem; }
+.operator-control-result span { color: var(--muted); font-size: .66rem; }
 .safe-control-output { margin-top: 4px; }
 .safe-control-status-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .control-badge { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 4px 7px; font-size: .61rem; font-weight: 750; }
