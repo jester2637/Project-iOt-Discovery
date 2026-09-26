@@ -49,6 +49,10 @@ from .operator_sessions import (
     COOKIE_NAME as OPERATOR_COOKIE_NAME, CSRF_HEADER as OPERATOR_CSRF_HEADER,
     OperatorSessionError, OperatorSessionManager, current_operator_session_policy,
 )
+from .operator_control import (
+    broker_control_authorization, current_operator_control_policy,
+    evaluate_operator_control_authorization,
+)
 from .events import EventBroker
 from .identity_links import find_identity_candidates
 from .models import DeviceRecord, Observation
@@ -540,6 +544,11 @@ async def security_policy() -> dict[str, object]:
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
         "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
         "dashboard_mutating_control_exposed": False,
+        "operator_control_broker_present": True,
+        "operator_control_broker_enabled": current_operator_control_policy().enabled,
+        "operator_control_requires_session_csrf": True,
+        "operator_control_requires_explicit_profile_scope": True,
+        "operator_control_grants_exposed_to_browser": False,
     }
 
 
@@ -701,6 +710,168 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
         return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": True, "session": session.model_dump(mode="json"), "errors": []}
     except ValueError as exc:
         return {"profile": profile.model_dump(mode="json"), "readiness": readiness.model_dump(mode="json"), "session_plannable": False, "session": None, "errors": [str(exc)]}
+
+
+
+def _require_operator_control_session(request: Request, csrf_token: str | None) -> None:
+    client_host = request.client.host if request.client else None
+    status = operator_sessions.verify(
+        request.cookies.get(OPERATOR_COOKIE_NAME),
+        scheme=request.url.scheme,
+        client_host=client_host,
+        user_agent=request.headers.get("user-agent"),
+        csrf_token=csrf_token,
+        require_csrf=True,
+    )
+    if not status.authenticated:
+        raise HTTPException(status_code=403, detail=status.reason)
+
+
+async def _fresh_safe_control_state(target: DeviceRecord, provider_id: str):
+    try:
+        provider_read = await read_state_provider(target, provider_id, timeout=3.0)
+    except StateProviderNotImplemented as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KasaCredentialsNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except KasaReadFailure as exc:
+        raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    snapshot = await _publish_live_state(
+        target.id, provider_read.provider_id,
+        provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
+    )
+    return provider_read, snapshot
+
+
+async def _execute_operator_intent(profile, target, operation: str, parameters: dict[str, Any]):
+    authorization = broker_control_authorization(profile, operation)
+    grant = control_grants.issue(
+        target.id, profile.adapter_id, operation, parameters,
+        authorization=authorization,
+    )
+    STORE.save_control_audit(
+        device_id=target.id, adapter_id=profile.adapter_id,
+        operation=operation, outcome="operator_grant_issued",
+        detail={"profile_id": profile.profile_id, "expires_at": grant["expires_at"], "single_use": True},
+    )
+    consumed = control_grants.consume(
+        grant["grant"], target.id, profile.adapter_id, operation, parameters,
+    )
+    return await execute_control_command(
+        target, profile.adapter_id, operation, parameters,
+        authorization=consumed,
+    )
+
+
+async def _recover_operator_session(profile, target, session) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    for command in session.recovery_commands:
+        try:
+            await _execute_operator_intent(profile, target, command.operation, command.parameters)
+        except Exception as exc:
+            errors.append(f"{command.operation}: {type(exc).__name__}")
+    try:
+        provider_read, _snapshot = await _fresh_safe_control_state(target, session.state_provider_id)
+        values = provider_read.normalized_values
+        if values.get(session.state_key) != session.baseline_value:
+            errors.append(f"Baseline mismatch for {session.state_key}.")
+        for key, value in session.baseline_state.items():
+            if values.get(key) != value:
+                errors.append(f"Baseline mismatch for {key}.")
+    except Exception as exc:
+        errors.append(f"baseline verification: {type(exc).__name__}")
+    return not errors, errors
+
+
+@app.post("/operator/control-session-profiles/{profile_id}/execute")
+async def operator_execute_safe_control(
+    profile_id: str,
+    request: Request,
+    response: Response,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    _require_operator_control_session(request, csrf_token)
+
+    broker_decision = evaluate_operator_control_authorization(profile_id)
+    if not broker_decision.profile_registered:
+        raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")
+    if not broker_decision.allowed:
+        raise HTTPException(status_code=403, detail="; ".join(broker_decision.reasons))
+
+    profile = safe_control_profile(profile_id)
+    target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Safe-control profile device not found")
+
+    provider_id = profile.state_provider_id or profile.adapter_id
+    _provider_read, fresh_live = await _fresh_safe_control_state(target, provider_id)
+    readiness = assess_control_readiness(
+        target, profile.operation, profile.target_parameters, fresh_live,
+        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+    )
+    try:
+        session = build_safe_control_session(profile, target, readiness, fresh_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not readiness.activation_ready:
+        raise HTTPException(
+            status_code=409,
+            detail="Safe-control activation is not ready: " + "; ".join(readiness.blockers),
+        )
+    control_policy = current_control_policy()
+    missing_recovery = set(session.allowed_operations).difference(control_policy.allowed_operations)
+    if missing_recovery:
+        raise HTTPException(
+            status_code=403,
+            detail="Recovery operations are not explicitly enabled: " + ", ".join(sorted(missing_recovery)),
+        )
+
+    try:
+        result = await _execute_operator_intent(
+            profile, target, session.operation, session.target_parameters,
+        )
+        verified_read, _verified_live = await _fresh_safe_control_state(target, session.state_provider_id)
+        actual = verified_read.normalized_values.get(session.state_key)
+        if actual != session.target_value:
+            raise RuntimeError(
+                f"Post-write verification mismatch for {session.state_key}: expected {session.target_value!r}, got {actual!r}"
+            )
+    except Exception as exc:
+        recovered, recovery_errors = await _recover_operator_session(profile, target, session)
+        STORE.save_control_audit(
+            device_id=target.id, adapter_id=profile.adapter_id,
+            operation=session.operation,
+            outcome="operator_error_recovered" if recovered else "operator_recovery_failed",
+            detail={
+                "profile_id": profile.profile_id,
+                "error": f"{type(exc).__name__}: {exc}",
+                "recovery_errors": recovery_errors,
+            },
+        )
+        message = (
+            "Operator control execution failed; captured baseline was restored."
+            if recovered else
+            "Operator control execution failed and automatic baseline recovery could not be verified."
+        )
+        raise HTTPException(status_code=502, detail=message) from exc
+
+    result_payload = result.model_dump(mode="json")
+    STORE.save_control_audit(
+        device_id=target.id, adapter_id=profile.adapter_id,
+        operation=session.operation, outcome="operator_success",
+        detail={"profile_id": profile.profile_id, "result": result_payload},
+    )
+    return {
+        "profile_id": profile.profile_id,
+        "executed": bool(result.executed),
+        "verified": True,
+        "state_key": session.state_key,
+        "value": session.target_value,
+        "result": result_payload,
+    }
 
 
 @app.post("/devices/{device_id}/control-readiness")
