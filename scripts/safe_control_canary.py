@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 import stat
 import subprocess
 import sys
@@ -14,17 +15,31 @@ import time
 from urllib import error, request
 
 SERVICE = "iot-discovery.service"
-BASE_URL = "http://127.0.0.1:8080"
+UNIT_FILE = Path(f"/etc/systemd/system/{SERVICE}")
+HTTP_BASE_URL = "http://127.0.0.1:8080"
+HTTPS_BASE_URL = "https://127.0.0.1:8080"
+TLS_CA_CERT = Path(__file__).resolve().parents[1] / "data" / "tls" / "local-ca.crt"
 CRED_DIR = Path("/etc/iot-discovery/credentials")
 TOKEN_FILE = CRED_DIR / "safe_control_canary_token"
 MANIFEST_FILE = CRED_DIR / "safe_control_session.json"
 DROPIN_DIR = Path(f"/etc/systemd/system/{SERVICE}.d")
 DROPIN_FILE = DROPIN_DIR / "safe-control-canary.conf"
+TLS_DROPIN_FILE = DROPIN_DIR / "tls.conf"
 LEGACY_DROPIN_FILE = DROPIN_DIR / "office-canary.conf"
 LEGACY_TOKEN_FILE = CRED_DIR / "office_canary_control_token"
 MARKER = "# Project iOt Discovery safe-control canary - managed file"
 SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 SAFE_ENV = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def _api_transport():
+    if not TLS_DROPIN_FILE.exists():
+        return HTTP_BASE_URL, None
+    if not TLS_CA_CERT.is_file():
+        raise RuntimeError("Managed TLS is enabled but the local CA certificate is missing.")
+    context = ssl.create_default_context(cafile=str(TLS_CA_CERT))
+    context.check_hostname = False
+    return HTTPS_BASE_URL, context
 
 
 def _api(path: str, *, method: str = "GET", payload: dict | None = None, headers: dict | None = None):
@@ -35,8 +50,9 @@ def _api(path: str, *, method: str = "GET", payload: dict | None = None, headers
     merged = {"Content-Type": "application/json"}
     if headers:
         merged.update(headers)
-    req = request.Request(BASE_URL + path, data=data, method=method, headers=merged)
-    with request.urlopen(req, timeout=10) as response:
+    base_url, context = _api_transport()
+    req = request.Request(base_url + path, data=data, method=method, headers=merged)
+    with request.urlopen(req, timeout=10, context=context) as response:
         return json.loads(response.read().decode())
 
 
@@ -141,6 +157,25 @@ def _validate_no_conflicting_artifacts() -> None:
         raise RuntimeError("Legacy Office canary artifacts must be removed before generic arming.")
 
 
+def _validate_no_external_operator_control_config() -> None:
+    names = (
+        "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED",
+        "IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES",
+    )
+    candidates = [UNIT_FILE]
+    if DROPIN_DIR.exists():
+        candidates.extend(sorted(DROPIN_DIR.glob("*.conf")))
+    for path in candidates:
+        if path == DROPIN_FILE or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError(f"Could not inspect operator-control config: {path}") from exc
+        if any(name in text for name in names):
+            raise RuntimeError(f"External operator-control configuration must be removed before arming: {path}")
+
+
 def _validate_closed_policy() -> None:
     policy = _api("/control-policy")
     if policy.get("enabled"):
@@ -148,6 +183,9 @@ def _validate_closed_policy() -> None:
     for key in ("allowed_devices", "allowed_adapters", "allowed_operations"):
         if policy.get(key):
             raise RuntimeError(f"Refusing to arm with pre-existing control scope: {key}")
+    security = _api("/security-policy")
+    if security.get("operator_control_broker_enabled"):
+        raise RuntimeError("Refusing to arm while the operator control broker is already enabled.")
 
 
 def _validate_pre_activation(plan: dict) -> dict:
@@ -170,7 +208,7 @@ def _validate_pre_activation(plan: dict) -> dict:
     return plan["session"]
 
 
-def _dropin_text(session: dict, executor: dict) -> str:
+def _dropin_text(session: dict, executor: dict, *, operator_profile: str | None = None) -> str:
     device_id = str(session["device_id"])
     adapter_id = str(session["adapter_id"])
     operation = str(session["operation"])
@@ -188,6 +226,12 @@ def _dropin_text(session: dict, executor: dict) -> str:
         f"Environment=IOT_DISCOVERY_CONTROL_OPERATIONS={','.join(operations)}",
         f"Environment=IOT_DISCOVERY_CONTROL_DEVICES={device_id}",
     ]
+    if operator_profile is not None:
+        _assert_safe_value("operator profile", operator_profile)
+        lines.extend([
+            "Environment=IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=1",
+            f"Environment=IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES={operator_profile}",
+        ])
     enable_env = executor.get("enable_env")
     if enable_env:
         lines.append(f"Environment={enable_env}=1")
@@ -195,8 +239,16 @@ def _dropin_text(session: dict, executor: dict) -> str:
     return "\n".join(lines)
 
 
-def _write_manifest(plan: dict) -> None:
-    payload = {"profile": plan["profile"], "session": plan["session"]}
+def _write_manifest(plan: dict, *, operator_control: bool = False) -> None:
+    profile_id = str((plan.get("profile") or {}).get("profile_id") or "")
+    payload = {
+        "profile": plan["profile"],
+        "session": plan["session"],
+        "operator_control": {
+            "enabled": operator_control,
+            "profile_id": profile_id if operator_control else None,
+        },
+    }
     _atomic_write(MANIFEST_FILE, json.dumps(payload, indent=2, sort_keys=True) + "\n", 0o600)
 
 
@@ -222,7 +274,7 @@ def load_manifest() -> dict:
     return payload
 
 
-def _validate_post_activation(profile_id: str, expected_session: dict) -> None:
+def _validate_post_activation(profile_id: str, expected_session: dict, *, operator_control: bool = False) -> None:
     plan = _profile_plan(profile_id)
     readiness = plan.get("readiness") or {}
     session = plan.get("session") or {}
@@ -249,6 +301,11 @@ def _validate_post_activation(profile_id: str, expected_session: dict) -> None:
     executor = _executor(session["adapter_id"])
     if executor.get("enabled") is not True:
         raise RuntimeError("Control executor provider gate did not become enabled.")
+    if operator_control:
+        _validate_no_external_operator_control_config()
+    security = _api("/security-policy")
+    if bool(security.get("operator_control_broker_enabled")) is not operator_control:
+        raise RuntimeError("Operator control broker state does not match requested arming mode.")
 
 
 def disable(*, quiet: bool = False) -> None:
@@ -264,15 +321,20 @@ def disable(*, quiet: bool = False) -> None:
         "allowed_devices", "allowed_adapters", "allowed_operations"
     )):
         raise RuntimeError("Control policy did not return to the disabled empty-scope state.")
+    security = _api("/security-policy")
+    if security.get("operator_control_broker_enabled"):
+        raise RuntimeError("Operator control broker did not return to the disabled state.")
     if not quiet:
         print("Safe-control canary disabled; control gates returned to service defaults.")
 
 
-def enable(profile_id: str) -> None:
+def enable(profile_id: str, *, operator_control: bool = False) -> None:
     _require_root()
     _run("systemctl", "is-active", "--quiet", SERVICE)
     _validate_closed_policy()
     _validate_no_conflicting_artifacts()
+    if operator_control:
+        _validate_no_external_operator_control_config()
     plan = _profile_plan(profile_id)
     session = _validate_pre_activation(plan)
     executor = _executor(session["adapter_id"])
@@ -283,10 +345,11 @@ def enable(profile_id: str) -> None:
     os.chmod(DROPIN_DIR, 0o755)
     try:
         _atomic_write(TOKEN_FILE, token, 0o600)
-        _write_manifest(plan)
-        _atomic_write(DROPIN_FILE, _dropin_text(session, executor), 0o644)
+        _write_manifest(plan, operator_control=operator_control)
+        operator_profile = profile_id if operator_control else None
+        _atomic_write(DROPIN_FILE, _dropin_text(session, executor, operator_profile=operator_profile), 0o644)
         _restart()
-        _validate_post_activation(profile_id, session)
+        _validate_post_activation(profile_id, session, operator_control=operator_control)
     except Exception:
         disable(quiet=True)
         raise
@@ -296,6 +359,7 @@ def enable(profile_id: str) -> None:
     print(f"Baseline: {session['baseline_parameters']} -> Target: {session['target_parameters']}")
     print(f"Baseline state: {session.get('baseline_state') or {}}")
     print(f"Recovery commands: {session.get('recovery_commands') or []}")
+    print("Operator dashboard broker: " + ("ARMED for this profile" if operator_control else "closed"))
 
 
 def status() -> None:
@@ -311,16 +375,19 @@ def status() -> None:
 def main() -> None:
     action = sys.argv[1] if len(sys.argv) > 1 else "status"
     if action == "enable":
-        if len(sys.argv) != 3:
-            raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id>")
-        enable(sys.argv[2])
+        args = sys.argv[2:]
+        operator_control = "--operator" in args
+        profiles = [value for value in args if value != "--operator"]
+        if len(profiles) != 1 or len(args) != len(profiles) + int(operator_control):
+            raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id> [--operator]")
+        enable(profiles[0], operator_control=operator_control)
     elif action == "disable":
         disable()
     elif action == "status":
         status()
     else:
         raise SystemExit(
-            "usage: safe_control_canary.py [status|disable|enable <registered-profile-id>]"
+            "usage: safe_control_canary.py [status|disable|enable <registered-profile-id> [--operator]]"
         )
 
 

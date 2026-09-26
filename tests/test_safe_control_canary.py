@@ -41,6 +41,8 @@ def test_dropin_scopes_exact_laundry_brightness_profile():
     assert "IOT_DISCOVERY_CONTROL_OPERATIONS=light.set_brightness,power.set" in text
     assert "IOT_DISCOVERY_CONTROL_DEVICES=2c568630-b1a6-4efb-9b57-15aa91ee4065" in text
     assert "power.set" in text
+    assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED" not in text
+    assert "IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES" not in text
 
 
 def test_activation_helper_contains_no_grant_or_execution_path():
@@ -109,7 +111,7 @@ def test_enable_rolls_back_created_artifacts_on_validation_failure(monkeypatch, 
     monkeypatch.setattr(canary, "_restart", lambda: calls.__setitem__("restart", calls["restart"] + 1))
     monkeypatch.setattr(
         canary, "_validate_post_activation",
-        lambda profile_id, expected: (_ for _ in ()).throw(RuntimeError("post failed")),
+        lambda profile_id, expected, operator_control=False: (_ for _ in ()).throw(RuntimeError("post failed")),
     )
     monkeypatch.setattr(canary, "_api", lambda path, **kwargs: {
         "enabled": False, "allowed_devices": [], "allowed_adapters": [], "allowed_operations": []
@@ -153,3 +155,101 @@ def test_post_activation_treats_allowed_operation_order_as_irrelevant(monkeypatc
         "adapter_id": adapter, "implemented": True, "enabled": True,
     })
     canary._validate_post_activation("laundry-brightness-roundtrip", expected)
+
+
+def test_operator_dropin_scopes_exact_registered_profile():
+    profile_id = "laundry-brightness-roundtrip"
+    text = canary._dropin_text(
+        laundry_session(),
+        {"adapter_id": "kasa-local", "implemented": True,
+         "enabled": False, "enable_env": "IOT_DISCOVERY_KASA_WRITE_ENABLED"},
+        operator_profile=profile_id,
+    )
+    assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=1" in text
+    assert f"IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES={profile_id}" in text
+    assert text.count("IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES=") == 1
+
+
+def test_closed_policy_rejects_preexisting_operator_broker(monkeypatch):
+    def fake_api(path, **kwargs):
+        if path == "/control-policy":
+            return {"enabled": False, "allowed_devices": [], "allowed_adapters": [], "allowed_operations": []}
+        if path == "/security-policy":
+            return {"operator_control_broker_enabled": True}
+        raise AssertionError(path)
+    monkeypatch.setattr(canary, "_api", fake_api)
+    with pytest.raises(RuntimeError, match="operator control broker is already enabled"):
+        canary._validate_closed_policy()
+
+
+def test_api_transport_uses_local_ca_when_managed_tls_is_active(monkeypatch, tmp_path):
+    dropin = tmp_path / "tls.conf"
+    dropin.write_text("[Service]\n")
+    ca = tmp_path / "local-ca.crt"
+    ca.write_text("test-ca")
+    fake_context = type("Context", (), {"check_hostname": True})()
+    calls = []
+    monkeypatch.setattr(canary, "TLS_DROPIN_FILE", dropin)
+    monkeypatch.setattr(canary, "TLS_CA_CERT", ca)
+    monkeypatch.setattr(
+        canary.ssl, "create_default_context",
+        lambda *, cafile: calls.append(cafile) or fake_context,
+    )
+    base_url, context = canary._api_transport()
+    assert base_url == canary.HTTPS_BASE_URL
+    assert context is fake_context
+    assert context.check_hostname is False
+    assert calls == [str(ca)]
+
+
+def test_enable_operator_mode_writes_exact_profile_scope(monkeypatch, tmp_path):
+    profile_id = "laundry-brightness-roundtrip"
+    monkeypatch.setattr(canary, "CRED_DIR", tmp_path / "creds")
+    monkeypatch.setattr(canary, "TOKEN_FILE", tmp_path / "creds" / "token")
+    monkeypatch.setattr(canary, "MANIFEST_FILE", tmp_path / "creds" / "manifest.json")
+    monkeypatch.setattr(canary, "DROPIN_DIR", tmp_path / "dropins")
+    monkeypatch.setattr(canary, "DROPIN_FILE", tmp_path / "dropins" / "canary.conf")
+    monkeypatch.setattr(canary, "LEGACY_DROPIN_FILE", tmp_path / "dropins" / "office.conf")
+    monkeypatch.setattr(canary, "LEGACY_TOKEN_FILE", tmp_path / "creds" / "office.token")
+    monkeypatch.setattr(canary, "_require_root", lambda: None)
+    monkeypatch.setattr(canary, "_run", lambda *args: None)
+    monkeypatch.setattr(canary, "_validate_closed_policy", lambda: None)
+    session = laundry_session()
+    plan = {"profile": {"profile_id": profile_id}, "session": session}
+    monkeypatch.setattr(canary, "_profile_plan", lambda value: plan)
+    monkeypatch.setattr(canary, "_validate_pre_activation", lambda payload: session)
+    monkeypatch.setattr(canary, "_executor", lambda adapter: {
+        "adapter_id": adapter, "implemented": True, "enabled": False,
+        "enable_env": "IOT_DISCOVERY_KASA_WRITE_ENABLED",
+    })
+    monkeypatch.setattr(canary, "_restart", lambda: None)
+    seen = {}
+    monkeypatch.setattr(
+        canary, "_validate_post_activation",
+        lambda value, expected, operator_control=False: seen.update(
+            profile_id=value, operator_control=operator_control
+        ),
+    )
+    canary.enable(profile_id, operator_control=True)
+    text = canary.DROPIN_FILE.read_text(encoding="utf-8")
+    manifest = __import__("json").loads(canary.MANIFEST_FILE.read_text(encoding="utf-8"))
+    assert f"IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES={profile_id}" in text
+    assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=1" in text
+    assert manifest["operator_control"] == {"enabled": True, "profile_id": profile_id}
+    assert seen == {"profile_id": profile_id, "operator_control": True}
+
+
+def test_external_operator_control_dropin_blocks_operator_arming(monkeypatch, tmp_path):
+    unit = tmp_path / "iot-discovery.service"
+    unit.write_text("[Service]\n")
+    dropins = tmp_path / "dropins"
+    dropins.mkdir()
+    other = dropins / "external-control.conf"
+    other.write_text(
+        "[Service]\nEnvironment=IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES=office-power-roundtrip\n"
+    )
+    monkeypatch.setattr(canary, "UNIT_FILE", unit)
+    monkeypatch.setattr(canary, "DROPIN_DIR", dropins)
+    monkeypatch.setattr(canary, "DROPIN_FILE", dropins / "safe-control-canary.conf")
+    with pytest.raises(RuntimeError, match="External operator-control configuration"):
+        canary._validate_no_external_operator_control_config()
