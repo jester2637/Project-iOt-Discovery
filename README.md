@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 278 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 282 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -205,6 +205,17 @@ Trust `data/tls/local-ca.crt` on each operator device and verify the printed SHA
 A separate operator-session foundation exists for future authenticated dashboard control. It is disabled by default with `IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=0`. Pairing uses a locally generated, short-lived, single-use random token whose digest is stored in the runtime pairing file. A successful pair issues only an opaque HttpOnly, SameSite=Strict session cookie plus a CSRF token; the browser never receives the long-lived control Bearer credential. Non-loopback pairing requires HTTPS, sessions are client-bound and expire by default after 15 minutes, and all sessions are cleared whenever the service restarts. The operator session is not accepted by any physical control route at this milestone.
 
 The local helper `scripts/operator_pair.py` creates a pairing ticket only when operator sessions have been explicitly enabled. The appliance unit reserves `/run/iot-discovery` as a private runtime directory for ephemeral tickets. When operator sessions are enabled and the dashboard is opened in a secure context, the header exposes a pairing dialog that accepts only that one-time token, stores the returned CSRF value in tab-scoped `sessionStorage`, and keeps the opaque session cookie HttpOnly. The dashboard module has no control-grant, execution, Bearer-token, or control-credential path.
+
+Appliance operator-session enablement is intentionally separate from both TLS installation and physical-control enablement. After managed TLS is installed, enable the short-lived operator-session surface with:
+
+```bash
+cd /home/iotuser/project-iot-discovery
+sudo ./scripts/install_operator_sessions.sh
+./scripts/install_operator_sessions.sh status
+./.venv/bin/python scripts/operator_pair.py
+```
+
+The installer requires the managed `tls.conf` plus readable local certificate material, refuses to overwrite an unmanaged operator-session drop-in, and rolls back its own drop-in if the service does not restart cleanly. It sets only the operator-session enable flag plus the 15-minute session and 2-minute pairing-ticket TTLs; it does not modify the global control gate, Kasa write gate, control scopes, or control credential. When the shell has no explicit operator-session setting, `operator_pair.py` reads only the root-managed operator-session drop-in (never the service's full environment) so a normal `iotuser` SSH/Termius shell can generate the one-time ticket. Disable only the operator-session surface with `sudo ./scripts/install_operator_sessions.sh --remove`; managed TLS remains in place.
 
 ### Intent-bound control grants
 
