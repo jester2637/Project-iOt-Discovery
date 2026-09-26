@@ -454,6 +454,57 @@ async function refreshDeviceLiveState(deviceId) {
   return payload;
 }
 
+function controlInventoryDevice(deviceId) {
+  return (state.controlInventory?.devices || []).find((item) => item.device_id === deviceId) || null;
+}
+
+function controlStateSummary(deviceId) {
+  const fields = state.liveState[deviceId]?.fields || {};
+  const values = [];
+  for (const key of ["power.on", "light.brightness", "media.volume", "media.transport_state"]) {
+    if (fields[key]) values.push(`${liveStateLabel(key)} ${liveStateValue(key, fields[key].value)}`);
+  }
+  return values.join(" · ");
+}
+
+function renderControlCenter() {
+  const root = $("controlDomainCards");
+  if (!root) return;
+  const inventory = state.controlInventory;
+  if (!inventory) {
+    root.innerHTML = '<span class="subtext">Control inventory unavailable.</span>';
+    return;
+  }
+  const domainCards = Object.entries(inventory.domain_counts || {}).map(([domain, count]) => {
+    const filter = `control_domain:${domain}`;
+    const active = state.filter === filter ? " active" : "";
+    return `<button type="button" class="control-domain-card${active}" data-control-domain="${escapeHtml(domain)}">
+      <span>${escapeHtml(categoryLabel(domain))}</span><strong>${Number(count) || 0}</strong><small>devices</small>
+    </button>`;
+  });
+  const reviewedActive = state.filter === "reviewed_control" ? " active" : "";
+  domainCards.push(`<button type="button" class="control-domain-card reviewed${reviewedActive}" data-control-reviewed="true">
+    <span>Reviewed</span><strong>${inventory.devices_with_reviewed_control || 0}</strong><small>physical profiles</small>
+  </button>`);
+  root.innerHTML = domainCards.join("");
+  root.querySelectorAll("[data-control-domain]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = `control_domain:${button.dataset.controlDomain}`;
+      document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
+      renderControlCenter();
+      renderDevices();
+    });
+  });
+  root.querySelectorAll("[data-control-reviewed]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = "reviewed_control";
+      document.querySelectorAll(".filter").forEach((item) => item.classList.toggle("active", item.dataset.filter === "reviewed_control"));
+      renderControlCenter();
+      renderDevices();
+    });
+  });
+}
+
 function matchesFilter(device) {
   const category = device.category || "unknown";
   if (state.filter === "lan") return (device.ip_addresses || []).length > 0;
@@ -462,6 +513,10 @@ function matchesFilter(device) {
   if (state.filter === "smart_home") return ["smart_home", "lighting", "climate", "hub", "security"].includes(category);
   if (state.filter === "logical_control") return (state.controlInventory?.devices || []).some((item) => item.device_id === device.id);
   if (state.filter === "reviewed_control") return (state.controlInventory?.devices || []).some((item) => item.device_id === device.id && (item.reviewed_operations || []).length > 0);
+  if (state.filter.startsWith("control_domain:")) {
+    const domain = state.filter.split(":", 2)[1];
+    return (controlInventoryDevice(device.id)?.domains || []).includes(domain);
+  }
   return true;
 }
 
@@ -488,9 +543,13 @@ function deviceRow(device) {
   const protocols = protocolLabels(device).map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
   const confidence = Math.round((device.confidence || 0) * 100);
   const secondary = [categoryLabel(device.category), device.device_type].filter(Boolean).join(" · ");
+  const controlItem = controlInventoryDevice(device.id);
+  const controlBadges = (controlItem?.domains || []).map((domain) => `<span class="chip control-domain-chip">${escapeHtml(categoryLabel(domain))}</span>`);
+  if ((controlItem?.reviewed_operations || []).length) controlBadges.push('<span class="chip reviewed-control-chip">Reviewed</span>');
+  const currentControlState = controlStateSummary(device.id);
   const recency = recencyState(device);
   return `<tr data-id="${escapeHtml(device.id)}">
-    <td><span class="device-name">${name}</span><span class="subtext">${escapeHtml(secondary)}</span></td>
+    <td><span class="device-name">${name}</span><span class="subtext">${escapeHtml(secondary)}</span>${controlBadges.length ? `<div class="chips row-control-chips">${controlBadges.join("")}</div>` : ""}${currentControlState ? `<span class="subtext control-state-summary">${escapeHtml(currentControlState)}</span>` : ""}</td>
     <td>${escapeHtml(vendorModel)}</td>
     <td>${address}</td>
     <td><div class="chips">${protocols || '<span class="chip">unknown</span>'}</div></td>
@@ -520,6 +579,7 @@ async function refresh() {
   if (liveStateRes.ok) cacheLiveState(await liveStateRes.json());
   state.controlInventory = inventoryRes.ok ? await inventoryRes.json() : null;
   renderStats(await statsRes.json());
+  renderControlCenter();
   renderDevices();
 }
 
@@ -924,6 +984,7 @@ document.querySelectorAll(".filter").forEach((button) => {
     document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     state.filter = button.dataset.filter;
+    renderControlCenter();
     renderDevices();
   });
 });
