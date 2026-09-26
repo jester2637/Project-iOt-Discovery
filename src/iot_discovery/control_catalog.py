@@ -37,6 +37,25 @@ class DeviceControlCapability(BaseModel):
     generic_execution_exposed: bool = False
 
 
+
+
+class FleetControlDevice(BaseModel):
+    device_id: str
+    device_name: str
+    domains: list[str] = Field(default_factory=list)
+    operations: list[str] = Field(default_factory=list)
+    reviewed_operations: list[str] = Field(default_factory=list)
+
+
+class FleetControlInventory(BaseModel):
+    total_devices: int = 0
+    devices_with_logical_controls: int = 0
+    devices_with_reviewed_control: int = 0
+    logical_operation_count: int = 0
+    reviewed_operation_count: int = 0
+    domain_counts: dict[str, int] = Field(default_factory=dict)
+    devices: list[FleetControlDevice] = Field(default_factory=list)
+
 class DeviceControlCatalog(BaseModel):
     device_id: str
     device_name: str
@@ -131,4 +150,40 @@ def build_device_control_catalog(device: DeviceRecord) -> DeviceControlCatalog:
         domains=sorted({row.domain for row in rows}),
         operations=rows,
         reviewed_profile_count=reviewed_count,
+    )
+
+def build_fleet_control_inventory(devices: list[DeviceRecord]) -> FleetControlInventory:
+    rows: list[FleetControlDevice] = []
+    domain_counts: dict[str, int] = {}
+    logical_operation_count = 0
+    reviewed_operation_count = 0
+    for device in devices:
+        catalog = build_device_control_catalog(device)
+        if not catalog.operations:
+            continue
+        reviewed = sorted(
+            item.operation for item in catalog.operations
+            if item.reviewed_for_physical_execution
+        )
+        operations = sorted(item.operation for item in catalog.operations)
+        logical_operation_count += len(operations)
+        reviewed_operation_count += len(reviewed)
+        for domain in catalog.domains:
+            domain_counts[domain] = domain_counts.get(domain, 0) + 1
+        rows.append(FleetControlDevice(
+            device_id=device.id,
+            device_name=device.display_name,
+            domains=catalog.domains,
+            operations=operations,
+            reviewed_operations=reviewed,
+        ))
+    rows.sort(key=lambda item: (item.device_name.lower(), item.device_id))
+    return FleetControlInventory(
+        total_devices=len(devices),
+        devices_with_logical_controls=len(rows),
+        devices_with_reviewed_control=sum(bool(item.reviewed_operations) for item in rows),
+        logical_operation_count=logical_operation_count,
+        reviewed_operation_count=reviewed_operation_count,
+        domain_counts=dict(sorted(domain_counts.items())),
+        devices=rows,
     )
