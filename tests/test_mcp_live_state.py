@@ -39,3 +39,12 @@ def test_mcp_safe_control_session_surface_is_planning_only():
     assert "arm_control_session" not in names
     assert "execute_control_session" not in names
     assert "disarm_control_session" not in names
+
+
+def test_mcp_does_not_expose_operator_control_broker():
+    server = create_mcp_server(DeviceRegistry(), _discoverer, LiveStateStore())
+    tools = asyncio.run(server.list_tools())
+    names = {tool.name for tool in tools}
+    assert "operator_execute_safe_control" not in names
+    assert "execute_operator_control" not in names
+    assert "operator_control_grant" not in names
