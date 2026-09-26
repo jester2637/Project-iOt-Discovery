@@ -109,6 +109,7 @@ def test_enable_rolls_back_created_artifacts_on_validation_failure(monkeypatch, 
     })
     calls = {"restart": 0}
     monkeypatch.setattr(canary, "_restart", lambda: calls.__setitem__("restart", calls["restart"] + 1))
+    monkeypatch.setattr(canary, "_cancel_expiry_timer", lambda: None)
     monkeypatch.setattr(
         canary, "_validate_post_activation",
         lambda profile_id, expected, operator_control=False: (_ for _ in ()).throw(RuntimeError("post failed")),
@@ -223,6 +224,8 @@ def test_enable_operator_mode_writes_exact_profile_scope(monkeypatch, tmp_path):
         "enable_env": "IOT_DISCOVERY_KASA_WRITE_ENABLED",
     })
     monkeypatch.setattr(canary, "_restart", lambda: None)
+    lease_seen = []
+    monkeypatch.setattr(canary, "_schedule_expiry", lambda value: lease_seen.append(value))
     seen = {}
     monkeypatch.setattr(
         canary, "_validate_post_activation",
@@ -237,6 +240,9 @@ def test_enable_operator_mode_writes_exact_profile_scope(monkeypatch, tmp_path):
     assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=1" in text
     assert manifest["operator_control"] == {"enabled": True, "profile_id": profile_id}
     assert seen == {"profile_id": profile_id, "operator_control": True}
+    assert lease_seen == [canary.DEFAULT_LEASE_SECONDS]
+    assert manifest["lease"]["ttl_seconds"] == canary.DEFAULT_LEASE_SECONDS
+    assert manifest["lease"]["expires_at"] > manifest["lease"]["armed_at"]
 
 
 def test_external_operator_control_dropin_blocks_operator_arming(monkeypatch, tmp_path):
@@ -253,3 +259,43 @@ def test_external_operator_control_dropin_blocks_operator_arming(monkeypatch, tm
     monkeypatch.setattr(canary, "DROPIN_FILE", dropins / "safe-control-canary.conf")
     with pytest.raises(RuntimeError, match="External operator-control configuration"):
         canary._validate_no_external_operator_control_config()
+
+
+def test_safe_control_artifacts_use_runtime_paths():
+    assert canary.DROPIN_FILE.as_posix().startswith("/run/systemd/system/")
+    assert canary.TOKEN_FILE.as_posix().startswith("/run/iot-discovery-safe-control/")
+    assert canary.MANIFEST_FILE.as_posix().startswith("/run/iot-discovery-safe-control/")
+    assert canary.TLS_DROPIN_FILE.as_posix().startswith("/etc/systemd/system/")
+
+
+def test_safe_control_lease_bounds():
+    assert canary._bounded_lease_seconds(60) == 60
+    assert canary._bounded_lease_seconds("900") == 900
+    assert canary._bounded_lease_seconds(3600) == 3600
+    with pytest.raises(RuntimeError, match="between"):
+        canary._bounded_lease_seconds(59)
+    with pytest.raises(RuntimeError, match="between"):
+        canary._bounded_lease_seconds(3601)
+
+
+def test_schedule_expiry_uses_transient_systemd_timer(monkeypatch):
+    calls = []
+    monkeypatch.setattr(canary, "_cancel_expiry_timer", lambda: calls.append(("cancel",)))
+    monkeypatch.setattr(canary, "_run", lambda *args: calls.append(args))
+    canary._schedule_expiry(120)
+    assert calls[0] == ("cancel",)
+    command = calls[1]
+    assert command[0] == "systemd-run"
+    assert "--collect" in command
+    assert f"--unit={canary.EXPIRY_UNIT}" in command
+    assert "--on-active=120s" in command
+    assert command[-2:] == ("disable", "--expired")
+
+
+def test_parse_enable_args_supports_operator_and_custom_ttl():
+    profile, operator_control, lease = canary._parse_enable_args(
+        ["laundry-brightness-roundtrip", "--operator", "--ttl", "300"]
+    )
+    assert profile == "laundry-brightness-roundtrip"
+    assert operator_control is True
+    assert lease == 300

@@ -16,17 +16,27 @@ from urllib import error, request
 
 SERVICE = "iot-discovery.service"
 UNIT_FILE = Path(f"/etc/systemd/system/{SERVICE}")
+PERSISTENT_DROPIN_DIR = Path(f"/etc/systemd/system/{SERVICE}.d")
+PERSISTENT_CRED_DIR = Path("/etc/iot-discovery/credentials")
+RUNTIME_ROOT = Path("/run/iot-discovery-safe-control")
+DROPIN_DIR = Path(f"/run/systemd/system/{SERVICE}.d")
+CRED_DIR = RUNTIME_ROOT
 HTTP_BASE_URL = "http://127.0.0.1:8080"
 HTTPS_BASE_URL = "https://127.0.0.1:8080"
 TLS_CA_CERT = Path(__file__).resolve().parents[1] / "data" / "tls" / "local-ca.crt"
-CRED_DIR = Path("/etc/iot-discovery/credentials")
 TOKEN_FILE = CRED_DIR / "safe_control_canary_token"
 MANIFEST_FILE = CRED_DIR / "safe_control_session.json"
-DROPIN_DIR = Path(f"/etc/systemd/system/{SERVICE}.d")
 DROPIN_FILE = DROPIN_DIR / "safe-control-canary.conf"
-TLS_DROPIN_FILE = DROPIN_DIR / "tls.conf"
-LEGACY_DROPIN_FILE = DROPIN_DIR / "office-canary.conf"
-LEGACY_TOKEN_FILE = CRED_DIR / "office_canary_control_token"
+TLS_DROPIN_FILE = PERSISTENT_DROPIN_DIR / "tls.conf"
+LEGACY_DROPIN_FILE = PERSISTENT_DROPIN_DIR / "office-canary.conf"
+LEGACY_TOKEN_FILE = PERSISTENT_CRED_DIR / "office_canary_control_token"
+LEGACY_SAFE_DROPIN_FILE = PERSISTENT_DROPIN_DIR / "safe-control-canary.conf"
+LEGACY_SAFE_TOKEN_FILE = PERSISTENT_CRED_DIR / "safe_control_canary_token"
+LEGACY_SAFE_MANIFEST_FILE = PERSISTENT_CRED_DIR / "safe_control_session.json"
+EXPIRY_UNIT = "iot-discovery-safe-control-expiry"
+DEFAULT_LEASE_SECONDS = 900
+MIN_LEASE_SECONDS = 60
+MAX_LEASE_SECONDS = 3600
 MARKER = "# Project iOt Discovery safe-control canary - managed file"
 SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 SAFE_ENV = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -60,14 +70,49 @@ def _run(*args: str) -> None:
     subprocess.run(args, check=True)
 
 
+def _bounded_lease_seconds(value: int | str) -> int:
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Safe-control lease must be an integer number of seconds.") from exc
+    if not MIN_LEASE_SECONDS <= seconds <= MAX_LEASE_SECONDS:
+        raise RuntimeError(
+            f"Safe-control lease must be between {MIN_LEASE_SECONDS} and {MAX_LEASE_SECONDS} seconds."
+        )
+    return seconds
+
+
+def _cancel_expiry_timer() -> None:
+    for unit in (f"{EXPIRY_UNIT}.timer", f"{EXPIRY_UNIT}.service"):
+        subprocess.run(
+            ["systemctl", "stop", unit], check=False,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["systemctl", "reset-failed", unit], check=False,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+
+def _schedule_expiry(lease_seconds: int) -> None:
+    lease_seconds = _bounded_lease_seconds(lease_seconds)
+    _cancel_expiry_timer()
+    _run(
+        "systemd-run", "--quiet", "--collect", f"--unit={EXPIRY_UNIT}",
+        f"--on-active={lease_seconds}s", "--timer-property=AccuracySec=1s",
+        "--property=Type=oneshot", str(Path(sys.executable).resolve()),
+        str(Path(__file__).resolve()), "disable", "--expired",
+    )
+
+
 def _require_root() -> None:
     if os.geteuid() != 0:
         raise SystemExit("Run safe_control_canary.py with sudo.")
 
 
-def _managed_dropin_present() -> bool:
+def _managed_dropin_present(path: Path = DROPIN_FILE) -> bool:
     try:
-        return DROPIN_FILE.read_text(encoding="utf-8").startswith(MARKER)
+        return path.read_text(encoding="utf-8").startswith(MARKER)
     except OSError:
         return False
 
@@ -153,6 +198,8 @@ def _assert_safe_value(label: str, value: str) -> None:
 def _validate_no_conflicting_artifacts() -> None:
     if DROPIN_FILE.exists() or TOKEN_FILE.exists() or MANIFEST_FILE.exists():
         raise RuntimeError("A safe-control canary artifact already exists; disable it first.")
+    if LEGACY_SAFE_DROPIN_FILE.exists() or LEGACY_SAFE_TOKEN_FILE.exists() or LEGACY_SAFE_MANIFEST_FILE.exists():
+        raise RuntimeError("Persistent safe-control artifacts from an older release must be disabled first.")
     if LEGACY_DROPIN_FILE.exists() or LEGACY_TOKEN_FILE.exists():
         raise RuntimeError("Legacy Office canary artifacts must be removed before generic arming.")
 
@@ -163,8 +210,9 @@ def _validate_no_external_operator_control_config() -> None:
         "IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES",
     )
     candidates = [UNIT_FILE]
-    if DROPIN_DIR.exists():
-        candidates.extend(sorted(DROPIN_DIR.glob("*.conf")))
+    for directory in (PERSISTENT_DROPIN_DIR, DROPIN_DIR):
+        if directory.exists():
+            candidates.extend(sorted(directory.glob("*.conf")))
     for path in candidates:
         if path == DROPIN_FILE or not path.is_file():
             continue
@@ -239,14 +287,23 @@ def _dropin_text(session: dict, executor: dict, *, operator_profile: str | None 
     return "\n".join(lines)
 
 
-def _write_manifest(plan: dict, *, operator_control: bool = False) -> None:
+def _write_manifest(
+    plan: dict, *, operator_control: bool = False, lease_seconds: int = DEFAULT_LEASE_SECONDS
+) -> None:
     profile_id = str((plan.get("profile") or {}).get("profile_id") or "")
+    lease_seconds = _bounded_lease_seconds(lease_seconds)
+    armed_at = time.time()
     payload = {
         "profile": plan["profile"],
         "session": plan["session"],
         "operator_control": {
             "enabled": operator_control,
             "profile_id": profile_id if operator_control else None,
+        },
+        "lease": {
+            "ttl_seconds": lease_seconds,
+            "armed_at": armed_at,
+            "expires_at": armed_at + lease_seconds,
         },
     }
     _atomic_write(MANIFEST_FILE, json.dumps(payload, indent=2, sort_keys=True) + "\n", 0o600)
@@ -308,13 +365,21 @@ def _validate_post_activation(profile_id: str, expected_session: dict, *, operat
         raise RuntimeError("Operator control broker state does not match requested arming mode.")
 
 
-def disable(*, quiet: bool = False) -> None:
+def disable(*, quiet: bool = False, cancel_timer: bool = True) -> None:
     _require_root()
-    if DROPIN_FILE.exists() and not _managed_dropin_present():
+    if DROPIN_FILE.exists() and not _managed_dropin_present(DROPIN_FILE):
         raise RuntimeError(f"Refusing to remove unmanaged drop-in: {DROPIN_FILE}")
+    if LEGACY_SAFE_DROPIN_FILE.exists() and not _managed_dropin_present(LEGACY_SAFE_DROPIN_FILE):
+        raise RuntimeError(f"Refusing to remove unmanaged legacy drop-in: {LEGACY_SAFE_DROPIN_FILE}")
+    if cancel_timer:
+        _cancel_expiry_timer()
     DROPIN_FILE.unlink(missing_ok=True)
     TOKEN_FILE.unlink(missing_ok=True)
     MANIFEST_FILE.unlink(missing_ok=True)
+    if _managed_dropin_present(LEGACY_SAFE_DROPIN_FILE):
+        LEGACY_SAFE_DROPIN_FILE.unlink(missing_ok=True)
+        LEGACY_SAFE_TOKEN_FILE.unlink(missing_ok=True)
+        LEGACY_SAFE_MANIFEST_FILE.unlink(missing_ok=True)
     _restart()
     policy = _api("/control-policy")
     if policy.get("enabled") or any(policy.get(key) for key in (
@@ -328,8 +393,11 @@ def disable(*, quiet: bool = False) -> None:
         print("Safe-control canary disabled; control gates returned to service defaults.")
 
 
-def enable(profile_id: str, *, operator_control: bool = False) -> None:
+def enable(
+    profile_id: str, *, operator_control: bool = False, lease_seconds: int = DEFAULT_LEASE_SECONDS
+) -> None:
     _require_root()
+    lease_seconds = _bounded_lease_seconds(lease_seconds)
     _run("systemctl", "is-active", "--quiet", SERVICE)
     _validate_closed_policy()
     _validate_no_conflicting_artifacts()
@@ -345,11 +413,14 @@ def enable(profile_id: str, *, operator_control: bool = False) -> None:
     os.chmod(DROPIN_DIR, 0o755)
     try:
         _atomic_write(TOKEN_FILE, token, 0o600)
-        _write_manifest(plan, operator_control=operator_control)
+        _write_manifest(
+            plan, operator_control=operator_control, lease_seconds=lease_seconds
+        )
         operator_profile = profile_id if operator_control else None
         _atomic_write(DROPIN_FILE, _dropin_text(session, executor, operator_profile=operator_profile), 0o644)
         _restart()
         _validate_post_activation(profile_id, session, operator_control=operator_control)
+        _schedule_expiry(lease_seconds)
     except Exception:
         disable(quiet=True)
         raise
@@ -360,6 +431,7 @@ def enable(profile_id: str, *, operator_control: bool = False) -> None:
     print(f"Baseline state: {session.get('baseline_state') or {}}")
     print(f"Recovery commands: {session.get('recovery_commands') or []}")
     print("Operator dashboard broker: " + ("ARMED for this profile" if operator_control else "closed"))
+    print(f"Auto-disable lease: {lease_seconds} seconds")
 
 
 def status() -> None:
@@ -372,22 +444,54 @@ def status() -> None:
     print(json.dumps(summary, indent=2))
 
 
+def _parse_enable_args(args: list[str]) -> tuple[str, bool, int]:
+    operator_control = False
+    lease_seconds = DEFAULT_LEASE_SECONDS
+    profile_id: str | None = None
+    index = 0
+    while index < len(args):
+        value = args[index]
+        if value == "--operator":
+            if operator_control:
+                raise SystemExit("--operator may be specified only once.")
+            operator_control = True
+            index += 1
+            continue
+        if value == "--ttl":
+            if index + 1 >= len(args):
+                raise SystemExit("--ttl requires a lease in seconds.")
+            try:
+                lease_seconds = _bounded_lease_seconds(args[index + 1])
+            except RuntimeError as exc:
+                raise SystemExit(str(exc)) from exc
+            index += 2
+            continue
+        if value.startswith("--") or profile_id is not None:
+            raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id> [--operator] [--ttl seconds]")
+        profile_id = value
+        index += 1
+    if not profile_id:
+        raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id> [--operator] [--ttl seconds]")
+    return profile_id, operator_control, lease_seconds
+
+
 def main() -> None:
     action = sys.argv[1] if len(sys.argv) > 1 else "status"
     if action == "enable":
-        args = sys.argv[2:]
-        operator_control = "--operator" in args
-        profiles = [value for value in args if value != "--operator"]
-        if len(profiles) != 1 or len(args) != len(profiles) + int(operator_control):
-            raise SystemExit("usage: safe_control_canary.py enable <registered-profile-id> [--operator]")
-        enable(profiles[0], operator_control=operator_control)
+        profile_id, operator_control, lease_seconds = _parse_enable_args(sys.argv[2:])
+        enable(
+            profile_id, operator_control=operator_control, lease_seconds=lease_seconds
+        )
     elif action == "disable":
-        disable()
+        args = sys.argv[2:]
+        if args not in ([], ["--expired"]):
+            raise SystemExit("usage: safe_control_canary.py disable")
+        disable(cancel_timer=args != ["--expired"])
     elif action == "status":
         status()
     else:
         raise SystemExit(
-            "usage: safe_control_canary.py [status|disable|enable <registered-profile-id> [--operator]]"
+            "usage: safe_control_canary.py [status|disable|enable <registered-profile-id> [--operator] [--ttl seconds]]"
         )
 
 
