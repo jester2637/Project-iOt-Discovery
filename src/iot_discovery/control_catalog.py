@@ -56,6 +56,7 @@ class FleetControlInventory(BaseModel):
     domain_counts: dict[str, int] = Field(default_factory=dict)
     devices: list[FleetControlDevice] = Field(default_factory=list)
 
+
 class DeviceControlCatalog(BaseModel):
     device_id: str
     device_name: str
@@ -151,6 +152,7 @@ def build_device_control_catalog(device: DeviceRecord) -> DeviceControlCatalog:
         operations=rows,
         reviewed_profile_count=reviewed_count,
     )
+
 
 def build_fleet_control_inventory(devices: list[DeviceRecord]) -> FleetControlInventory:
     rows: list[FleetControlDevice] = []
