@@ -1,0 +1,189 @@
+const operatorUi = {
+  supported: false,
+  policy: null,
+  session: null,
+};
+
+const operatorCsrfKey = "iot_operator_csrf";
+const op = (id) => document.getElementById(id);
+
+function operatorSecureContext() {
+  const host = String(location.hostname || "").toLowerCase();
+  return location.protocol === "https:" || ["localhost", "127.0.0.1", "::1"].includes(host);
+}
+
+function storedOperatorCsrf() {
+  try {
+    return sessionStorage.getItem(operatorCsrfKey);
+  } catch (_) {
+    return null;
+  }
+}
+
+function storeOperatorCsrf(value) {
+  try {
+    if (value) sessionStorage.setItem(operatorCsrfKey, value);
+    else sessionStorage.removeItem(operatorCsrfKey);
+  } catch (_) {
+    // Session storage is optional; the server-side session still expires automatically.
+  }
+}
+
+function setOperatorIndicator(label, mode = "disabled") {
+  const pill = op("operatorState");
+  if (!pill) return;
+  pill.classList.remove("online", "operator-ready", "operator-disabled");
+  if (mode === "authenticated") pill.classList.add("online");
+  else if (mode === "ready") pill.classList.add("operator-ready");
+  else pill.classList.add("operator-disabled");
+  const span = pill.querySelector("span");
+  if (span) span.textContent = label;
+}
+
+function renderOperatorIndicator() {
+  if (!operatorUi.supported) {
+    setOperatorIndicator("Operator unavailable");
+    return;
+  }
+  if (operatorUi.policy?.operator_sessions_enabled !== true) {
+    setOperatorIndicator("Operator off");
+    return;
+  }
+  if (!operatorSecureContext()) {
+    setOperatorIndicator("HTTPS required");
+    return;
+  }
+  if (operatorUi.session?.authenticated === true) {
+    setOperatorIndicator("Operator active", "authenticated");
+    return;
+  }
+  setOperatorIndicator("Pair operator", "ready");
+}
+
+async function refreshOperatorStatus() {
+  try {
+    const policyResponse = await fetch("/security-policy", {cache: "no-store"});
+    if (!policyResponse.ok) throw new Error("Security policy unavailable");
+    operatorUi.policy = await policyResponse.json();
+    operatorUi.supported = Object.prototype.hasOwnProperty.call(
+      operatorUi.policy, "operator_sessions_enabled"
+    );
+    if (!operatorUi.supported || operatorUi.policy.operator_sessions_enabled !== true || !operatorSecureContext()) {
+      operatorUi.session = null;
+      renderOperatorIndicator();
+      return;
+    }
+    const sessionResponse = await fetch("/operator/session", {cache: "no-store"});
+    operatorUi.session = sessionResponse.ok
+      ? await sessionResponse.json()
+      : {authenticated: false, reason: "Operator session unavailable."};
+    if (sessionResponse.ok && operatorUi.session?.authenticated !== true) storeOperatorCsrf(null);
+  } catch (_) {
+    operatorUi.supported = false;
+    operatorUi.policy = null;
+    operatorUi.session = null;
+  }
+  renderOperatorIndicator();
+}
+
+function renderOperatorDialog() {
+  const message = op("operatorMessage");
+  const pairing = op("operatorPairingForm");
+  const logout = op("operatorLogoutWrap");
+  pairing?.classList.add("hidden");
+  logout?.classList.add("hidden");
+  if (!operatorUi.supported) {
+    message.textContent = "Operator-session support is not loaded by the running backend yet.";
+    return;
+  }
+  if (operatorUi.policy?.operator_sessions_enabled !== true) {
+    message.textContent = "Operator sessions are disabled on the appliance.";
+    return;
+  }
+  if (!operatorSecureContext()) {
+    message.textContent = "Open this dashboard over HTTPS before entering a pairing token.";
+    return;
+  }
+  if (operatorUi.session?.authenticated === true) {
+    message.textContent = `Authenticated until ${operatorUi.session.expires_at || "session expiry"}.`;
+    logout?.classList.remove("hidden");
+    return;
+  }
+  message.textContent = "Enter the short-lived one-time pairing token generated locally on the appliance.";
+  pairing?.classList.remove("hidden");
+}
+
+function openOperatorDialog() {
+  renderOperatorDialog();
+  op("operatorDialog")?.showModal();
+}
+
+async function pairOperator() {
+  const input = op("operatorPairingToken");
+  const button = op("operatorPairButton");
+  const message = op("operatorMessage");
+  let token = String(input?.value || "").trim();
+  if (input) input.value = "";
+  if (!operatorSecureContext()) {
+    message.textContent = "HTTPS is required for LAN pairing.";
+    return;
+  }
+  if (token.length < 20) {
+    message.textContent = "Enter a valid one-time pairing token.";
+    token = "";
+    return;
+  }
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch("/operator/pair", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token}),
+      cache: "no-store",
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || "Pairing failed.");
+    storeOperatorCsrf(payload.csrf_token || null);
+    await refreshOperatorStatus();
+    renderOperatorDialog();
+  } catch (error) {
+    message.textContent = String(error?.message || error);
+  } finally {
+    token = "";
+    if (button) button.disabled = false;
+  }
+}
+
+async function logoutOperator() {
+  const message = op("operatorMessage");
+  const csrf = storedOperatorCsrf();
+  if (!csrf) {
+    message.textContent = "This tab no longer has the CSRF value; the short-lived session will expire automatically.";
+    return;
+  }
+  try {
+    const response = await fetch("/operator/logout", {
+      method: "POST",
+      headers: {"X-IOT-Operator-CSRF": csrf},
+      cache: "no-store",
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || "Logout failed.");
+    storeOperatorCsrf(null);
+    await refreshOperatorStatus();
+    renderOperatorDialog();
+  } catch (error) {
+    message.textContent = String(error?.message || error);
+  }
+}
+
+op("operatorButton")?.addEventListener("click", openOperatorDialog);
+op("closeOperatorDialog")?.addEventListener("click", () => op("operatorDialog")?.close());
+op("operatorPairButton")?.addEventListener("click", pairOperator);
+op("operatorPairingToken")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") pairOperator();
+});
+op("operatorLogoutButton")?.addEventListener("click", logoutOperator);
+
+refreshOperatorStatus();
+setInterval(refreshOperatorStatus, 30000);

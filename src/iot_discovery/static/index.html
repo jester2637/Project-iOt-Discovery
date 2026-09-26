@@ -14,6 +14,9 @@
     </div>
     <div class="top-actions">
       <div id="liveState" class="status-pill offline"><i></i><span>Connecting</span></div>
+      <button id="operatorButton" class="operator-trigger" type="button" aria-haspopup="dialog" aria-controls="operatorDialog">
+        <span id="operatorState" class="status-pill operator-disabled"><i></i><span>Operator unavailable</span></span>
+      </button>
       <button id="scanButton" class="primary">Scan now</button>
     </div>
   </header>
@@ -80,11 +83,31 @@
     </div>
   </dialog>
 
+  <dialog id="operatorDialog" class="operator-dialog">
+    <div class="dialog-header">
+      <div><p class="eyebrow">LOCAL OPERATOR SESSION</p><h2>Pair this dashboard</h2></div>
+      <button id="closeOperatorDialog" class="icon-button" aria-label="Close">x</button>
+    </div>
+    <div class="operator-dialog-body">
+      <p id="operatorMessage" class="operator-message">Checking operator-session availability...</p>
+      <div id="operatorPairingForm" class="operator-pairing-form hidden">
+        <label for="operatorPairingToken">One-time pairing token</label>
+        <input id="operatorPairingToken" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste the short-lived token">
+        <button id="operatorPairButton" class="primary" type="button">Pair operator</button>
+      </div>
+      <div id="operatorLogoutWrap" class="operator-logout hidden">
+        <button id="operatorLogoutButton" class="secondary" type="button">End operator session</button>
+      </div>
+      <p class="control-boundary">Pairing never exposes the appliance control credential. The browser receives only a short-lived HttpOnly operator session plus a tab-scoped CSRF value. Physical control remains outside the dashboard.</p>
+    </div>
+  </dialog>
+
   <footer>
     <span>Local-first • SQLite persistence • Hailo-ready</span>
     <a href="/docs" target="_blank" rel="noreferrer">API docs</a>
   </footer>
 
   <script src="/static/app.js" defer></script>
+  <script src="/static/operator.js" defer></script>
 </body>
 </html>
