@@ -130,7 +130,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 328 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 331 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -155,6 +155,8 @@ The dashboard uses this catalog to render the device's available logical control
 ### Fleet control inventory
 
 `GET /control-inventory` and MCP `control_inventory` aggregate the per-device catalog into a read-only fleet view: total known devices, devices with planner-backed logical controls, reviewed safe-control devices, operation counts, domain counts, and the logical/reviewed operations for each matched device. The dashboard uses the same inventory for Logical controls and Reviewed control metrics and filters. Inventory membership never grants execution authority.
+
+The dashboard also renders a read-only Control Center overview directly from inventory domain counts. Domain cards filter the device registry without network mutation, while device rows show matched control domains, reviewed-profile status, and normalized live-state summaries when available. New control domains appear automatically when future planner-backed capabilities enter the inventory.
 
 ### Discovery source registry
 

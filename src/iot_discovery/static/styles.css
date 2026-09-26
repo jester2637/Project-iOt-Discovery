@@ -83,6 +83,28 @@ main { padding: 24px 36px 34px; }
 .metric-grid p { color: var(--muted); font-size: .76rem; }
 .metric-grid strong { display: block; font-size: 1.65rem; margin: 6px 0 2px; }
 .metric-grid small { color: #6f8797; font-size: .68rem; }
+.control-center-panel {
+  margin-bottom: 18px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(145deg, rgba(120,167,255,.045), rgba(73,214,198,.025));
+}
+.control-center-heading { padding: 0 0 11px; }
+.control-center-heading > small { color: var(--muted); font-size: .66rem; }
+.control-domain-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; }
+.control-domain-card {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; text-align: left;
+  padding: 11px 12px; color: var(--text); border: 1px solid rgba(120,167,255,.18); border-radius: 10px;
+  background: rgba(120,167,255,.045);
+}
+.control-domain-card:hover, .control-domain-card.active { border-color: rgba(73,214,198,.48); background: rgba(73,214,198,.08); }
+.control-domain-card span { font-size: .68rem; font-weight: 750; }
+.control-domain-card strong { grid-row: 1 / span 2; grid-column: 2; color: var(--accent); font-size: 1.12rem; }
+.control-domain-card small { color: var(--muted); font-size: .58rem; text-transform: uppercase; letter-spacing: .06em; }
+.control-domain-card.reviewed strong { color: #e7c677; }
+.row-control-chips { margin-top: 6px; }
+.control-domain-chip { background: rgba(73,214,198,.07); color: #91e4d9; border-color: rgba(73,214,198,.18); }
+.reviewed-control-chip { background: rgba(231,198,119,.07); color: #e7c677; border-color: rgba(231,198,119,.22); }
+.control-state-summary { color: #a9becd; }
+
 .toolbar {
   display: flex;
   align-items: center;
