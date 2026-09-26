@@ -55,6 +55,18 @@ function setOperatorIndicator(label, mode = "disabled") {
   if (span) span.textContent = label;
 }
 
+function operatorStatusSnapshot() {
+  return {
+    supported: operatorUi.supported,
+    secure_context: operatorSecureContext(),
+    policy: operatorUi.policy,
+    session: operatorUi.session,
+    csrf_present: Boolean(storedOperatorCsrf()),
+  };
+}
+
+window.iotOperatorStatus = operatorStatusSnapshot;
+
 function renderOperatorIndicator() {
   if (!operatorUi.supported) {
     setOperatorIndicator("Operator unavailable");

@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 298 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 303 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -220,6 +220,8 @@ The installer requires the managed `tls.conf` plus readable local certificate ma
 ### Operator safe-control broker
 
 The server contains a deliberately narrow operator control broker for registered safe-control profiles. It is **disabled by default** with `IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=0` and requires an explicit `IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES` allowlist. No appliance installer enables this broker at this milestone, so installing TLS and enabling operator sessions alone cannot make a device writable.
+
+A paired operator can inspect the read-only `GET /operator/control-session-profiles/{profile_id}/readiness` surface before any execution path is considered. It reports broker/profile policy, abstract control-credential configuration, global target scopes, provider gate state, deterministic target/recovery operation scopes, and blockers without returning any credential, CSRF value, or grant. The dashboard combines this server readiness with the current paired-session state, a Boolean indication that this browser tab still holds its CSRF value, and the fresh safe-control plan. The execution button remains disabled unless all of those prerequisites agree.
 
 The dashboard uses a two-step broker handshake. `POST /operator/control-session-profiles/{profile_id}/prepare` requires a valid HTTPS-backed operator session plus its CSRF value, then rechecks the broker allowlist, root-controlled control credential, global control gate, exact device/adapter/operation scopes, provider write gate, fresh device identity/state, and every recovery operation. If all boundaries are clean, the server issues a random short-lived single-use operator confirmation (30 seconds by default, bounded to 10-120 seconds with `IOT_DISCOVERY_OPERATOR_CONFIRMATION_TTL`). The confirmation is bound to the current operator session, profile, target, captured baseline, recovery sequence, and identity evidence. It is not a control grant.
 

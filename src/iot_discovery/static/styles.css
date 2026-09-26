@@ -190,6 +190,9 @@ pre { margin: 0; font: .68rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas
 .safe-control-recovery code { color: #bfd2df; font-size: .65rem; }
 .control-blockers small { color: var(--muted); font-size: .64rem; }
 .control-boundary { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.055); color: #7f98aa; font-size: .64rem; line-height: 1.45; }
+.operator-control-readiness { margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(120,167,255,.16); }
+.operator-readiness-title { display: block; color: #a8c4ff; font-size: .64rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; margin-bottom: 7px; }
+.operator-control-readiness > small { display: block; color: var(--muted); font-size: .66rem; line-height: 1.5; }
 .operator-dialog { width: min(520px, calc(100vw - 32px)); }
 .operator-dialog-body { padding: 19px; }
 .operator-message { color: var(--muted); font-size: .78rem; line-height: 1.55; }

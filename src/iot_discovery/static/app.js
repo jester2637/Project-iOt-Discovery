@@ -9,6 +9,7 @@ const state = {
   operatorStatus: null,
   safeControlPlan: null,
   safeControlProfile: null,
+  operatorControlReadiness: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -190,7 +191,7 @@ function renderSafeControlPlan(payload) {
 
 function currentOperatorStatus() {
   try {
-    return window.iotOperator?.getStatus?.() || state.operatorStatus || {};
+    return window.iotOperatorStatus?.() || window.iotOperator?.getStatus?.() || state.operatorStatus || {};
   } catch (_) {
     return state.operatorStatus || {};
   }
@@ -204,12 +205,16 @@ function updateSafeControlActionState() {
   const plan = state.safeControlPlan;
   const operator = currentOperatorStatus();
   const policy = operator.policy || {};
+  const brokerReadiness = state.operatorControlReadiness;
   let reason = "Plan the reviewed safe-control session first.";
   let ready = false;
   if (!profile) reason = "No reviewed safe-control profile is registered.";
   else if (policy.operator_control_broker_present !== true) reason = "Operator control broker is not loaded by the running backend.";
   else if (policy.operator_control_broker_enabled !== true) reason = "Operator control broker is closed on the appliance.";
   else if (operator.session?.authenticated !== true) reason = "Pair an operator session before physical control.";
+  else if (operator.csrf_present !== true) reason = "This tab is missing its operator confirmation state; pair again.";
+  else if (!brokerReadiness) reason = "Re-plan to refresh operator-control readiness.";
+  else if (brokerReadiness.policy_ready !== true) reason = "Operator broker/profile/provider/recovery scopes are not ready.";
   else if (!plan) reason = "Plan the reviewed safe-control session first.";
   else if (plan.session_plannable !== true) reason = "The reviewed session is not currently plannable.";
   else if (plan.readiness?.activation_ready !== true) reason = "The exact profile must be root-armed before execution.";
@@ -245,6 +250,64 @@ window.addEventListener("iot-operator-status", (event) => {
   state.operatorStatus = event.detail || null;
   updateSafeControlActionState();
 });
+
+function renderOperatorControlReadiness(payload, operatorStatus, plan, message = "") {
+  if (!payload) {
+    return `<div class="operator-control-readiness">
+      <span class="operator-readiness-title">Operator control readiness</span>
+      <small>${escapeHtml(message || "Pair an operator session to inspect the server-side broker boundary.")}</small>
+      <p class="control-boundary">Read-only readiness status. No physical control request was sent.</p>
+    </div>`;
+  }
+  const sessionReady = operatorStatus?.session?.authenticated === true;
+  const csrfReady = operatorStatus?.csrf_present === true;
+  const brokerReady = payload.broker_enabled === true;
+  const profileReady = payload.profile_allowed === true;
+  const credentialReady = payload.control_credential_configured === true;
+  const scopeReady = payload.global_control_enabled === true
+    && payload.device_scope_allowed === true
+    && payload.adapter_scope_allowed === true
+    && payload.operation_scope_allowed === true;
+  const providerReady = payload.provider_executor_enabled === true;
+  const recoveryReady = payload.recovery_scope_ready === true;
+  const planReady = plan?.session_plannable === true && plan?.readiness?.activation_ready === true;
+  const futureReady = payload.policy_ready === true && sessionReady && csrfReady && planReady;
+  const reasons = payload.reasons || [];
+  return `<div class="operator-control-readiness">
+    <span class="operator-readiness-title">Operator control readiness</span>
+    <div class="safe-control-status-row">
+      <span class="control-badge ${sessionReady ? "ready" : "blocked"}">${sessionReady ? "Operator paired" : "Pair operator"}</span>
+      <span class="control-badge ${csrfReady ? "ready" : "closed"}">${csrfReady ? "This tab confirmed" : "Tab confirmation missing"}</span>
+      <span class="control-badge ${brokerReady ? "ready" : "closed"}">${brokerReady ? "Broker enabled" : "Broker off"}</span>
+      <span class="control-badge ${futureReady ? "ready" : "closed"}">${futureReady ? "Execution prerequisites ready" : "Execution prerequisites closed"}</span>
+    </div>
+    <div class="safe-control-grid">
+      <div><span>Profile scope</span><strong>${profileReady ? "Allowed" : "Blocked"}</strong></div>
+      <div><span>Server control credential</span><strong>${credentialReady ? "Configured" : "Not configured"}</strong></div>
+      <div><span>Global target scopes</span><strong>${scopeReady ? "Ready" : "Closed"}</strong></div>
+      <div><span>Provider gate</span><strong>${providerReady ? "Enabled" : "Closed"}</strong></div>
+      <div><span>Recovery operation scope</span><strong>${recoveryReady ? "Ready" : "Closed"}</strong></div>
+      <div><span>Fresh safe-control plan</span><strong>${planReady ? "Ready" : "Blocked"}</strong></div>
+      <div><span>Mutation performed by readiness</span><strong>${payload.mutation_performed === true ? "Unexpected" : "No"}</strong></div>
+    </div>
+    ${reasons.length ? `<div class="control-blockers"><span>Operator-control blockers</span>${reasons.map((item) => `<small>- ${escapeHtml(item)}</small>`).join("")}</div>` : ""}
+    <p class="control-boundary">This readiness panel is read-only. Physical execution still requires prepare + explicit human confirmation.</p>
+  </div>`;
+}
+
+async function loadOperatorControlReadiness(profileId) {
+  const operatorStatus = typeof window.iotOperatorStatus === "function"
+    ? window.iotOperatorStatus()
+    : currentOperatorStatus();
+  if (!operatorStatus?.supported) return {payload: null, operatorStatus, message: "Operator-session support is unavailable."};
+  if (operatorStatus?.policy?.operator_sessions_enabled !== true) return {payload: null, operatorStatus, message: "Operator sessions are disabled on the appliance."};
+  if (operatorStatus?.secure_context !== true && operatorStatus?.secure !== true) return {payload: null, operatorStatus, message: "HTTPS is required for operator readiness."};
+  if (operatorStatus?.session?.authenticated !== true) return {payload: null, operatorStatus, message: "Pair this dashboard to inspect operator-control readiness."};
+  const response = await fetch(`/operator/control-session-profiles/${encodeURIComponent(profileId)}/readiness`, {cache: "no-store"});
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail || "Operator-control readiness unavailable.");
+  return {payload, operatorStatus, message: ""};
+}
 
 function cacheLiveState(items) {
   state.liveState = Object.fromEntries((items || []).map((item) => [item.device_id, item]));
@@ -497,6 +560,7 @@ async function showDevice(id) {
   const safeProfile = controlProfiles.find((profile) => profile.device_id === id) || null;
   state.safeControlProfile = safeProfile;
   state.safeControlPlan = null;
+  state.operatorControlReadiness = null;
   const safeControlSummary = safeProfile
     ? `<div class="safe-control-intro"><strong>${escapeHtml(safeProfile.display_name)}</strong><span>${escapeHtml(safeProfile.operation)} ${escapeHtml(compactJson(safeProfile.target_parameters))}</span><small>Pinned: ${escapeHtml(safeProfile.expected_model || "model")}, ${escapeHtml(safeProfile.expected_ip || "IP")}, ${escapeHtml(safeProfile.expected_mac || "MAC")}</small><div class="safe-control-actions"><button id="planSafeControlButton" class="secondary">Plan safe-control session</button><button id="executeSafeControlButton" class="secondary operator-control-action" disabled>Execute reviewed target</button></div><small id="safeControlOperatorHint" class="safe-control-operator-hint">Plan the reviewed safe-control session first.</small><div id="safeControlOutput" class="safe-control-output">Not planned</div></div>`
     : '<span class="subtext">No reviewed safe-control profile is registered for this device.</span>';
@@ -590,7 +654,16 @@ async function showDevice(id) {
         if (!response.ok) throw new Error(await response.text());
         const payload = await response.json();
         state.safeControlPlan = payload;
-        output.innerHTML = renderSafeControlPlan(payload);
+        let operatorReadiness;
+        try {
+          operatorReadiness = await loadOperatorControlReadiness(safeProfile.profile_id);
+        } catch (error) {
+          operatorReadiness = {payload: null, operatorStatus: currentOperatorStatus(), message: String(error?.message || error)};
+        }
+        state.operatorControlReadiness = operatorReadiness.payload;
+        output.innerHTML = renderSafeControlPlan(payload) + renderOperatorControlReadiness(
+          operatorReadiness.payload, operatorReadiness.operatorStatus, payload, operatorReadiness.message
+        );
         updateSafeControlActionState();
       } catch (error) {
         output.textContent = String(error);
@@ -619,8 +692,15 @@ async function showDevice(id) {
         if (!planResponse.ok) throw new Error(await planResponse.text());
         const freshPlan = await planResponse.json();
         state.safeControlPlan = freshPlan;
-        output.innerHTML = renderSafeControlPlan(freshPlan);
+        const operatorReadiness = await loadOperatorControlReadiness(safeProfile.profile_id);
+        state.operatorControlReadiness = operatorReadiness.payload;
+        output.innerHTML = renderSafeControlPlan(freshPlan) + renderOperatorControlReadiness(
+          operatorReadiness.payload, operatorReadiness.operatorStatus, freshPlan, operatorReadiness.message
+        );
         updateSafeControlActionState();
+        if (operatorReadiness.payload?.policy_ready !== true) {
+          throw new Error("Operator-control prerequisites are no longer ready.");
+        }
         if (freshPlan.session_plannable !== true || freshPlan.readiness?.activation_ready !== true) {
           throw new Error("The reviewed profile is no longer activation-ready.");
         }
@@ -643,7 +723,14 @@ async function showDevice(id) {
         const postResponse = await fetch(`/control-session-profiles/${encodeURIComponent(safeProfile.profile_id)}/plan`, {method: "POST"});
         const postPlan = postResponse.ok ? await postResponse.json() : null;
         if (postPlan) state.safeControlPlan = postPlan;
-        output.innerHTML = `<div class="operator-control-result"><strong>Physical target verified</strong><span>${escapeHtml(liveStateLabel(result.state_key))}: ${escapeHtml(liveStateValue(result.state_key, result.value))}</span></div>${postPlan ? renderSafeControlPlan(postPlan) : ""}`;
+        let postReadiness = {payload: null, operatorStatus: currentOperatorStatus(), message: ""};
+        try {
+          postReadiness = await loadOperatorControlReadiness(safeProfile.profile_id);
+        } catch (error) {
+          postReadiness.message = String(error?.message || error);
+        }
+        state.operatorControlReadiness = postReadiness.payload;
+        output.innerHTML = `<div class="operator-control-result"><strong>Physical target verified</strong><span>${escapeHtml(liveStateLabel(result.state_key))}: ${escapeHtml(liveStateValue(result.state_key, result.value))}</span></div>${postPlan ? renderSafeControlPlan(postPlan) : ""}${renderOperatorControlReadiness(postReadiness.payload, postReadiness.operatorStatus, postPlan, postReadiness.message)}`;
         if (hint) hint.textContent = "Execution verified. Successful actions remain at the requested target.";
       } catch (error) {
         output.textContent = String(error?.message || error);
