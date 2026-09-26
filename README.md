@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 294 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 299 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -225,7 +225,7 @@ A broker request must come from a valid HTTPS-backed operator session and includ
 
 Immediately before execution, the broker forces a fresh read through the profile-bound state provider, rebuilds the safe-control session from that fresh baseline, and refuses stale, mismatched, no-op, or non-recoverable sessions. The broker issues and consumes an intent-bound grant entirely inside the server. If execution or post-write verification becomes ambiguous, it attempts every captured recovery command with a new single-use grant for each step and verifies the original baseline before returning an error. Operator broker execution is not exposed through MCP, and the dashboard does not call the broker yet.
 
-`GET /security-policy` reports whether the broker code is present and enabled, whether session+CSRF and explicit profile scoping are required, and that broker grants are never exposed to the browser.
+`GET /security-policy` reports whether the broker code is present and enabled, whether session+CSRF and explicit profile scoping are required, and that broker grants are never exposed to the browser. A paired operator may also call the read-only `GET /operator/control-session-profiles/{profile_id}/readiness` endpoint to inspect broker/profile/control-scope readiness without CSRF because the route cannot mutate state. The dashboard safe-control plan renders this readiness alongside the existing session plan, including this tab's CSRF-presence status, but still exposes no operator execution button or mutation request.
 
 ### Intent-bound control grants
 

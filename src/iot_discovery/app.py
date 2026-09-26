@@ -42,7 +42,7 @@ from .control_execution import (
 from .commands import plan_device_command
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
-    build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
+    build_safe_control_session, safe_control_profile, safe_control_profile_catalog, state_command,
 )
 from .auth import authorize
 from .operator_sessions import (
@@ -783,6 +783,61 @@ async def _recover_operator_session(profile, target, session) -> tuple[bool, lis
     except Exception as exc:
         errors.append(f"baseline verification: {type(exc).__name__}")
     return not errors, errors
+
+
+@app.get("/operator/control-session-profiles/{profile_id}/readiness")
+async def operator_control_readiness(
+    profile_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    client_host = request.client.host if request.client else None
+    status = operator_sessions.verify(
+        request.cookies.get(OPERATOR_COOKIE_NAME),
+        scheme=request.url.scheme,
+        client_host=client_host,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if not status.authenticated:
+        raise HTTPException(status_code=403, detail=status.reason)
+    decision = evaluate_operator_control_authorization(profile_id)
+    if not decision.profile_registered:
+        raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")
+    profile = safe_control_profile(profile_id)
+    required_operations = {profile.operation}
+    for key, value in profile.required_state.items():
+        required_operations.add(state_command(key, value).operation)
+    control_policy = current_control_policy()
+    recovery_scope_ready = required_operations.issubset(control_policy.allowed_operations)
+    provider_executor_enabled = control_executor_enabled(profile.adapter_id)
+    reasons = list(decision.reasons)
+    if not provider_executor_enabled:
+        reasons.append(f"Control executor is disabled by provider gate: {profile.adapter_id}")
+    missing_operations = required_operations.difference(control_policy.allowed_operations)
+    if missing_operations:
+        reasons.append(
+            "Required target/recovery operations are not explicitly enabled: "
+            + ", ".join(sorted(missing_operations))
+        )
+    policy_ready = bool(decision.allowed and provider_executor_enabled and recovery_scope_ready)
+    return {
+        "profile_id": profile_id,
+        "policy_ready": policy_ready,
+        "broker_enabled": decision.broker_enabled,
+        "profile_allowed": decision.profile_allowed,
+        "control_credential_configured": decision.control_token_configured,
+        "global_control_enabled": decision.global_control_enabled,
+        "device_scope_allowed": decision.device_scope_allowed,
+        "adapter_scope_allowed": decision.adapter_scope_allowed,
+        "operation_scope_allowed": decision.operation_scope_allowed,
+        "provider_executor_enabled": provider_executor_enabled,
+        "required_operations": sorted(required_operations),
+        "recovery_scope_ready": recovery_scope_ready,
+        "fresh_plan_required": True,
+        "reasons": reasons,
+        "mutation_performed": False,
+    }
 
 
 @app.post("/operator/control-session-profiles/{profile_id}/execute")
