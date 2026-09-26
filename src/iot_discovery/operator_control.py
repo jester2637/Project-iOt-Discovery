@@ -24,6 +24,15 @@ class OperatorControlPolicy(BaseModel):
     reason: str
 
 
+class OperatorControlLease(BaseModel):
+    configured: bool = False
+    active: bool = False
+    ttl_seconds: int | None = None
+    expires_at: str | None = None
+    remaining_seconds: int = 0
+    reason: str
+
+
 OPERATOR_CONFIRMATION_HEADER = "X-IOT-Operator-Confirmation"
 
 
@@ -47,6 +56,10 @@ class OperatorControlDecision(BaseModel):
     device_scope_allowed: bool = False
     adapter_scope_allowed: bool = False
     operation_scope_allowed: bool = False
+    lease_configured: bool = False
+    lease_active: bool = False
+    lease_expires_at: str | None = None
+    lease_remaining_seconds: int = 0
     reasons: list[str] = Field(default_factory=list)
 
 
@@ -64,6 +77,30 @@ def safe_control_session_fingerprint(session: SafeControlSession) -> str:
 
 def _iso_timestamp(epoch_seconds: float) -> str:
     return datetime.fromtimestamp(epoch_seconds, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def current_operator_control_lease(clock=time.time) -> OperatorControlLease:
+    raw_expiry = os.environ.get("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "").strip()
+    raw_ttl = os.environ.get("IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS", "").strip()
+    if not raw_expiry:
+        return OperatorControlLease(reason="No active safe-control lease is configured.")
+    try:
+        expiry = float(raw_expiry)
+    except ValueError:
+        return OperatorControlLease(configured=True, reason="Safe-control lease expiry is invalid.")
+    try:
+        ttl = int(raw_ttl) if raw_ttl else None
+    except ValueError:
+        ttl = None
+    now = float(clock())
+    remaining = max(0, int(expiry - now + 0.999))
+    active = expiry > now
+    reason = "Safe-control lease is active." if active else "Safe-control lease has expired."
+    return OperatorControlLease(
+        configured=True, active=active, ttl_seconds=ttl,
+        expires_at=_iso_timestamp(expiry), remaining_seconds=remaining,
+        reason=reason,
+    )
 
 
 class OperatorControlConfirmationStore:
@@ -139,9 +176,12 @@ def current_operator_control_policy() -> OperatorControlPolicy:
     )
 
 
-def evaluate_operator_control_authorization(profile_id: str) -> OperatorControlDecision:
+def evaluate_operator_control_authorization(
+    profile_id: str, *, require_active_lease: bool = True
+) -> OperatorControlDecision:
     broker = current_operator_control_policy()
     control = current_control_policy()
+    lease = current_operator_control_lease()
     control_auth = authorize("control", None)
     reasons: list[str] = []
     try:
@@ -161,6 +201,8 @@ def evaluate_operator_control_authorization(profile_id: str) -> OperatorControlD
         reasons.append(control_auth.reason)
     if not control.enabled:
         reasons.append(control.reason)
+    if require_active_lease and broker.enabled and not lease.active:
+        reasons.append(lease.reason)
 
     device_allowed = bool(profile and profile.device_id in control.allowed_devices)
     adapter_allowed = bool(profile and profile.adapter_id in control.allowed_adapters)
@@ -181,6 +223,7 @@ def evaluate_operator_control_authorization(profile_id: str) -> OperatorControlD
         and device_allowed
         and adapter_allowed
         and operation_allowed
+        and (lease.active or not require_active_lease)
     )
     return OperatorControlDecision(
         profile_id=profile_id,
@@ -193,6 +236,10 @@ def evaluate_operator_control_authorization(profile_id: str) -> OperatorControlD
         device_scope_allowed=device_allowed,
         adapter_scope_allowed=adapter_allowed,
         operation_scope_allowed=operation_allowed,
+        lease_configured=lease.configured,
+        lease_active=lease.active,
+        lease_expires_at=lease.expires_at,
+        lease_remaining_seconds=lease.remaining_seconds,
         reasons=reasons,
     )
 
@@ -200,8 +247,12 @@ def evaluate_operator_control_authorization(profile_id: str) -> OperatorControlD
 def broker_control_authorization(
     profile: SafeControlProfile,
     operation: str,
+    *,
+    require_active_lease: bool = True,
 ) -> ControlAuthorization:
-    decision = evaluate_operator_control_authorization(profile.profile_id)
+    decision = evaluate_operator_control_authorization(
+        profile.profile_id, require_active_lease=require_active_lease
+    )
     control = current_control_policy()
     operation_allowed = operation in control.allowed_operations
     if not decision.allowed or not operation_allowed:

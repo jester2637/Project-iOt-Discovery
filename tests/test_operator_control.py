@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from iot_discovery.live_state import LiveStateStore
 from iot_discovery.models import DeviceRecord
 from iot_discovery.operator_control import (
     broker_control_authorization,
+    current_operator_control_lease,
     current_operator_control_policy,
     evaluate_operator_control_authorization,
 )
@@ -39,6 +41,8 @@ def configure_office_control(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", profile.operation)
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", profile.device_id)
     monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS", "900")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "4102444800")
     return profile
 
 
@@ -69,6 +73,22 @@ def test_operator_control_policy_defaults_closed(monkeypatch):
     assert policy.allowed_profiles == set()
 
 
+def test_operator_control_lease_defaults_closed_and_expires(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", raising=False)
+    monkeypatch.delenv("IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS", raising=False)
+    lease = current_operator_control_lease(clock=lambda: 100.0)
+    assert lease.configured is False
+    assert lease.active is False
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "110")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS", "60")
+    active = current_operator_control_lease(clock=lambda: 100.0)
+    assert active.active is True
+    assert active.remaining_seconds == 10
+    expired = current_operator_control_lease(clock=lambda: 111.0)
+    assert expired.active is False
+    assert expired.remaining_seconds == 0
+
+
 def test_operator_control_requires_every_existing_control_boundary(monkeypatch):
     profile = configure_office_control(monkeypatch)
     decision = evaluate_operator_control_authorization(profile.profile_id)
@@ -81,6 +101,21 @@ def test_operator_control_requires_every_existing_control_boundary(monkeypatch):
 
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "0")
     assert evaluate_operator_control_authorization(profile.profile_id).allowed is False
+
+
+def test_expired_lease_blocks_new_operator_action_but_not_recovery_authorization(monkeypatch):
+    profile = configure_office_control(monkeypatch)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "1")
+    decision = evaluate_operator_control_authorization(profile.profile_id)
+    assert decision.allowed is False
+    assert decision.lease_active is False
+    assert any("expired" in reason.lower() for reason in decision.reasons)
+    with pytest.raises(PermissionError, match="expired"):
+        broker_control_authorization(profile, profile.operation)
+    recovery = broker_control_authorization(
+        profile, profile.operation, require_active_lease=False
+    )
+    assert recovery.allowed is True
 
 
 def test_operator_control_unknown_or_unlisted_profile_fails_closed(monkeypatch):
@@ -103,6 +138,8 @@ def test_recovery_operation_requires_existing_global_scope(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", profile.adapter_id)
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", "light.set_brightness")
     monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", profile.device_id)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS", "900")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "4102444800")
     with pytest.raises(PermissionError, match="power.set"):
         broker_control_authorization(profile, "power.set")
     monkeypatch.setenv(
@@ -138,6 +175,43 @@ def test_operator_prepare_defaults_denied_before_device_io(monkeypatch):
         )
     assert response.status_code == 403
     assert "disabled by default" in response.text
+
+
+def test_expired_lease_blocks_prepare_before_device_io(monkeypatch):
+    profile = configure_office_control(monkeypatch)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "1")
+    monkeypatch.setattr(app_module.operator_sessions, "verify", authenticated_operator)
+    monkeypatch.setattr(
+        app_module.registry, "list_devices",
+        lambda: (_ for _ in ()).throw(AssertionError("device I/O must not start after lease expiry")),
+    )
+    with TestClient(app, base_url="https://iot.test") as client:
+        client.cookies.set("iot_operator_session", "operator-cookie")
+        response = client.post(
+            f"/operator/control-session-profiles/{profile.profile_id}/prepare",
+            headers={"X-IOT-Operator-CSRF": "csrf"},
+        )
+    assert response.status_code == 403
+    assert "expired" in response.text.lower()
+
+
+def test_short_active_lease_blocks_prepare_before_device_io(monkeypatch):
+    profile = configure_office_control(monkeypatch)
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", str(time.time() + 10))
+    monkeypatch.setattr(app_module.operator_sessions, "verify", authenticated_operator)
+    monkeypatch.setattr(
+        app_module.registry, "list_devices",
+        lambda: (_ for _ in ()).throw(AssertionError("device I/O must not start with a short lease")),
+    )
+    with TestClient(app, base_url="https://iot.test") as client:
+        client.cookies.set("iot_operator_session", "operator-cookie")
+        response = client.post(
+            f"/operator/control-session-profiles/{profile.profile_id}/prepare",
+            headers={"X-IOT-Operator-CSRF": "csrf"},
+        )
+    assert response.status_code == 403
+    assert "at least" in response.text.lower()
+    assert "remaining" in response.text.lower()
 
 
 def test_operator_execute_requires_prepared_confirmation_before_device_io(monkeypatch):
@@ -323,6 +397,7 @@ def test_operator_route_recovers_baseline_after_ambiguous_execution_failure(monk
     async def execute(target, adapter_id, operation, parameters, **kwargs):
         calls.append(dict(parameters))
         if len(calls) == 1:
+            monkeypatch.setenv("IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT", "1")
             raise RuntimeError("ambiguous provider acknowledgement")
         return FakeExecutionResult()
 
@@ -367,6 +442,9 @@ def test_security_policy_advertises_operator_broker_closed_by_default(monkeypatc
     assert policy["operator_control_grants_exposed_to_browser"] is False
     assert policy["operator_control_confirmation_required"] is True
     assert 10 <= policy["operator_control_confirmation_ttl_seconds"] <= 120
+    assert policy["operator_control_lease_configured"] is False
+    assert policy["operator_control_lease_active"] is False
+    assert policy["operator_control_lease_remaining_seconds"] == 0
     assert policy["dashboard_operator_control_ui_present"] is True
     assert policy["dashboard_mutating_control_exposed"] is False
 
