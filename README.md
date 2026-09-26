@@ -60,6 +60,7 @@ Key endpoints include:
 - `GET /adapters` (runtime readiness for probe/state/planner/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
+- `GET /devices/{device_id}/control-catalog` (read-only planner-backed logical controls)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
 - `GET /live-state` and `GET /devices/{device_id}/live-state` (normalized cached state)
@@ -91,7 +92,11 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `list_identity_candidates`
 - `get_device`
 - `get_device_capability_contract`
+- `get_device_control_catalog`
 - `plan_command`
+- `control_readiness`
+- `control_session_profiles`
+- `plan_control_session`
 - `probe_device_adapters`
 - `get_provider_state`
 - `get_upnp_av_state`
@@ -123,7 +128,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 317 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 324 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -138,6 +143,12 @@ When Kasa credentials are configured, the appliance performs a read-only authent
 The dry-run command planner accepts normalized mutation intents without executing them. Kasa smart switches can plan `power.set` with a boolean `on` value, and Kasa dimmers can plan `light.set_brightness` with a 0-100 `brightness` value. Plans identify the selected adapter/protocol and the symbolic provider method that would be required, and the Kasa adapter reports `adapter_implemented=true` while `executor_enabled=false` by default. Every command plan remains `executable=false` because planning never performs mutation. The existing MCP surface exposes `plan_command` only; it does not expose a mutating execution tool.
 
 This planning layer is intentionally separate from execution authorization. Kasa physical mutation additionally requires `IOT_DISCOVERY_KASA_WRITE_ENABLED=1`; policy scopes alone are insufficient. The global control gate, provider gate, scoped Bearer grant issuance, and single-use intent-bound grant must all agree before execution can reach the provider.
+
+### Device control catalog
+
+Each device can expose a read-only control catalog derived from the same immutable command-planner registry used by dry-run planning. `GET /devices/{device_id}/control-catalog` and MCP `get_device_control_catalog` report only operations whose required discovery capabilities are present, including the normalized operation, UI control type, parameter constraints, state key, matched adapter/protocol, executor implementation status, and any reviewed safe-control profiles for that exact device/adapter/operation.
+
+The dashboard uses this catalog to render the device's available logical controls and to populate the dry-run planner dynamically instead of hard-coding vendor-specific option lists. A catalog entry is descriptive only: `generic_execution_exposed` is always false, and an implemented or currently enabled executor does not grant browser/MCP write authority. Physical execution remains limited to explicitly reviewed safe-control profiles and the existing root-arm/operator confirmation boundary.
 
 ### Discovery source registry
 
