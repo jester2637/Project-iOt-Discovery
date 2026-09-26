@@ -185,6 +185,75 @@ function renderSafeControlPlan(payload) {
   </div>`;
 }
 
+function renderOperatorControlReadiness(payload, operatorStatus, plan, message = "") {
+  if (!payload) {
+    return `<div class="operator-control-readiness">
+      <span class="operator-readiness-title">Operator control readiness</span>
+      <small>${escapeHtml(message || "Pair an operator session to inspect the server-side broker boundary.")}</small>
+      <p class="control-boundary">Read-only status only. No control request was sent.</p>
+    </div>`;
+  }
+  const sessionReady = operatorStatus?.session?.authenticated === true;
+  const csrfReady = operatorStatus?.csrf_present === true;
+  const brokerReady = payload.broker_enabled === true;
+  const profileReady = payload.profile_allowed === true;
+  const credentialReady = payload.control_credential_configured === true;
+  const scopeReady = payload.global_control_enabled === true
+    && payload.device_scope_allowed === true
+    && payload.adapter_scope_allowed === true
+    && payload.operation_scope_allowed === true;
+  const providerReady = payload.provider_executor_enabled === true;
+  const recoveryReady = payload.recovery_scope_ready === true;
+  const planReady = plan?.session_plannable === true && plan?.readiness?.activation_ready === true;
+  const futureReady = payload.policy_ready === true && sessionReady && csrfReady && planReady;
+  const reasons = payload.reasons || [];
+  return `<div class="operator-control-readiness">
+    <span class="operator-readiness-title">Operator control readiness</span>
+    <div class="safe-control-status-row">
+      <span class="control-badge ${sessionReady ? "ready" : "blocked"}">${sessionReady ? "Operator paired" : "Pair operator"}</span>
+      <span class="control-badge ${csrfReady ? "ready" : "closed"}">${csrfReady ? "This tab confirmed" : "Tab confirmation missing"}</span>
+      <span class="control-badge ${brokerReady ? "ready" : "closed"}">${brokerReady ? "Broker enabled" : "Broker off"}</span>
+      <span class="control-badge ${futureReady ? "ready" : "closed"}">${futureReady ? "Execution prerequisites ready" : "Execution prerequisites closed"}</span>
+    </div>
+    <div class="safe-control-grid">
+      <div><span>Profile scope</span><strong>${profileReady ? "Allowed" : "Blocked"}</strong></div>
+      <div><span>Server control credential</span><strong>${credentialReady ? "Configured" : "Not configured"}</strong></div>
+      <div><span>Global target scopes</span><strong>${scopeReady ? "Ready" : "Closed"}</strong></div>
+      <div><span>Provider gate</span><strong>${providerReady ? "Enabled" : "Closed"}</strong></div>
+      <div><span>Recovery operation scope</span><strong>${recoveryReady ? "Ready" : "Closed"}</strong></div>
+      <div><span>Fresh safe-control plan</span><strong>${planReady ? "Ready" : "Blocked"}</strong></div>
+      <div><span>Mutation performed</span><strong>${payload.mutation_performed === true ? "Unexpected" : "No"}</strong></div>
+    </div>
+    ${reasons.length ? `<div class="control-blockers"><span>Operator-control blockers</span>${reasons.map((item) => `<small>- ${escapeHtml(item)}</small>`).join("")}</div>` : ""}
+    <p class="control-boundary">Read-only readiness only. This dashboard build has no operator execution button and sent no control request.</p>
+  </div>`;
+}
+
+async function loadOperatorControlReadiness(profileId) {
+  const operatorStatus = typeof window.iotOperatorStatus === "function"
+    ? window.iotOperatorStatus()
+    : null;
+  if (!operatorStatus?.supported) {
+    return {payload: null, operatorStatus, message: "Operator-session support is unavailable."};
+  }
+  if (operatorStatus?.policy?.operator_sessions_enabled !== true) {
+    return {payload: null, operatorStatus, message: "Operator sessions are disabled on the appliance."};
+  }
+  if (operatorStatus?.secure_context !== true) {
+    return {payload: null, operatorStatus, message: "HTTPS is required for operator readiness."};
+  }
+  if (operatorStatus?.session?.authenticated !== true) {
+    return {payload: null, operatorStatus, message: "Pair this dashboard to inspect operator-control readiness."};
+  }
+  const response = await fetch(
+    `/operator/control-session-profiles/${encodeURIComponent(profileId)}/readiness`,
+    {cache: "no-store"},
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail || "Operator-control readiness unavailable.");
+  return {payload, operatorStatus, message: ""};
+}
+
 function cacheLiveState(items) {
   state.liveState = Object.fromEntries((items || []).map((item) => [item.device_id, item]));
 }
@@ -525,7 +594,16 @@ async function showDevice(id) {
       try {
         const response = await fetch(`/control-session-profiles/${encodeURIComponent(safeProfile.profile_id)}/plan`, {method: "POST"});
         if (!response.ok) throw new Error(await response.text());
-        output.innerHTML = renderSafeControlPlan(await response.json());
+        const plan = await response.json();
+        let operatorReadiness;
+        try {
+          operatorReadiness = await loadOperatorControlReadiness(safeProfile.profile_id);
+        } catch (error) {
+          operatorReadiness = {payload: null, operatorStatus: null, message: String(error?.message || error)};
+        }
+        output.innerHTML = renderSafeControlPlan(plan) + renderOperatorControlReadiness(
+          operatorReadiness.payload, operatorReadiness.operatorStatus, plan, operatorReadiness.message
+        );
       } catch (error) {
         output.textContent = String(error);
       } finally {

@@ -1,0 +1,97 @@
+from fastapi.testclient import TestClient
+
+from iot_discovery import app as app_module
+from iot_discovery.app import app
+from iot_discovery.operator_sessions import OperatorSessionStatus
+
+
+def authenticated_operator(*args, **kwargs):
+    return OperatorSessionStatus(
+        authenticated=True,
+        expires_at="2099-01-01T00:00:00Z",
+        csrf_required=True,
+        reason="Operator session accepted.",
+    )
+
+
+def test_operator_readiness_requires_authenticated_operator(monkeypatch):
+    with TestClient(app, base_url="https://iot.test") as client:
+        response = client.get(
+            "/operator/control-session-profiles/office-power-roundtrip/readiness"
+        )
+    assert response.status_code == 403
+
+
+def test_operator_readiness_is_read_only_and_defaults_closed(monkeypatch):
+    monkeypatch.setattr(app_module.operator_sessions, "verify", authenticated_operator)
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED", raising=False)
+    with TestClient(app, base_url="https://iot.test") as client:
+        response = client.get(
+            "/operator/control-session-profiles/office-power-roundtrip/readiness"
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["profile_id"] == "office-power-roundtrip"
+    assert payload["policy_ready"] is False
+    assert payload["broker_enabled"] is False
+    assert "control_token_configured" not in payload
+    assert "control_credential_configured" in payload
+    assert payload["mutation_performed"] is False
+
+
+def test_dashboard_reads_operator_control_readiness_without_mutation_routes():
+    with TestClient(app) as client:
+        app_script = client.get("/static/app.js").text
+        operator_script = client.get("/static/operator.js").text
+    assert "/operator/control-session-profiles/${encodeURIComponent(profileId)}/readiness" in app_script
+    assert "window.iotOperatorStatus = operatorStatusSnapshot" in operator_script
+    assert "csrf_present: Boolean(storedOperatorCsrf())" in operator_script
+    forbidden = (
+        "/operator/control-session-profiles/${encodeURIComponent(profileId)}/execute",
+        "/control-grant",
+        "X-Control-Grant",
+        'headers: {"Authorization"',
+    )
+    for value in forbidden:
+        assert value not in app_script
+        assert value not in operator_script
+
+
+def test_operator_readiness_openapi_is_get_only_and_has_no_csrf_or_grant_header():
+    with TestClient(app) as client:
+        schema = client.get("/openapi.json").json()
+    path = "/operator/control-session-profiles/{profile_id}/readiness"
+    methods = schema["paths"][path]
+    assert set(methods) == {"get"}
+    text = str(methods)
+    assert "X-IOT-Operator-CSRF" not in text
+    assert "X-Control-Grant" not in text
+    assert "Authorization" not in text
+
+
+def test_laundry_readiness_requires_recovery_operation_scope(monkeypatch):
+    monkeypatch.setattr(app_module.operator_sessions, "verify", authenticated_operator)
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES", "laundry-brightness-roundtrip")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_TOKEN", "server-side-secret")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_ADAPTERS", "kasa-local")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_OPERATIONS", "light.set_brightness")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_DEVICES", "2c568630-b1a6-4efb-9b57-15aa91ee4065")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    with TestClient(app, base_url="https://iot.test") as client:
+        blocked = client.get(
+            "/operator/control-session-profiles/laundry-brightness-roundtrip/readiness"
+        ).json()
+        monkeypatch.setenv(
+            "IOT_DISCOVERY_CONTROL_OPERATIONS", "light.set_brightness,power.set"
+        )
+        ready = client.get(
+            "/operator/control-session-profiles/laundry-brightness-roundtrip/readiness"
+        ).json()
+    assert blocked["required_operations"] == ["light.set_brightness", "power.set"]
+    assert blocked["recovery_scope_ready"] is False
+    assert blocked["policy_ready"] is False
+    assert ready["recovery_scope_ready"] is True
+    assert ready["provider_executor_enabled"] is True
+    assert ready["policy_ready"] is True
