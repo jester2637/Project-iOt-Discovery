@@ -40,6 +40,8 @@ def test_dropin_scopes_exact_laundry_brightness_profile():
     assert "IOT_DISCOVERY_CONTROL_ADAPTERS=kasa-local" in text
     assert "IOT_DISCOVERY_CONTROL_OPERATIONS=light.set_brightness,power.set" in text
     assert "IOT_DISCOVERY_CONTROL_DEVICES=2c568630-b1a6-4efb-9b57-15aa91ee4065" in text
+    assert f"IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS={canary.DEFAULT_LEASE_SECONDS}" in text
+    assert "IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT=" in text
     assert "power.set" in text
     assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED" not in text
     assert "IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES" not in text
@@ -157,6 +159,9 @@ def test_post_activation_treats_allowed_operation_order_as_irrelevant(monkeypatc
         "allowed_devices": [expected["device_id"]],
         "allowed_adapters": [expected["adapter_id"]],
         "allowed_operations": list(reversed(expected["allowed_operations"])),
+        "operator_control_broker_enabled": False,
+        "operator_control_lease_configured": True,
+        "operator_control_lease_active": True,
     })
     monkeypatch.setattr(canary, "_executor", lambda adapter: {
         "adapter_id": adapter, "implemented": True, "enabled": True,
@@ -252,6 +257,12 @@ def test_enable_operator_mode_writes_exact_profile_scope(monkeypatch, tmp_path):
     assert lease_seen == [canary.DEFAULT_LEASE_SECONDS]
     assert manifest["lease"]["ttl_seconds"] == canary.DEFAULT_LEASE_SECONDS
     assert manifest["lease"]["expires_at"] > manifest["lease"]["armed_at"]
+    expiry_line = next(
+        line for line in text.splitlines()
+        if line.startswith("Environment=IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT=")
+    )
+    dropin_expiry = float(expiry_line.rsplit("=", 1)[1])
+    assert abs(dropin_expiry - manifest["lease"]["expires_at"]) < 0.001
 
 
 def test_external_operator_control_dropin_blocks_operator_arming(monkeypatch, tmp_path):

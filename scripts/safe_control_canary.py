@@ -256,7 +256,15 @@ def _validate_pre_activation(plan: dict) -> dict:
     return plan["session"]
 
 
-def _dropin_text(session: dict, executor: dict, *, operator_profile: str | None = None) -> str:
+def _dropin_text(
+    session: dict, executor: dict, *, operator_profile: str | None = None,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS, lease_expires_at: float | None = None,
+) -> str:
+    lease_seconds = _bounded_lease_seconds(lease_seconds)
+    if lease_expires_at is None:
+        lease_expires_at = time.time() + lease_seconds
+    if lease_expires_at <= time.time():
+        raise RuntimeError("Safe-control lease expiry must be in the future.")
     device_id = str(session["device_id"])
     adapter_id = str(session["adapter_id"])
     operation = str(session["operation"])
@@ -273,6 +281,8 @@ def _dropin_text(session: dict, executor: dict, *, operator_profile: str | None 
         f"Environment=IOT_DISCOVERY_CONTROL_ADAPTERS={adapter_id}",
         f"Environment=IOT_DISCOVERY_CONTROL_OPERATIONS={','.join(operations)}",
         f"Environment=IOT_DISCOVERY_CONTROL_DEVICES={device_id}",
+        f"Environment=IOT_DISCOVERY_CONTROL_LEASE_TTL_SECONDS={lease_seconds}",
+        f"Environment=IOT_DISCOVERY_CONTROL_LEASE_EXPIRES_AT={lease_expires_at:.6f}",
     ]
     if operator_profile is not None:
         _assert_safe_value("operator profile", operator_profile)
@@ -288,11 +298,12 @@ def _dropin_text(session: dict, executor: dict, *, operator_profile: str | None 
 
 
 def _write_manifest(
-    plan: dict, *, operator_control: bool = False, lease_seconds: int = DEFAULT_LEASE_SECONDS
+    plan: dict, *, operator_control: bool = False, lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    armed_at: float | None = None,
 ) -> None:
     profile_id = str((plan.get("profile") or {}).get("profile_id") or "")
     lease_seconds = _bounded_lease_seconds(lease_seconds)
-    armed_at = time.time()
+    armed_at = time.time() if armed_at is None else armed_at
     payload = {
         "profile": plan["profile"],
         "session": plan["session"],
@@ -363,6 +374,10 @@ def _validate_post_activation(profile_id: str, expected_session: dict, *, operat
     security = _api("/security-policy")
     if bool(security.get("operator_control_broker_enabled")) is not operator_control:
         raise RuntimeError("Operator control broker state does not match requested arming mode.")
+    if security.get("operator_control_lease_configured") is not True:
+        raise RuntimeError("Safe-control lease is not visible to the running service.")
+    if security.get("operator_control_lease_active") is not True:
+        raise RuntimeError("Safe-control lease is not active after arming.")
 
 
 def disable(*, quiet: bool = False, cancel_timer: bool = True) -> None:
@@ -389,6 +404,8 @@ def disable(*, quiet: bool = False, cancel_timer: bool = True) -> None:
     security = _api("/security-policy")
     if security.get("operator_control_broker_enabled"):
         raise RuntimeError("Operator control broker did not return to the disabled state.")
+    if security.get("operator_control_lease_configured") or security.get("operator_control_lease_active"):
+        raise RuntimeError("Safe-control lease did not return to the disabled state.")
     if not quiet:
         print("Safe-control canary disabled; control gates returned to service defaults.")
 
@@ -411,13 +428,23 @@ def enable(
     os.chmod(CRED_DIR, 0o700)
     DROPIN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
     os.chmod(DROPIN_DIR, 0o755)
+    armed_at = time.time()
+    lease_expires_at = armed_at + lease_seconds
     try:
         _atomic_write(TOKEN_FILE, token, 0o600)
         _write_manifest(
-            plan, operator_control=operator_control, lease_seconds=lease_seconds
+            plan, operator_control=operator_control, lease_seconds=lease_seconds,
+            armed_at=armed_at,
         )
         operator_profile = profile_id if operator_control else None
-        _atomic_write(DROPIN_FILE, _dropin_text(session, executor, operator_profile=operator_profile), 0o644)
+        _atomic_write(
+            DROPIN_FILE,
+            _dropin_text(
+                session, executor, operator_profile=operator_profile,
+                lease_seconds=lease_seconds, lease_expires_at=lease_expires_at,
+            ),
+            0o644,
+        )
         _restart()
         _validate_post_activation(profile_id, session, operator_control=operator_control)
         _schedule_expiry(lease_seconds)

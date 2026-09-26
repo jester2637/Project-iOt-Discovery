@@ -51,9 +51,9 @@ from .operator_sessions import (
 )
 from .operator_control import (
     OPERATOR_CONFIRMATION_HEADER, OperatorControlConfirmationStore,
-    broker_control_authorization, current_operator_control_policy,
-    evaluate_operator_control_authorization, operator_confirmation_ttl_seconds,
-    safe_control_session_fingerprint,
+    broker_control_authorization, current_operator_control_lease,
+    current_operator_control_policy, evaluate_operator_control_authorization,
+    operator_confirmation_ttl_seconds, safe_control_session_fingerprint,
 )
 from .events import EventBroker
 from .identity_links import find_identity_candidates
@@ -531,6 +531,8 @@ async def security_policy() -> dict[str, object]:
     admin = authorize("admin", None)
     control = authorize("control", None)
     operator_policy = current_operator_session_policy()
+    operator_broker = current_operator_control_policy()
+    control_lease = current_operator_control_lease()
     return {
         "admin_token_configured": admin.configured,
         "control_token_configured": control.configured,
@@ -546,10 +548,14 @@ async def security_policy() -> dict[str, object]:
         "operator_session_ttl_seconds": operator_policy.ttl_seconds,
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
         "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
-        "dashboard_mutating_control_exposed": current_operator_control_policy().enabled,
+        "dashboard_mutating_control_exposed": operator_broker.enabled and control_lease.active,
         "dashboard_operator_control_ui_present": True,
         "operator_control_broker_present": True,
-        "operator_control_broker_enabled": current_operator_control_policy().enabled,
+        "operator_control_broker_enabled": operator_broker.enabled,
+        "operator_control_lease_configured": control_lease.configured,
+        "operator_control_lease_active": control_lease.active,
+        "operator_control_lease_expires_at": control_lease.expires_at,
+        "operator_control_lease_remaining_seconds": control_lease.remaining_seconds,
         "operator_control_requires_session_csrf": True,
         "operator_control_requires_explicit_profile_scope": True,
         "operator_control_grants_exposed_to_browser": False,
@@ -755,12 +761,24 @@ async def _fresh_safe_control_state(target: DeviceRecord, provider_id: str):
     return provider_read, snapshot
 
 
-async def _build_operator_safe_session(profile_id: str):
+def _operator_prepare_minimum_lease_seconds() -> int:
+    return operator_confirmation_ttl_seconds() + 5
+
+
+async def _build_operator_safe_session(profile_id: str, *, minimum_lease_seconds: int = 1):
     broker_decision = evaluate_operator_control_authorization(profile_id)
     if not broker_decision.profile_registered:
         raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")
     if not broker_decision.allowed:
         raise HTTPException(status_code=403, detail="; ".join(broker_decision.reasons))
+    if broker_decision.lease_remaining_seconds < minimum_lease_seconds:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Safe-control lease has {broker_decision.lease_remaining_seconds}s remaining; "
+                f"at least {minimum_lease_seconds}s is required to start this operator action."
+            ),
+        )
 
     profile = safe_control_profile(profile_id)
     target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
@@ -792,8 +810,12 @@ async def _build_operator_safe_session(profile_id: str):
     return profile, target, session, readiness
 
 
-async def _execute_operator_intent(profile, target, operation: str, parameters: dict[str, Any]):
-    authorization = broker_control_authorization(profile, operation)
+async def _execute_operator_intent(
+    profile, target, operation: str, parameters: dict[str, Any], *, require_active_lease: bool = True
+):
+    authorization = broker_control_authorization(
+        profile, operation, require_active_lease=require_active_lease
+    )
     grant = control_grants.issue(
         target.id, profile.adapter_id, operation, parameters,
         authorization=authorization,
@@ -816,7 +838,10 @@ async def _recover_operator_session(profile, target, session) -> tuple[bool, lis
     errors: list[str] = []
     for command in session.recovery_commands:
         try:
-            await _execute_operator_intent(profile, target, command.operation, command.parameters)
+            await _execute_operator_intent(
+                profile, target, command.operation, command.parameters,
+                require_active_lease=False,
+            )
         except Exception as exc:
             errors.append(f"{command.operation}: {type(exc).__name__}")
     try:
@@ -867,7 +892,20 @@ async def operator_control_readiness(
             "Required target/recovery operations are not explicitly enabled: "
             + ", ".join(sorted(missing_operations))
         )
-    policy_ready = bool(decision.allowed and provider_executor_enabled and recovery_scope_ready)
+    minimum_action_lease_seconds = _operator_prepare_minimum_lease_seconds()
+    lease_action_window_ready = bool(
+        decision.lease_active
+        and decision.lease_remaining_seconds >= minimum_action_lease_seconds
+    )
+    if decision.lease_active and not lease_action_window_ready:
+        reasons.append(
+            f"Safe-control lease has {decision.lease_remaining_seconds}s remaining; "
+            f"at least {minimum_action_lease_seconds}s is required to prepare a new action."
+        )
+    policy_ready = bool(
+        decision.allowed and provider_executor_enabled and recovery_scope_ready
+        and lease_action_window_ready
+    )
     return {
         "profile_id": profile_id,
         "policy_ready": policy_ready,
@@ -878,6 +916,12 @@ async def operator_control_readiness(
         "device_scope_allowed": decision.device_scope_allowed,
         "adapter_scope_allowed": decision.adapter_scope_allowed,
         "operation_scope_allowed": decision.operation_scope_allowed,
+        "operator_control_lease_configured": decision.lease_configured,
+        "operator_control_lease_active": decision.lease_active,
+        "operator_control_lease_expires_at": decision.lease_expires_at,
+        "operator_control_lease_remaining_seconds": decision.lease_remaining_seconds,
+        "operator_control_minimum_action_lease_seconds": minimum_action_lease_seconds,
+        "operator_control_lease_action_window_ready": lease_action_window_ready,
         "provider_executor_enabled": provider_executor_enabled,
         "required_operations": sorted(required_operations),
         "recovery_scope_ready": recovery_scope_ready,
@@ -896,7 +940,9 @@ async def operator_prepare_safe_control(
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
     operator_cookie = _require_operator_control_session(request, csrf_token)
-    profile, target, session, readiness = await _build_operator_safe_session(profile_id)
+    profile, target, session, readiness = await _build_operator_safe_session(
+        profile_id, minimum_lease_seconds=_operator_prepare_minimum_lease_seconds()
+    )
     issued = operator_confirmations.issue(profile_id, operator_cookie, session)
     return {
         "profile_id": profile.profile_id,

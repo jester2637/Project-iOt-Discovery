@@ -10,6 +10,8 @@ const state = {
   safeControlPlan: null,
   safeControlProfile: null,
   operatorControlReadiness: null,
+  operatorLeaseDeadlineMs: null,
+  operatorLeaseTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -197,6 +199,55 @@ function currentOperatorStatus() {
   }
 }
 
+function formatOperatorLease(seconds) {
+  const value = Math.max(0, Math.floor(Number(seconds) || 0));
+  const minutes = Math.floor(value / 60);
+  const remainder = value % 60;
+  return minutes > 0 ? `${minutes}m ${String(remainder).padStart(2, "0")}s` : `${remainder}s`;
+}
+
+function operatorLeaseSeconds(payload = state.operatorControlReadiness) {
+  if (payload?.operator_control_lease_active !== true) return 0;
+  if (state.operatorLeaseDeadlineMs) {
+    return Math.max(0, Math.ceil((state.operatorLeaseDeadlineMs - Date.now()) / 1000));
+  }
+  return Math.max(0, Number(payload?.operator_control_lease_remaining_seconds) || 0);
+}
+
+function stopOperatorLeaseCountdown() {
+  if (state.operatorLeaseTimer) clearInterval(state.operatorLeaseTimer);
+  state.operatorLeaseTimer = null;
+  state.operatorLeaseDeadlineMs = null;
+}
+
+function syncOperatorLeaseCountdown(payload) {
+  stopOperatorLeaseCountdown();
+  const remaining = Math.max(0, Number(payload?.operator_control_lease_remaining_seconds) || 0);
+  if (payload?.operator_control_lease_active !== true || remaining <= 0) return;
+  state.operatorLeaseDeadlineMs = Date.now() + (remaining * 1000);
+  const tick = () => {
+    const seconds = operatorLeaseSeconds(payload);
+    const node = $("operatorLeaseCountdown");
+    if (node) node.textContent = seconds > 0 ? formatOperatorLease(seconds) : "Expired";
+    const badge = $("operatorLeaseBadge");
+    if (badge) badge.textContent = seconds > 0 ? `Lease ${formatOperatorLease(seconds)}` : "Lease expired";
+    if (state.operatorControlReadiness) {
+      state.operatorControlReadiness.operator_control_lease_remaining_seconds = seconds;
+      const minimum = Number(state.operatorControlReadiness.operator_control_minimum_action_lease_seconds) || 0;
+      if (seconds < minimum) {
+        state.operatorControlReadiness.operator_control_lease_action_window_ready = false;
+        state.operatorControlReadiness.policy_ready = false;
+      }
+      if (seconds <= 0) state.operatorControlReadiness.operator_control_lease_active = false;
+    }
+    updateSafeControlActionState();
+    if (seconds > 0) return;
+    stopOperatorLeaseCountdown();
+  };
+  tick();
+  state.operatorLeaseTimer = setInterval(tick, 1000);
+}
+
 function updateSafeControlActionState() {
   const button = $("executeSafeControlButton");
   const hint = $("safeControlOperatorHint");
@@ -214,6 +265,8 @@ function updateSafeControlActionState() {
   else if (operator.session?.authenticated !== true) reason = "Pair an operator session before physical control.";
   else if (operator.csrf_present !== true) reason = "This tab is missing its operator confirmation state; pair again.";
   else if (!brokerReadiness) reason = "Re-plan to refresh operator-control readiness.";
+  else if (brokerReadiness.operator_control_lease_active !== true || operatorLeaseSeconds(brokerReadiness) <= 0) reason = "The root control lease has expired; re-arm the reviewed profile.";
+  else if (brokerReadiness.operator_control_lease_action_window_ready !== true) reason = "The root control lease is too close to expiry for a new confirmed action; re-arm the profile.";
   else if (brokerReadiness.policy_ready !== true) reason = "Operator broker/profile/provider/recovery scopes are not ready.";
   else if (!plan) reason = "Plan the reviewed safe-control session first.";
   else if (plan.session_plannable !== true) reason = "The reviewed session is not currently plannable.";
@@ -253,6 +306,7 @@ window.addEventListener("iot-operator-status", (event) => {
 
 function renderOperatorControlReadiness(payload, operatorStatus, plan, message = "") {
   if (!payload) {
+    queueMicrotask(() => syncOperatorLeaseCountdown(null));
     return `<div class="operator-control-readiness">
       <span class="operator-readiness-title">Operator control readiness</span>
       <small>${escapeHtml(message || "Pair an operator session to inspect the server-side broker boundary.")}</small>
@@ -270,15 +324,20 @@ function renderOperatorControlReadiness(payload, operatorStatus, plan, message =
     && payload.operation_scope_allowed === true;
   const providerReady = payload.provider_executor_enabled === true;
   const recoveryReady = payload.recovery_scope_ready === true;
+  const leaseReady = payload.operator_control_lease_active === true && operatorLeaseSeconds(payload) > 0;
+  const leaseWindowReady = payload.operator_control_lease_action_window_ready === true;
+  const leaseLabel = leaseReady ? formatOperatorLease(operatorLeaseSeconds(payload)) : "Expired / closed";
   const planReady = plan?.session_plannable === true && plan?.readiness?.activation_ready === true;
-  const futureReady = payload.policy_ready === true && sessionReady && csrfReady && planReady;
+  const futureReady = payload.policy_ready === true && leaseReady && leaseWindowReady && sessionReady && csrfReady && planReady;
   const reasons = payload.reasons || [];
+  queueMicrotask(() => syncOperatorLeaseCountdown(payload));
   return `<div class="operator-control-readiness">
     <span class="operator-readiness-title">Operator control readiness</span>
     <div class="safe-control-status-row">
       <span class="control-badge ${sessionReady ? "ready" : "blocked"}">${sessionReady ? "Operator paired" : "Pair operator"}</span>
       <span class="control-badge ${csrfReady ? "ready" : "closed"}">${csrfReady ? "This tab confirmed" : "Tab confirmation missing"}</span>
       <span class="control-badge ${brokerReady ? "ready" : "closed"}">${brokerReady ? "Broker enabled" : "Broker off"}</span>
+      <span id="operatorLeaseBadge" class="control-badge ${leaseReady ? "ready" : "closed"}">${leaseReady ? `Lease ${leaseLabel}` : "Lease closed"}</span>
       <span class="control-badge ${futureReady ? "ready" : "closed"}">${futureReady ? "Execution prerequisites ready" : "Execution prerequisites closed"}</span>
     </div>
     <div class="safe-control-grid">
@@ -287,6 +346,8 @@ function renderOperatorControlReadiness(payload, operatorStatus, plan, message =
       <div><span>Global target scopes</span><strong>${scopeReady ? "Ready" : "Closed"}</strong></div>
       <div><span>Provider gate</span><strong>${providerReady ? "Enabled" : "Closed"}</strong></div>
       <div><span>Recovery operation scope</span><strong>${recoveryReady ? "Ready" : "Closed"}</strong></div>
+      <div><span>Root arm lease</span><strong id="operatorLeaseCountdown">${escapeHtml(leaseLabel)}</strong></div>
+      <div><span>Prepare safety window</span><strong>${leaseWindowReady ? "Ready" : "Too close to expiry"}</strong></div>
       <div><span>Fresh safe-control plan</span><strong>${planReady ? "Ready" : "Blocked"}</strong></div>
       <div><span>Mutation performed by readiness</span><strong>${payload.mutation_performed === true ? "Unexpected" : "No"}</strong></div>
     </div>
@@ -558,6 +619,7 @@ async function showDevice(id) {
       ? `Configured via ${kasaCredentialStatus.source}`
       : "Credentials not configured";
   const safeProfile = controlProfiles.find((profile) => profile.device_id === id) || null;
+  stopOperatorLeaseCountdown();
   state.safeControlProfile = safeProfile;
   state.safeControlPlan = null;
   state.operatorControlReadiness = null;
