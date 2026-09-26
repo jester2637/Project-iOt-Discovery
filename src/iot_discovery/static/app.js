@@ -10,6 +10,7 @@ const state = {
   safeControlPlan: null,
   safeControlProfile: null,
   operatorControlReadiness: null,
+  controlCatalog: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
 };
@@ -135,6 +136,7 @@ function liveStateLabel(key) {
 function liveStateValue(key, value) {
   if (key === "power.on") return value === true ? "On" : value === false ? "Off" : "Unknown";
   if (key === "light.brightness") return Number.isFinite(value) ? `${value}%` : "Unknown";
+  if (key === "media.volume") return Number.isFinite(value) ? `${value}%` : "Unknown";
   if (key === "media.muted") return value === true ? "Yes" : value === false ? "No" : "Unknown";
   return String(value ?? "Unknown");
 }
@@ -159,6 +161,69 @@ function renderNormalizedLiveState(payload) {
 
 function compactJson(value) {
   return JSON.stringify(value ?? {});
+}
+
+
+function controlParameterSummary(parameters) {
+  if (!parameters || parameters.length === 0) return "No parameters";
+  return parameters.map((item) => {
+    if (item.value_type === "boolean") return `${item.name}: on/off`;
+    if (item.minimum !== null && item.minimum !== undefined
+        && item.maximum !== null && item.maximum !== undefined) {
+      return `${item.name}: ${item.minimum}-${item.maximum}`;
+    }
+    return `${item.name}: ${item.value_type}`;
+  }).join(", ");
+}
+
+function renderDeviceControlCatalog(catalog, liveState) {
+  const operations = catalog?.operations || [];
+  if (!operations.length) {
+    return '<span class="subtext">No planner-backed control operations are currently matched for this device.</span>';
+  }
+  const cards = operations.map((item) => {
+    const field = item.state_key ? liveState?.fields?.[item.state_key] : null;
+    const current = field ? liveStateValue(item.state_key, field.value) : "Not observed";
+    const reviewClass = item.reviewed_for_physical_execution ? "ready" : "closed";
+    const reviewLabel = item.reviewed_for_physical_execution ? "Reviewed physical profile" : "Plan only";
+    const executorLabel = item.executor_implemented
+      ? (item.executor_enabled ? "Executor available" : "Provider gate closed")
+      : "No executor";
+
+    return `<div class="control-capability-card">
+      <div class="control-capability-title"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.control_type)}</span></div>
+      <div class="safe-control-status-row">
+        <span class="control-badge ${reviewClass}">${escapeHtml(reviewLabel)}</span>
+        <span class="control-badge ${item.executor_implemented ? "ready" : "blocked"}">${escapeHtml(executorLabel)}</span>
+      </div>
+      <div class="control-capability-meta">
+        <span>${escapeHtml(item.operation)}</span>
+        <span>${escapeHtml(item.adapter_id)} · ${escapeHtml(item.protocol)}</span>
+        <span>Current: ${escapeHtml(current)}</span>
+        <span>${escapeHtml(controlParameterSummary(item.parameters))}</span>
+      </div>
+    </div>`;
+  }).join("");
+  return `<div class="control-catalog-summary">
+    <div class="control-catalog-heading"><strong>${operations.length} available control${operations.length === 1 ? "" : "s"}</strong><small>${catalog.reviewed_profile_count || 0} reviewed for physical execution</small></div>
+    <div class="control-catalog-grid">${cards}</div>
+    <p class="control-boundary">Capability matching and dry-run planning do not grant write authority. Physical execution still requires a reviewed safe-control profile.</p>
+  </div>`;
+}
+
+function controlCatalogOptions(catalog) {
+  return (catalog?.operations || []).map((item) =>
+    `<option value="${escapeHtml(item.operation)}">${escapeHtml(item.label)} · ${escapeHtml(item.adapter_id)}</option>`
+  ).join("");
+}
+
+
+function syncDryRunPlannerInputs() {
+  const operation = $("planOperation")?.value || "";
+  const level = $("planLevel");
+  const power = $("planPower");
+  if (level) level.disabled = !["media.set_volume", "light.set_brightness"].includes(operation);
+  if (power) power.disabled = operation !== "power.set";
 }
 
 function renderSafeControlPlan(payload) {
@@ -382,6 +447,8 @@ async function refreshDeviceLiveState(deviceId) {
   if (state.selected?.id === deviceId) {
     const output = $("normalizedLiveStateOutput");
     if (output) output.innerHTML = renderNormalizedLiveState(payload);
+    const catalogOutput = $("controlCatalogOutput");
+    if (catalogOutput) catalogOutput.innerHTML = renderDeviceControlCatalog(state.controlCatalog, payload);
   }
   return payload;
 }
@@ -571,21 +638,24 @@ async function showDevice(id) {
   let policy = null;
   let kasaCredentialStatus = null;
   let controlProfiles = [];
+  let controlCatalog = null;
   let normalizedLiveState = state.liveState[id] || null;
   try {
-    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse, liveStateResponse, controlProfilesResponse] = await Promise.all([
+    const [historyResponse, contractResponse, policyResponse, kasaCredentialResponse, liveStateResponse, controlProfilesResponse, controlCatalogResponse] = await Promise.all([
       fetch(`/devices/${encodeURIComponent(id)}/observations?limit=12`),
       fetch(`/devices/${encodeURIComponent(id)}/capability-contract`),
       fetch("/control-policy"),
       fetch("/kasa-credential-status"),
       fetch(`/devices/${encodeURIComponent(id)}/live-state`),
       fetch("/control-session-profiles"),
+      fetch(`/devices/${encodeURIComponent(id)}/control-catalog`),
     ]);
     if (historyResponse.ok) history = await historyResponse.json();
     if (contractResponse.ok) contract = await contractResponse.json();
     if (policyResponse.ok) policy = await policyResponse.json();
     if (kasaCredentialResponse.ok) kasaCredentialStatus = await kasaCredentialResponse.json();
     if (controlProfilesResponse.ok) controlProfiles = await controlProfilesResponse.json();
+    if (controlCatalogResponse.ok) controlCatalog = await controlCatalogResponse.json();
     if (liveStateResponse.ok) {
       normalizedLiveState = await liveStateResponse.json();
       state.liveState[id] = normalizedLiveState;
@@ -619,7 +689,10 @@ async function showDevice(id) {
       ? `Configured via ${kasaCredentialStatus.source}`
       : "Credentials not configured";
   const safeProfile = controlProfiles.find((profile) => profile.device_id === id) || null;
+  const plannerOperations = controlCatalog?.operations || [];
+  const plannerOptions = controlCatalogOptions(controlCatalog);
   stopOperatorLeaseCountdown();
+  state.controlCatalog = controlCatalog;
   state.safeControlProfile = safeProfile;
   state.safeControlPlan = null;
   state.operatorControlReadiness = null;
@@ -639,15 +712,19 @@ async function showDevice(id) {
     <div class="detail-card"><label>Matched adapters</label><div>${lines(adapters)}</div></div>
     <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Normalized live state</label><div id="normalizedLiveStateOutput">${renderNormalizedLiveState(normalizedLiveState)}</div></div>
+    <div class="detail-card detail-wide control-catalog-card"><label>Available controls</label><div id="controlCatalogOutput">${renderDeviceControlCatalog(controlCatalog, normalizedLiveState)}</div></div>
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
     <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
-    <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation">${hasUpnpAv ? '<option value="media.set_volume">Set volume</option><option value="media.play">Play</option><option value="media.pause">Pause</option><option value="media.stop">Stop</option>' : ''}${hasKasa ? '<option value="power.set">Set power</option>' : ''}${(device.capabilities || []).includes("kasa.dimmer") ? '<option value="light.set_brightness">Set brightness</option>' : ''}</select> <input id="planLevel" type="number" min="0" max="100" value="50" aria-label="Level"> <select id="planPower" aria-label="Power"><option value="true">On</option><option value="false">Off</option></select> <button id="planCommandButton" class="secondary" ${(hasUpnpAv || hasKasa) ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">No command planned</pre></div></div>
+    <div class="detail-card detail-wide"><label>Command planner (dry-run only)</label><div><select id="planOperation">${plannerOptions}</select> <input id="planLevel" type="number" min="0" max="100" value="50" aria-label="Level"> <select id="planPower" aria-label="Power"><option value="true">On</option><option value="false">Off</option></select> <button id="planCommandButton" class="secondary" ${plannerOperations.length ? "" : "disabled"}>Plan command</button><pre id="commandPlanOutput">${plannerOperations.length ? "No command planned" : "No planner-backed control operations matched"}</pre></div></div>
     <div class="detail-card detail-wide safe-control-card"><label>Safe control</label><div>${safeControlSummary}<p class="control-boundary">Physical execution requires a paired operator session, a fresh reviewed plan, server-side one-time confirmation, and prior root arming of the exact profile. Control credentials and internal grants never enter the browser.</p></div></div>
     <div class="detail-card detail-wide"><label>Discovery capabilities</label><div>${lines(device.capabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Services</label><div>${lines(services)}</div></div>
     <div class="detail-card detail-wide"><label>Recent evidence</label><pre>${escapeHtml(JSON.stringify(history.slice(0, 6), null, 2))}</pre></div>
   </div>`;
+  syncDryRunPlannerInputs();
+  const planOperationSelect = $("planOperation");
+  if (planOperationSelect) planOperationSelect.addEventListener("change", syncDryRunPlannerInputs);
   const probeButton = $("probeAdaptersButton");
   if (probeButton) {
     probeButton.addEventListener("click", async () => {
@@ -802,7 +879,7 @@ async function showDevice(id) {
     });
   }
   const planButton = $("planCommandButton");
-  if (planButton && (hasUpnpAv || hasKasa)) {
+  if (planButton && plannerOperations.length) {
     planButton.addEventListener("click", async () => {
       const operation = $("planOperation").value;
       let parameters = {};

@@ -158,3 +158,22 @@ def _plan_kasa(operation: str, parameters: dict[str, Any]) -> dict[str, Any]:
             "arguments": {"brightness": parameters["brightness"]},
         }
     raise ValueError(f"Unsupported Kasa operation: {operation}")
+
+
+def device_command_operation_catalog(device: DeviceRecord) -> list[dict[str, object]]:
+    """Describe planner-backed operations matched by the device's capabilities."""
+    capabilities = {value.lower() for value in device.capabilities}
+    rows: list[dict[str, object]] = []
+    for spec in _COMMAND_PLANNERS.values():
+        if spec.mutating:
+            continue
+        for operation in spec.operations:
+            if operation.required_capabilities <= capabilities:
+                rows.append({
+                    "operation": operation.operation,
+                    "adapter_id": spec.adapter_id,
+                    "protocol": spec.protocol,
+                    "required_capabilities": sorted(operation.required_capabilities),
+                    "planner_mutating": spec.mutating,
+                })
+    return sorted(rows, key=lambda item: (str(item["adapter_id"]), str(item["operation"])))

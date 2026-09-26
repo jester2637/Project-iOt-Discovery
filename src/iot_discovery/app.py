@@ -40,6 +40,7 @@ from .control_execution import (
     execute_control_command,
 )
 from .commands import plan_device_command
+from .control_catalog import build_device_control_catalog
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
     build_safe_control_session, safe_control_profile, safe_control_profile_catalog, state_command,
@@ -683,6 +684,14 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
             provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
         )
         return provider_read.state.model_dump(mode="json")
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.get("/devices/{device_id}/control-catalog")
+async def device_control_catalog(device_id: str) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id == device_id:
+            return build_device_control_catalog(item).model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
 

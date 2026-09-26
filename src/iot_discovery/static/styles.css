@@ -163,6 +163,17 @@ pre { margin: 0; font: .68rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas
 .live-state-field span { display: block; color: var(--muted); font-size: .61rem; text-transform: uppercase; letter-spacing: .07em; }
 .live-state-field strong { display: block; margin-top: 3px; color: var(--text); font-size: .8rem; font-weight: 720; }
 .live-state-field small { display: block; margin-top: 3px; color: var(--muted); font-size: .61rem; }
+.control-catalog-card { border-color: rgba(120,167,255,.22); background: linear-gradient(145deg, rgba(120,167,255,.045), rgba(255,255,255,.02)); }
+.control-catalog-summary { display: grid; gap: 9px; }
+.control-catalog-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 7px; }
+.control-catalog-heading strong { color: var(--text); font-size: .82rem; }
+.control-catalog-heading small { color: var(--muted); font-size: .64rem; }
+.control-catalog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.control-capability-card { padding: 10px; border: 1px solid rgba(255,255,255,.065); border-radius: 9px; background: rgba(255,255,255,.018); }
+.control-capability-title { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.control-capability-title strong { color: var(--text); font-size: .78rem; }
+.control-capability-title span { color: #8caeff; font-size: .59rem; text-transform: uppercase; letter-spacing: .06em; }
+.control-capability-meta { display: grid; gap: 2px; margin-top: 6px; color: var(--muted); font-size: .62rem; }
 .safe-control-card { border-color: rgba(73,214,198,.24); background: linear-gradient(145deg, rgba(73,214,198,.055), rgba(255,255,255,.02)); }
 .safe-control-intro { display: grid; gap: 6px; }
 .safe-control-intro > strong { color: var(--text); font-size: .84rem; }
@@ -222,6 +233,7 @@ footer a { color: #8caeff; text-decoration: none; }
   .detail-grid { grid-template-columns: 1fr; }
   .kasa-state-grid { grid-template-columns: 1fr; }
   .live-state-grid { grid-template-columns: 1fr; }
+  .control-catalog-grid { grid-template-columns: 1fr; }
   .safe-control-grid { grid-template-columns: 1fr; }
   .operator-pairing-form { grid-template-columns: 1fr; }
   footer { padding-left: 18px; padding-right: 18px; }
