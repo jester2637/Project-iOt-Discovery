@@ -50,8 +50,10 @@ from .operator_sessions import (
     OperatorSessionError, OperatorSessionManager, current_operator_session_policy,
 )
 from .operator_control import (
+    OPERATOR_CONFIRMATION_HEADER, OperatorControlConfirmationStore,
     broker_control_authorization, current_operator_control_policy,
-    evaluate_operator_control_authorization,
+    evaluate_operator_control_authorization, operator_confirmation_ttl_seconds,
+    safe_control_session_fingerprint,
 )
 from .events import EventBroker
 from .identity_links import find_identity_candidates
@@ -76,6 +78,7 @@ events = EventBroker()
 live_state = LiveStateStore(STORE)
 control_grants = ControlGrantStore()
 operator_sessions = OperatorSessionManager()
+operator_confirmations = OperatorControlConfirmationStore()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 
@@ -543,12 +546,15 @@ async def security_policy() -> dict[str, object]:
         "operator_session_ttl_seconds": operator_policy.ttl_seconds,
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
         "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
-        "dashboard_mutating_control_exposed": False,
+        "dashboard_mutating_control_exposed": current_operator_control_policy().enabled,
+        "dashboard_operator_control_ui_present": True,
         "operator_control_broker_present": True,
         "operator_control_broker_enabled": current_operator_control_policy().enabled,
         "operator_control_requires_session_csrf": True,
         "operator_control_requires_explicit_profile_scope": True,
         "operator_control_grants_exposed_to_browser": False,
+        "operator_control_confirmation_required": True,
+        "operator_control_confirmation_ttl_seconds": operator_confirmation_ttl_seconds(),
     }
 
 
@@ -713,10 +719,11 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
 
 
 
-def _require_operator_control_session(request: Request, csrf_token: str | None) -> None:
+def _require_operator_control_session(request: Request, csrf_token: str | None) -> str:
     client_host = request.client.host if request.client else None
+    cookie_value = request.cookies.get(OPERATOR_COOKIE_NAME)
     status = operator_sessions.verify(
-        request.cookies.get(OPERATOR_COOKIE_NAME),
+        cookie_value,
         scheme=request.url.scheme,
         client_host=client_host,
         user_agent=request.headers.get("user-agent"),
@@ -725,6 +732,9 @@ def _require_operator_control_session(request: Request, csrf_token: str | None) 
     )
     if not status.authenticated:
         raise HTTPException(status_code=403, detail=status.reason)
+    if not cookie_value:
+        raise HTTPException(status_code=403, detail="Operator session cookie is missing.")
+    return cookie_value
 
 
 async def _fresh_safe_control_state(target: DeviceRecord, provider_id: str):
@@ -743,6 +753,43 @@ async def _fresh_safe_control_state(target: DeviceRecord, provider_id: str):
         provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
     )
     return provider_read, snapshot
+
+
+async def _build_operator_safe_session(profile_id: str):
+    broker_decision = evaluate_operator_control_authorization(profile_id)
+    if not broker_decision.profile_registered:
+        raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")
+    if not broker_decision.allowed:
+        raise HTTPException(status_code=403, detail="; ".join(broker_decision.reasons))
+
+    profile = safe_control_profile(profile_id)
+    target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Safe-control profile device not found")
+
+    provider_id = profile.state_provider_id or profile.adapter_id
+    _provider_read, fresh_live = await _fresh_safe_control_state(target, provider_id)
+    readiness = assess_control_readiness(
+        target, profile.operation, profile.target_parameters, fresh_live,
+        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
+    )
+    try:
+        session = build_safe_control_session(profile, target, readiness, fresh_live)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not readiness.activation_ready:
+        raise HTTPException(
+            status_code=409,
+            detail="Safe-control activation is not ready: " + "; ".join(readiness.blockers),
+        )
+    control_policy = current_control_policy()
+    missing_recovery = set(session.allowed_operations).difference(control_policy.allowed_operations)
+    if missing_recovery:
+        raise HTTPException(
+            status_code=403,
+            detail="Recovery operations are not explicitly enabled: " + ", ".join(sorted(missing_recovery)),
+        )
+    return profile, target, session, readiness
 
 
 async def _execute_operator_intent(profile, target, operation: str, parameters: dict[str, Any]):
@@ -785,48 +832,60 @@ async def _recover_operator_session(profile, target, session) -> tuple[bool, lis
     return not errors, errors
 
 
-@app.post("/operator/control-session-profiles/{profile_id}/execute")
-async def operator_execute_safe_control(
+@app.post("/operator/control-session-profiles/{profile_id}/prepare")
+async def operator_prepare_safe_control(
     profile_id: str,
     request: Request,
     response: Response,
     csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
-    _require_operator_control_session(request, csrf_token)
+    operator_cookie = _require_operator_control_session(request, csrf_token)
+    profile, target, session, readiness = await _build_operator_safe_session(profile_id)
+    issued = operator_confirmations.issue(profile_id, operator_cookie, session)
+    return {
+        "profile_id": profile.profile_id,
+        "prepared": True,
+        "confirmation": issued["confirmation"],
+        "confirmation_header": OPERATOR_CONFIRMATION_HEADER,
+        "expires_at": issued["expires_at"],
+        "single_use": True,
+        "device_id": target.id,
+        "device_name": target.display_name,
+        "operation": session.operation,
+        "target_parameters": session.target_parameters,
+        "baseline_parameters": session.baseline_parameters,
+        "baseline_state": session.baseline_state,
+        "recovery_commands": [item.model_dump(mode="json") for item in session.recovery_commands],
+        "state_key": session.state_key,
+        "baseline_value": session.baseline_value,
+        "target_value": session.target_value,
+        "activation_ready": readiness.activation_ready,
+    }
 
-    broker_decision = evaluate_operator_control_authorization(profile_id)
-    if not broker_decision.profile_registered:
-        raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")
-    if not broker_decision.allowed:
-        raise HTTPException(status_code=403, detail="; ".join(broker_decision.reasons))
 
-    profile = safe_control_profile(profile_id)
-    target = next((item for item in await registry.list_devices() if item.id == profile.device_id), None)
-    if target is None:
-        raise HTTPException(status_code=404, detail="Safe-control profile device not found")
-
-    provider_id = profile.state_provider_id or profile.adapter_id
-    _provider_read, fresh_live = await _fresh_safe_control_state(target, provider_id)
-    readiness = assess_control_readiness(
-        target, profile.operation, profile.target_parameters, fresh_live,
-        expected_ip=profile.expected_ip, expected_mac=profile.expected_mac,
-    )
+@app.post("/operator/control-session-profiles/{profile_id}/execute")
+async def operator_execute_safe_control(
+    profile_id: str,
+    request: Request,
+    response: Response,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+    confirmation: str | None = Header(default=None, alias=OPERATOR_CONFIRMATION_HEADER),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    operator_cookie = _require_operator_control_session(request, csrf_token)
     try:
-        session = build_safe_control_session(profile, target, readiness, fresh_live)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if not readiness.activation_ready:
+        expected_fingerprint = operator_confirmations.consume(
+            confirmation, profile_id, operator_cookie,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    profile, target, session, _readiness = await _build_operator_safe_session(profile_id)
+    if safe_control_session_fingerprint(session) != expected_fingerprint:
         raise HTTPException(
             status_code=409,
-            detail="Safe-control activation is not ready: " + "; ".join(readiness.blockers),
-        )
-    control_policy = current_control_policy()
-    missing_recovery = set(session.allowed_operations).difference(control_policy.allowed_operations)
-    if missing_recovery:
-        raise HTTPException(
-            status_code=403,
-            detail="Recovery operations are not explicitly enabled: " + ", ".join(sorted(missing_recovery)),
+            detail="Prepared safe-control state changed before execution; prepare the action again.",
         )
 
     try:

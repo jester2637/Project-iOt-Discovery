@@ -123,7 +123,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 294 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 298 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -219,13 +219,15 @@ The installer requires the managed `tls.conf` plus readable local certificate ma
 
 ### Operator safe-control broker
 
-The server now contains a deliberately narrow operator control broker at `POST /operator/control-session-profiles/{profile_id}/execute`. It is **disabled by default** with `IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=0` and requires an explicit `IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES` allowlist before it can authorize any registered safe-control profile. No appliance installer enables this broker at this milestone.
+The server contains a deliberately narrow operator control broker for registered safe-control profiles. It is **disabled by default** with `IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=0` and requires an explicit `IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES` allowlist. No appliance installer enables this broker at this milestone, so installing TLS and enabling operator sessions alone cannot make a device writable.
 
-A broker request must come from a valid HTTPS-backed operator session and include the session CSRF value. The server then requires the existing root-controlled control credential to be configured, the global control gate to be enabled, and the profile device, adapter, target operation, and all recovery operations to be present in the existing explicit control scopes. The provider write gate and normal executor authorization remain in force. The browser never receives the control credential or the internal single-use grant.
+The dashboard uses a two-step broker handshake. `POST /operator/control-session-profiles/{profile_id}/prepare` requires a valid HTTPS-backed operator session plus its CSRF value, then rechecks the broker allowlist, root-controlled control credential, global control gate, exact device/adapter/operation scopes, provider write gate, fresh device identity/state, and every recovery operation. If all boundaries are clean, the server issues a random short-lived single-use operator confirmation (30 seconds by default, bounded to 10-120 seconds with `IOT_DISCOVERY_OPERATOR_CONFIRMATION_TTL`). The confirmation is bound to the current operator session, profile, target, captured baseline, recovery sequence, and identity evidence. It is not a control grant.
 
-Immediately before execution, the broker forces a fresh read through the profile-bound state provider, rebuilds the safe-control session from that fresh baseline, and refuses stale, mismatched, no-op, or non-recoverable sessions. The broker issues and consumes an intent-bound grant entirely inside the server. If execution or post-write verification becomes ambiguous, it attempts every captured recovery command with a new single-use grant for each step and verifies the original baseline before returning an error. Operator broker execution is not exposed through MCP, and the dashboard does not call the broker yet.
+`POST /operator/control-session-profiles/{profile_id}/execute` requires the same operator session and CSRF value plus `X-IOT-Operator-Confirmation`. The confirmation is consumed on the first execution attempt. Before any provider write, the server forces another fresh provider read and rebuilds the safe-control session; if the prepared fingerprint no longer matches the current baseline or profile state, execution stops and the consumed confirmation cannot be replayed. Only after that check does the server issue and consume the existing intent-bound control grant entirely inside the service. Neither the long-lived control credential nor the internal grant is ever returned to JavaScript.
 
-`GET /security-policy` reports whether the broker code is present and enabled, whether session+CSRF and explicit profile scoping are required, and that broker grants are never exposed to the browser.
+The dashboard physical-control flow is deliberately `plan -> prepare -> human confirmation -> execute`. The confirmation dialog shows the captured current value, target, and recovery sequence and explicitly states that a successful action remains at the requested target. Recovery commands are attempted only if execution or post-write verification becomes ambiguous or fails, and the original baseline is verified before the broker reports a recovered error. Operator broker execution remains absent from MCP.
+
+`GET /security-policy` reports broker presence/enablement, dashboard operator-control UI presence, confirmation requirement/TTL, explicit profile scoping, session+CSRF requirements, and that control grants are not exposed to the browser. `dashboard_mutating_control_exposed` is true only when the operator broker itself has been explicitly enabled; all underlying root-controlled write gates and exact scopes are still independently required.
 
 ### Intent-bound control grants
 

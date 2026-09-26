@@ -14,7 +14,7 @@ def test_dashboard_includes_operator_pairing_surface():
     assert "Pairing never exposes the appliance control credential" in page.text
 
 
-def test_operator_browser_module_uses_only_operator_session_endpoints():
+def test_operator_browser_module_uses_session_and_operator_broker_endpoints():
     with TestClient(app) as client:
         script = client.get("/static/operator.js")
     assert script.status_code == 200
@@ -24,13 +24,17 @@ def test_operator_browser_module_uses_only_operator_session_endpoints():
     assert 'fetch("/operator/logout"' in script.text
     assert 'location.protocol === "https:"' in script.text
     assert 'sessionStorage.setItem(operatorCsrfKey' in script.text
+    assert '/operator/control-session-profiles/' in script.text
+    assert 'prepareOperatorSafeControl' in script.text
+    assert 'executePreparedOperatorSafeControl' in script.text
+    assert 'X-IOT-Operator-Confirmation' in script.text
 
-def test_operator_browser_module_does_not_expose_control_authority():
+def test_operator_browser_module_does_not_expose_raw_control_authority():
     with TestClient(app) as client:
         script = client.get("/static/operator.js")
     forbidden = (
         "/control-grant",
-        "/execute",
+        "/devices/",
         "X-Control-Grant",
         "Authorization",
         "control_token",
@@ -43,3 +47,15 @@ def test_operator_browser_module_does_not_expose_control_authority():
     assert 'sessionStorage.removeItem(operatorCsrfKey' in script.text
     assert 'body: JSON.stringify({token})' in script.text
     assert "sessionStorage.setItem(operatorCsrfKey, token" not in script.text
+
+
+def test_dashboard_requires_plan_prepare_and_human_confirmation_for_operator_control():
+    with TestClient(app) as client:
+        script = client.get("/static/app.js").text
+    assert 'id="executeSafeControlButton"' in script
+    assert 'operator.prepareSafeControl' in script
+    assert 'window.confirm(operatorConfirmationMessage(prepared))' in script
+    assert 'operator.executeSafeControl' in script
+    assert 'Successful actions remain at the requested target.' in script
+    assert '/control-grant' not in script
+    assert 'X-Control-Grant' not in script
