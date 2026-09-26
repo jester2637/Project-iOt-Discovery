@@ -237,3 +237,19 @@ def test_enable_operator_mode_writes_exact_profile_scope(monkeypatch, tmp_path):
     assert "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED=1" in text
     assert manifest["operator_control"] == {"enabled": True, "profile_id": profile_id}
     assert seen == {"profile_id": profile_id, "operator_control": True}
+
+
+def test_external_operator_control_dropin_blocks_operator_arming(monkeypatch, tmp_path):
+    unit = tmp_path / "iot-discovery.service"
+    unit.write_text("[Service]\n")
+    dropins = tmp_path / "dropins"
+    dropins.mkdir()
+    other = dropins / "external-control.conf"
+    other.write_text(
+        "[Service]\nEnvironment=IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES=office-power-roundtrip\n"
+    )
+    monkeypatch.setattr(canary, "UNIT_FILE", unit)
+    monkeypatch.setattr(canary, "DROPIN_DIR", dropins)
+    monkeypatch.setattr(canary, "DROPIN_FILE", dropins / "safe-control-canary.conf")
+    with pytest.raises(RuntimeError, match="External operator-control configuration"):
+        canary._validate_no_external_operator_control_config()

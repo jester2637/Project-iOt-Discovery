@@ -15,6 +15,7 @@ import time
 from urllib import error, request
 
 SERVICE = "iot-discovery.service"
+UNIT_FILE = Path(f"/etc/systemd/system/{SERVICE}")
 HTTP_BASE_URL = "http://127.0.0.1:8080"
 HTTPS_BASE_URL = "https://127.0.0.1:8080"
 TLS_CA_CERT = Path(__file__).resolve().parents[1] / "data" / "tls" / "local-ca.crt"
@@ -156,6 +157,25 @@ def _validate_no_conflicting_artifacts() -> None:
         raise RuntimeError("Legacy Office canary artifacts must be removed before generic arming.")
 
 
+def _validate_no_external_operator_control_config() -> None:
+    names = (
+        "IOT_DISCOVERY_OPERATOR_CONTROL_ENABLED",
+        "IOT_DISCOVERY_OPERATOR_CONTROL_PROFILES",
+    )
+    candidates = [UNIT_FILE]
+    if DROPIN_DIR.exists():
+        candidates.extend(sorted(DROPIN_DIR.glob("*.conf")))
+    for path in candidates:
+        if path == DROPIN_FILE or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError(f"Could not inspect operator-control config: {path}") from exc
+        if any(name in text for name in names):
+            raise RuntimeError(f"External operator-control configuration must be removed before arming: {path}")
+
+
 def _validate_closed_policy() -> None:
     policy = _api("/control-policy")
     if policy.get("enabled"):
@@ -281,6 +301,8 @@ def _validate_post_activation(profile_id: str, expected_session: dict, *, operat
     executor = _executor(session["adapter_id"])
     if executor.get("enabled") is not True:
         raise RuntimeError("Control executor provider gate did not become enabled.")
+    if operator_control:
+        _validate_no_external_operator_control_config()
     security = _api("/security-policy")
     if bool(security.get("operator_control_broker_enabled")) is not operator_control:
         raise RuntimeError("Operator control broker state does not match requested arming mode.")
@@ -311,6 +333,8 @@ def enable(profile_id: str, *, operator_control: bool = False) -> None:
     _run("systemctl", "is-active", "--quiet", SERVICE)
     _validate_closed_policy()
     _validate_no_conflicting_artifacts()
+    if operator_control:
+        _validate_no_external_operator_control_config()
     plan = _profile_plan(profile_id)
     session = _validate_pre_activation(plan)
     executor = _executor(session["adapter_id"])
