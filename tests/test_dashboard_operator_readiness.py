@@ -63,7 +63,7 @@ def test_dashboard_combines_readiness_with_confirmed_operator_execution():
     for value in ("/control-grant", "X-Control-Grant", 'headers: {"Authorization"', "control_token"):
         assert value not in app_script
         assert value not in operator_script
-    assert "/devices/" not in operator_script
+    assert "/devices/${encodeURIComponent(deviceId)}/execute" not in operator_script
 
 
 def test_operator_readiness_reports_short_lease_prepare_window_closed(monkeypatch):

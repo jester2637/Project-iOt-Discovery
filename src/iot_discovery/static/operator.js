@@ -203,12 +203,17 @@ async function logoutOperator() {
   }
 }
 
-function requireOperatorControlContext() {
-  if (!operatorSecureContext()) throw new Error("HTTPS is required for operator control.");
-  if (operatorUi.session?.authenticated !== true) throw new Error("Pair an operator session before control.");
-  if (operatorUi.policy?.operator_control_broker_enabled !== true) throw new Error("Operator control broker is closed on the appliance.");
+function requireOperatorSessionContext() {
+  if (!operatorSecureContext()) throw new Error("HTTPS is required for operator actions.");
+  if (operatorUi.session?.authenticated !== true) throw new Error("Pair an operator session first.");
   const csrf = storedOperatorCsrf();
   if (!csrf) throw new Error("This tab no longer has the operator CSRF value; pair again.");
+  return csrf;
+}
+
+function requireOperatorControlContext() {
+  const csrf = requireOperatorSessionContext();
+  if (operatorUi.policy?.operator_control_broker_enabled !== true) throw new Error("Operator control broker is closed on the appliance.");
   return csrf;
 }
 
@@ -238,11 +243,28 @@ async function executePreparedOperatorSafeControl(profileId, confirmation) {
   return operatorControlRequest(profileId, "execute", confirmation);
 }
 
+async function setOperatorDeviceArea(deviceId, area) {
+  const csrf = requireOperatorSessionContext();
+  const response = await fetch(`/operator/devices/${encodeURIComponent(deviceId)}/area`, {
+    method: "PUT",
+    headers: {"Content-Type": "application/json", "X-IOT-Operator-CSRF": csrf},
+    body: JSON.stringify({area: String(area || "").trim() || null}),
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 403) await refreshOperatorStatus();
+    throw new Error(payload.detail || "Area update failed.");
+  }
+  return payload;
+}
+
 window.iotOperator = Object.freeze({
   getStatus: operatorSnapshot,
   refreshStatus: refreshOperatorStatus,
   prepareSafeControl: prepareOperatorSafeControl,
   executeSafeControl: executePreparedOperatorSafeControl,
+  setDeviceArea: setOperatorDeviceArea,
 });
 
 op("operatorButton")?.addEventListener("click", openOperatorDialog);

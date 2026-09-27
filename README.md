@@ -62,11 +62,13 @@ Key endpoints include:
 - `GET /devices/{device_id}/capability-contract`
 - `GET /devices/{device_id}/control-catalog` (read-only planner-backed logical controls)
 - `GET /control-inventory` (fleet-wide logical/reviewed control summary)
+- `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
 - `GET /live-state` and `GET /devices/{device_id}/live-state` (normalized cached state)
 - `GET /devices/{device_id}/providers/{provider_id}/state` (provider-neutral read-only state query)
 - `POST /devices/{device_id}/command-plan` (dry-run only)
+- `PUT /operator/devices/{device_id}/area` (paired operator session + CSRF; registry metadata only)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -95,6 +97,7 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `get_device_capability_contract`
 - `get_device_control_catalog`
 - `control_inventory`
+- `areas`
 - `plan_command`
 - `control_readiness`
 - `control_session_profiles`
@@ -130,7 +133,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 331 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 341 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -157,6 +160,12 @@ The dashboard uses this catalog to render the device's available logical control
 `GET /control-inventory` and MCP `control_inventory` aggregate the per-device catalog into a read-only fleet view: total known devices, devices with planner-backed logical controls, reviewed safe-control devices, operation counts, domain counts, and the logical/reviewed operations for each matched device. The dashboard uses the same inventory for Logical controls and Reviewed control metrics and filters. Inventory membership never grants execution authority.
 
 The dashboard also renders a read-only Control Center overview directly from inventory domain counts. Domain cards filter the device registry without network mutation, while device rows show matched control domains, reviewed-profile status, and normalized live-state summaries when available. New control domains appear automatically when future planner-backed capabilities enter the inventory.
+
+### Device areas / rooms
+
+Device overrides now include an optional user-owned `area` field for room/zone organization. SQLite schema v5 adds the column through an in-place migration, so existing device identities and prior override fields are preserved. Rediscovery never overwrites an assigned area because overrides are re-applied after source classification. `GET /areas` and MCP `areas` provide a read-only inventory with assigned/unassigned counts plus logical/reviewed-control counts per area.
+
+The dashboard renders dynamic Area cards, area filters, row badges, and an area editor in device detail. Area assignment is registry metadata only: `PUT /operator/devices/{device_id}/area` requires an HTTPS-backed paired operator session and tab-scoped CSRF but does not require or enable the physical-control broker, root control lease, provider write gate, control credential, or control grant. The broader admin override endpoint remains admin-Bearer protected, and omitting `area` from that request preserves any existing assignment.
 
 ### Discovery source registry
 

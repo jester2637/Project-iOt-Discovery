@@ -12,6 +12,7 @@ const state = {
   operatorControlReadiness: null,
   controlCatalog: null,
   controlInventory: null,
+  areaInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
 };
@@ -365,9 +366,24 @@ function operatorConfirmationMessage(prepared) {
   ].join("\n");
 }
 
+function updateAreaEditState() {
+  const input = $("deviceAreaInput");
+  const button = $("saveDeviceAreaButton");
+  const hint = $("deviceAreaHint");
+  if (!input || !button) return;
+  const status = currentOperatorStatus();
+  const ready = status?.session?.authenticated === true && status?.csrf_present === true;
+  input.disabled = !ready;
+  button.disabled = !ready;
+  if (hint) hint.textContent = ready
+    ? "Area changes update local registry metadata only."
+    : "Pair an operator session to assign or clear this area.";
+}
+
 window.addEventListener("iot-operator-status", (event) => {
   state.operatorStatus = event.detail || null;
   updateSafeControlActionState();
+  updateAreaEditState();
 });
 
 function renderOperatorControlReadiness(payload, operatorStatus, plan, message = "") {
@@ -505,6 +521,43 @@ function renderControlCenter() {
   });
 }
 
+function renderAreas() {
+  const root = $("areaCards");
+  if (!root) return;
+  const inventory = state.areaInventory;
+  if (!inventory) {
+    root.innerHTML = '<span class="subtext">Area inventory unavailable.</span>';
+    return;
+  }
+  const cards = (inventory.areas || []).map((area) => {
+    const filter = `area:${area.name}`;
+    const active = state.filter === filter ? " active" : "";
+    return `<button type="button" class="area-card${active}" data-area-name="${escapeHtml(area.name)}">
+      <span>${escapeHtml(area.name)}</span><strong>${area.device_count || 0}</strong>
+      <small>${area.devices_with_logical_controls || 0} logical · ${area.devices_with_reviewed_control || 0} reviewed</small>
+    </button>`;
+  });
+  const unassignedActive = state.filter === "area_unassigned" ? " active" : "";
+  cards.push(`<button type="button" class="area-card unassigned${unassignedActive}" data-area-unassigned="true">
+    <span>Unassigned</span><strong>${inventory.unassigned_devices || 0}</strong><small>devices</small>
+  </button>`);
+  root.innerHTML = cards.join("");
+  root.querySelectorAll("[data-area-name]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = `area:${button.dataset.areaName}`;
+      document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
+      renderControlCenter(); renderAreas(); renderDevices();
+    });
+  });
+  root.querySelectorAll("[data-area-unassigned]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = "area_unassigned";
+      document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
+      renderControlCenter(); renderAreas(); renderDevices();
+    });
+  });
+}
+
 function matchesFilter(device) {
   const category = device.category || "unknown";
   if (state.filter === "lan") return (device.ip_addresses || []).length > 0;
@@ -517,6 +570,8 @@ function matchesFilter(device) {
     const domain = state.filter.split(":", 2)[1];
     return (controlInventoryDevice(device.id)?.domains || []).includes(domain);
   }
+  if (state.filter.startsWith("area:")) return String(device.area || "") === state.filter.slice(5);
+  if (state.filter === "area_unassigned") return !String(device.area || "").trim();
   return true;
 }
 
@@ -546,6 +601,7 @@ function deviceRow(device) {
   const controlItem = controlInventoryDevice(device.id);
   const controlBadges = (controlItem?.domains || []).map((domain) => `<span class="chip control-domain-chip">${escapeHtml(categoryLabel(domain))}</span>`);
   if ((controlItem?.reviewed_operations || []).length) controlBadges.push('<span class="chip reviewed-control-chip">Reviewed</span>');
+  if (device.area) controlBadges.unshift(`<span class="chip area-chip">${escapeHtml(device.area)}</span>`);
   const currentControlState = controlStateSummary(device.id);
   const recency = recencyState(device);
   return `<tr data-id="${escapeHtml(device.id)}">
@@ -568,18 +624,22 @@ function renderStats(stats) {
   $("observationCount").textContent = stats.observations ?? 0;
   $("logicalControlCount").textContent = state.controlInventory?.devices_with_logical_controls ?? 0;
   $("reviewedControlCount").textContent = state.controlInventory?.devices_with_reviewed_control ?? 0;
+  $("areaCount").textContent = state.areaInventory?.area_count ?? 0;
+  $("unassignedAreaCount").textContent = state.areaInventory?.unassigned_devices ?? 0;
 }
 
 async function refresh() {
-  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
   if (liveStateRes.ok) cacheLiveState(await liveStateRes.json());
   state.controlInventory = inventoryRes.ok ? await inventoryRes.json() : null;
+  state.areaInventory = areasRes.ok ? await areasRes.json() : null;
   renderStats(await statsRes.json());
   renderControlCenter();
+  renderAreas();
   renderDevices();
 }
 
@@ -755,6 +815,8 @@ async function showDevice(id) {
       ? `Configured via ${kasaCredentialStatus.source}`
       : "Credentials not configured";
   const safeProfile = controlProfiles.find((profile) => profile.device_id === id) || null;
+  const areaNames = (state.areaInventory?.areas || []).map((item) => item.name);
+  const areaOptions = areaNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("");
   const plannerOperations = controlCatalog?.operations || [];
   const plannerOptions = controlCatalogOptions(controlCatalog);
   stopOperatorLeaseCountdown();
@@ -768,6 +830,7 @@ async function showDevice(id) {
   els.detail.innerHTML = `<div class="detail-grid">
     <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
     <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
+    <div class="detail-card area-detail-card"><label>Area</label><div><strong id="deviceAreaCurrent">${escapeHtml(device.area || "Unassigned")}</strong><div class="area-edit-row"><input id="deviceAreaInput" list="deviceAreaOptions" maxlength="80" value="${escapeHtml(device.area || "")}" placeholder="Room or zone"><datalist id="deviceAreaOptions">${areaOptions}</datalist><button id="saveDeviceAreaButton" class="secondary" type="button">Save area</button></div><small id="deviceAreaHint" class="subtext">Pair an operator session to assign or clear this area.</small></div></div>
     <div class="detail-card"><label>Observation recency</label><div>${escapeHtml(recency.label)} · Seen ${escapeHtml(recency.age)}</div></div>
     <div class="detail-card"><label>Model / Type</label><div>${escapeHtml([device.model, device.device_type].filter(Boolean).join(" · ") || "Unknown")}</div></div>
     <div class="detail-card"><label>IP addresses</label><div>${lines(device.ip_addresses)}</div></div>
@@ -791,6 +854,34 @@ async function showDevice(id) {
   syncDryRunPlannerInputs();
   const planOperationSelect = $("planOperation");
   if (planOperationSelect) planOperationSelect.addEventListener("change", syncDryRunPlannerInputs);
+  updateAreaEditState();
+  const saveAreaButton = $("saveDeviceAreaButton");
+  if (saveAreaButton) {
+    saveAreaButton.addEventListener("click", async () => {
+      const input = $("deviceAreaInput");
+      const hint = $("deviceAreaHint");
+      saveAreaButton.disabled = true;
+      saveAreaButton.textContent = "Saving...";
+      try {
+        const operator = window.iotOperator;
+        if (!operator?.setDeviceArea) throw new Error("Operator metadata module is not available.");
+        await operator.refreshStatus();
+        const result = await operator.setDeviceArea(id, input?.value || "");
+        const current = $("deviceAreaCurrent");
+        if (current) current.textContent = result.area || "Unassigned";
+        if (input) input.value = result.area || "";
+        const local = state.devices.find((item) => item.id === id);
+        if (local) local.area = result.area || null;
+        if (hint) hint.textContent = "Area saved to the local registry.";
+        await refresh();
+      } catch (error) {
+        if (hint) hint.textContent = String(error?.message || error);
+      } finally {
+        saveAreaButton.textContent = "Save area";
+        updateAreaEditState();
+      }
+    });
+  }
   const probeButton = $("probeAdaptersButton");
   if (probeButton) {
     probeButton.addEventListener("click", async () => {
@@ -985,6 +1076,7 @@ document.querySelectorAll(".filter").forEach((button) => {
     button.classList.add("active");
     state.filter = button.dataset.filter;
     renderControlCenter();
+    renderAreas();
     renderDevices();
   });
 });

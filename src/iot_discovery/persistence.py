@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class SQLiteStore:
@@ -86,6 +86,7 @@ class SQLiteStore:
                     name TEXT,
                     category TEXT,
                     device_type TEXT,
+                    area TEXT,
                     capabilities_json TEXT NOT NULL DEFAULT '[]',
                     note TEXT,
                     updated_at TEXT NOT NULL,
@@ -105,6 +106,11 @@ class SQLiteStore:
                     ON live_state_fields(source);
                 """
             )
+            override_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(device_overrides)").fetchall()
+            }
+            if "area" not in override_columns:
+                connection.execute("ALTER TABLE device_overrides ADD COLUMN area TEXT")
             connection.execute(
                 "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -325,6 +331,7 @@ class SQLiteStore:
         name: str | None = None,
         category: str | None = None,
         device_type: str | None = None,
+        area: str | None = None,
         capabilities: set[str] | None = None,
         note: str | None = None,
     ) -> None:
@@ -333,18 +340,19 @@ class SQLiteStore:
             connection.execute(
                 """
                 INSERT INTO device_overrides(
-                    device_id, name, category, device_type,
+                    device_id, name, category, device_type, area,
                     capabilities_json, note, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     name=excluded.name,
                     category=excluded.category,
                     device_type=excluded.device_type,
+                    area=excluded.area,
                     capabilities_json=excluded.capabilities_json,
                     note=excluded.note,
                     updated_at=excluded.updated_at
                 """,
-                (device_id, name, category, device_type,
+                (device_id, name, category, device_type, area,
                  json.dumps(sorted(capabilities or set())), note, updated_at),
             )
 
@@ -352,7 +360,7 @@ class SQLiteStore:
         with self._connect() as connection:
             row = connection.execute(
                 """
-                SELECT device_id, name, category, device_type,
+                SELECT device_id, name, category, device_type, area,
                        capabilities_json, note, updated_at
                 FROM device_overrides WHERE device_id = ?
                 """,
@@ -365,6 +373,7 @@ class SQLiteStore:
             "name": row["name"],
             "category": row["category"],
             "device_type": row["device_type"],
+            "area": row["area"],
             "capabilities": set(json.loads(row["capabilities_json"])),
             "note": row["note"],
             "updated_at": row["updated_at"],

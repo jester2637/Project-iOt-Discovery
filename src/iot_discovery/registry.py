@@ -11,6 +11,17 @@ from .persistence import SQLiteStore
 
 
 
+def _normalize_area(value: str | None) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if len(text) > 80:
+        raise ValueError("Area must be 80 characters or fewer.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        raise ValueError("Area contains unsupported control characters.")
+    return text
+
+
 def _apply_classification(device: DeviceRecord) -> DeviceRecord:
     if device.vendor and device.vendor.strip().isdigit():
         device.vendor = None
@@ -23,6 +34,7 @@ def _apply_classification(device: DeviceRecord) -> DeviceRecord:
 
 def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> DeviceRecord:
     device.metadata.pop("override", None)
+    device.area = None
     if not override:
         return device
     name = override.get("name")
@@ -36,6 +48,10 @@ def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> De
     device_type = override.get("device_type")
     if device_type:
         device.device_type = str(device_type)
+    area = _normalize_area(override.get("area"))
+    if area:
+        device.area = area
+        device.metadata.setdefault("override", {})["area"] = area
     capabilities = override.get("capabilities") or set()
     device.capabilities.update(str(value) for value in capabilities)
     note = override.get("note")
@@ -213,6 +229,7 @@ class DeviceRegistry:
         name: str | None = None,
         category: str | None = None,
         device_type: str | None = None,
+        area: str | None = None,
         capabilities: set[str] | None = None,
         note: str | None = None,
     ) -> DeviceRecord:
@@ -225,6 +242,7 @@ class DeviceRegistry:
                 "name": name,
                 "category": category,
                 "device_type": device_type,
+                "area": _normalize_area(area),
                 "capabilities": set(capabilities or set()),
                 "note": note,
             }
@@ -233,8 +251,32 @@ class DeviceRegistry:
             _apply_override(device, override)
             if self._store is not None:
                 self._store.save_device_override(
-                    device_id, name=name, category=category, device_type=device_type,
+                    device_id, name=name, category=category, device_type=device_type, area=override["area"],
                     capabilities=set(capabilities or set()), note=note,
+                )
+            return device.model_copy(deep=True)
+
+    async def set_area(self, device_id: str, area: str | None) -> DeviceRecord:
+        async with self._lock:
+            device = self._devices.get(device_id)
+            if device is None:
+                raise KeyError(device_id)
+            current = dict(self._overrides.get(device_id) or {"device_id": device_id})
+            normalized = _normalize_area(area)
+            current["area"] = normalized
+            current.setdefault("name", None)
+            current.setdefault("category", None)
+            current.setdefault("device_type", None)
+            current.setdefault("capabilities", set())
+            current.setdefault("note", None)
+            self._overrides[device_id] = current
+            _apply_classification(device)
+            _apply_override(device, current)
+            if self._store is not None:
+                self._store.save_device_override(
+                    device_id, name=current.get("name"), category=current.get("category"),
+                    device_type=current.get("device_type"), area=normalized,
+                    capabilities=set(current.get("capabilities") or set()), note=current.get("note"),
                 )
             return device.model_copy(deep=True)
 

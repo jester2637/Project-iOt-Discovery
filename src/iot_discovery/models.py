@@ -55,6 +55,7 @@ class DeviceRecord(BaseModel):
     vendor: str | None = None
     model: str | None = None
     device_type: str | None = None
+    area: str | None = None
     services: list[ServiceObservation] = Field(default_factory=list)
     capabilities: set[str] = Field(default_factory=set)
     sources: set[DiscoverySource] = Field(default_factory=set)

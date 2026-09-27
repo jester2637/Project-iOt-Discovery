@@ -34,7 +34,7 @@ def test_operator_browser_module_does_not_expose_raw_control_authority():
         script = client.get("/static/operator.js")
     forbidden = (
         "/control-grant",
-        "/devices/",
+        "/devices/${encodeURIComponent(deviceId)}/execute",
         "X-Control-Grant",
         "Authorization",
         "control_token",

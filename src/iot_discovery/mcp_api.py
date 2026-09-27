@@ -23,6 +23,7 @@ from .state_providers import (
 )
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
+from .areas import build_area_inventory
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -40,6 +41,7 @@ def _device_summary(device: Any) -> dict[str, Any]:
         "vendor": device.vendor,
         "model": device.model,
         "device_type": device.device_type,
+        "area": device.area,
         "category": device.category,
         "category_confidence": device.category_confidence,
         "category_evidence": list(device.category_evidence),
@@ -156,6 +158,11 @@ def create_mcp_server(
     async def control_inventory() -> dict[str, Any]:
         devices = await registry.list_devices()
         return build_fleet_control_inventory(devices).model_dump(mode="json")
+
+    @server.tool(description="Return user-assigned device areas and counts. Read-only; no device or registry mutation is performed.")
+    async def areas() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        return build_area_inventory(devices).model_dump(mode="json")
 
     @server.tool(description="Return planner-backed control capabilities for one device. Read-only; generic physical execution is never exposed.")
     async def get_device_control_catalog(device_id: str) -> dict[str, Any]:
