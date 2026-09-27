@@ -24,6 +24,7 @@ from .state_providers import (
 from .control_execution import control_executor_catalog
 from .commands import plan_device_command
 from .areas import build_area_inventory
+from .control_review import build_control_review_queue
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -158,6 +159,12 @@ def create_mcp_server(
     async def control_inventory() -> dict[str, Any]:
         devices = await registry.list_devices()
         return build_fleet_control_inventory(devices).model_dump(mode="json")
+
+    @server.tool(description="List control review candidates and missing evidence. Read-only; does not approve profiles, arm control, or execute commands.")
+    async def control_review_candidates() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await state_store.list()}
+        return build_control_review_queue(devices, snapshots).model_dump(mode="json")
 
     @server.tool(description="Return user-assigned device areas and counts. Read-only; no device or registry mutation is performed.")
     async def areas() -> dict[str, Any]:
