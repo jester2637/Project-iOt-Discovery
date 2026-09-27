@@ -42,6 +42,7 @@ from .control_execution import (
 from .commands import plan_device_command
 from .areas import build_area_inventory
 from .control_review import build_control_review_queue
+from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -76,6 +77,7 @@ LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
+RETENTION_POLICY = RetentionPolicy.from_env()
 registry = DeviceRegistry(store=STORE)
 events = EventBroker()
 live_state = LiveStateStore(STORE)
@@ -381,6 +383,8 @@ async def lifespan(_: FastAPI):
                 },
             )
             tasks: list[asyncio.Task[None]] = []
+            if RETENTION_POLICY.enabled:
+                tasks.append(asyncio.create_task(retention_loop(STORE, RETENTION_POLICY, events.publish)))
             if AUTO_DISCOVERY:
                 tasks.append(asyncio.create_task(_auto_discovery_loop()))
             if KASA_METADATA_RECONCILE:
@@ -1297,6 +1301,19 @@ async def observations(
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> list[dict[str, Any]]:
     return await registry.history(device_id=device_id, limit=limit)
+
+
+@app.get("/storage")
+async def observation_storage() -> dict[str, object]:
+    return await asyncio.to_thread(storage_status, STORE, RETENTION_POLICY)
+
+
+@app.get("/observation-summaries")
+async def observation_summaries(
+    device_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+) -> list[dict[str, object]]:
+    return await asyncio.to_thread(daily_summaries, STORE, device_id=device_id, limit=limit)
 
 
 @app.get("/devices/{device_id}/observations")

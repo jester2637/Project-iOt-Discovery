@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class SQLiteStore:
@@ -66,6 +66,22 @@ class SQLiteStore:
                     ON observations(device_id, observed_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_observations_source_time
                     ON observations(source, observed_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_observations_retention_time
+                    ON observations(julianday(observed_at), id);
+                CREATE INDEX IF NOT EXISTS idx_observations_device_id
+                    ON observations(device_id, id DESC);
+                CREATE TABLE IF NOT EXISTS observation_daily_summaries (
+                    day TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    observation_count INTEGER NOT NULL,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    PRIMARY KEY(day, device_id, source),
+                    FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_observation_summaries_device_day
+                    ON observation_daily_summaries(device_id, day DESC);
                 CREATE INDEX IF NOT EXISTS idx_identity_key
                     ON identity_keys(identity_key);
                 CREATE TABLE IF NOT EXISTS control_audit (
