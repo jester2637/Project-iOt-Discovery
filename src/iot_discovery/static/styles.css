@@ -277,3 +277,10 @@ footer a { color: #8caeff; text-decoration: none; }
 }
 .control-review-card { padding: 16px; margin: 12px 0; border: 1px solid #334155; border-radius: 12px; overflow-wrap: anywhere; }
 .review-candidate-chip { display: inline-block; margin: 6px; padding: 4px 8px; border-radius: 8px; background: #20334a; color: #d5e8ff; font-size: .85rem; }
+.control-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.control-review-evidence { display: grid; gap: 3px; margin: 8px 0; color: var(--muted); }
+.control-review-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.review-decision-button:disabled { opacity: .45; cursor: not-allowed; }
+.review-candidate-chip.ready, .review-candidate-chip.approved { background: rgba(51, 181, 140, .16); color: #9ee8d0; }
+.review-candidate-chip.blocked, .review-candidate-chip.rejected { background: rgba(225, 104, 104, .14); color: #ffc1c1; }
+.review-candidate-chip.stale { background: rgba(230, 174, 65, .16); color: #f6d68e; }
