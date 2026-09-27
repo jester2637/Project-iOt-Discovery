@@ -4,7 +4,7 @@ import asyncio
 import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -42,6 +42,9 @@ from .control_execution import (
 from .commands import plan_device_command
 from .areas import build_area_inventory
 from .control_review import build_control_review_queue
+from .control_review_decisions import (
+    candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
+)
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -133,6 +136,15 @@ class DeviceOverrideRequest(BaseModel):
 
 class OperatorAreaRequest(BaseModel):
     area: str | None = Field(default=None, max_length=80)
+
+
+class ControlReviewDecisionRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=128)
+    adapter_id: str = Field(min_length=1, max_length=128)
+    operation: str = Field(min_length=1, max_length=128)
+    decision: Literal["approved", "rejected"]
+    evidence_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    note: str | None = Field(default=None, max_length=500)
 
 
 DISCOVERY_SOURCES = frozenset(discovery_source_names())
@@ -359,7 +371,14 @@ async def _kasa_live_state_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
-    mcp_server = create_mcp_server(registry, _discover_internal, live_state)
+    mcp_server = create_mcp_server(
+        registry,
+        _discover_internal,
+        live_state,
+        lambda latest_only, limit: STORE.control_review_decisions(
+            latest_only=latest_only, limit=limit
+        ),
+    )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
         json_response=True,
@@ -732,11 +751,100 @@ async def area_inventory() -> dict[str, object]:
     return build_area_inventory(devices).model_dump(mode="json")
 
 
-@app.get("/control-review-candidates")
-async def control_review_candidates() -> dict[str, object]:
+async def _control_review_payload() -> dict[str, object]:
     devices = await registry.list_devices()
     snapshots = {item.device_id: item for item in await live_state.list()}
-    return build_control_review_queue(devices, snapshots).model_dump(mode="json")
+    queue = build_control_review_queue(devices, snapshots)
+    decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+    return decorate_control_review_queue(queue, decisions)
+
+
+@app.get("/control-review-candidates")
+async def control_review_candidates() -> dict[str, object]:
+    return await _control_review_payload()
+
+
+@app.get("/control-review-decisions")
+async def control_review_decisions(
+    latest_only: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=5000),
+) -> dict[str, object]:
+    records = STORE.control_review_decisions(latest_only=latest_only, limit=limit)
+    return {
+        "count": len(records),
+        "latest_only": latest_only,
+        "records": records,
+        "profile_creation_performed": False,
+        "control_authority_granted": False,
+    }
+
+
+@app.post("/operator/control-review-decisions")
+async def operator_record_control_review_decision(
+    request_body: ControlReviewDecisionRequest,
+    request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    queue = build_control_review_queue(devices, snapshots)
+    candidate = next((
+        item for item in queue.candidates
+        if item.device_id == request_body.device_id
+        and item.adapter_id == request_body.adapter_id
+        and item.operation == request_body.operation
+    ), None)
+    if candidate is None:
+        raise HTTPException(status_code=404, detail="Control review candidate not found")
+    fingerprint = candidate_review_fingerprint(candidate)
+    if request_body.evidence_fingerprint != fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail="Control review evidence changed; refresh the candidate before recording a decision.",
+        )
+    if request_body.decision == "approved" and not candidate.ready_for_review:
+        raise HTTPException(
+            status_code=409,
+            detail="Control review candidate is not currently ready for approval.",
+        )
+    note = str(request_body.note or "").strip() or None
+    decision_id = STORE.save_control_review_decision(
+        device_id=candidate.device_id,
+        device_name=candidate.device_name,
+        adapter_id=candidate.adapter_id,
+        operation=candidate.operation,
+        decision=request_body.decision,
+        evidence_fingerprint=fingerprint,
+        evidence=candidate_review_evidence(candidate),
+        note=note,
+    )
+    await events.publish(
+        "control.review_recorded",
+        {
+            "decision_id": decision_id,
+            "device_id": candidate.device_id,
+            "adapter_id": candidate.adapter_id,
+            "operation": candidate.operation,
+            "decision": request_body.decision,
+        },
+    )
+    records = STORE.control_review_decisions(latest_only=False, limit=5000)
+    record = next(item for item in records if item["id"] == decision_id)
+    refreshed = await _control_review_payload()
+    rendered_candidate = next(
+        item for item in refreshed["candidates"]
+        if item["device_id"] == candidate.device_id
+        and item["adapter_id"] == candidate.adapter_id
+        and item["operation"] == candidate.operation
+    )
+    return {
+        "record": record,
+        "candidate": rendered_candidate,
+        "device_mutation_performed": False,
+        "profile_creation_performed": False,
+        "control_authority_granted": False,
+    }
 
 
 @app.get("/devices/{device_id}/control-catalog")

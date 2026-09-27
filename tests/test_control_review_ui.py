@@ -5,26 +5,40 @@ from iot_discovery.app import app
 
 def dashboard_assets():
     with TestClient(app) as client:
-        return client.get("/static/app.js").text, client.get("/static/styles.css").text
+        return (
+            client.get("/static/app.js").text,
+            client.get("/static/operator.js").text,
+            client.get("/static/styles.css").text,
+        )
 
 
-def test_dashboard_surfaces_read_only_review_queue():
-    script, styles = dashboard_assets()
+def test_dashboard_surfaces_review_ledger_status_and_actions():
+    script, operator_script, styles = dashboard_assets()
     assert 'fetch("/control-review-candidates")' in script
     assert "state.controlReviewQueue" in script
-    assert "Ready for review" in script
-    assert "Review candidate" in script
-    assert "renderControlReviewCandidates" in script
+    assert "Human approved" in script
+    assert "Review stale" in script
+    assert "Approve evidence" in script
+    assert "recordControlReviewDecision" in script
+    assert 'fetch("/operator/control-review-decisions"' in operator_script
+    assert "recordControlReviewDecision: recordOperatorControlReviewDecision" in operator_script
     assert "control-review-card" in styles
-    assert "review-candidate-chip" in styles
+    assert "review-decision-button" in styles
 
 
-def test_review_detail_has_no_mutating_action():
-    script, _ = dashboard_assets()
-    start = script.index("function controlReviewCandidates")
-    end = script.index("function controlInventoryDevice", start)
-    block = script[start:end]
-    assert "human review only" in block
-    assert "<button" not in block
-    for token in ("/execute", "control-grant", "create_control_profile", "arm_control"):
+def test_review_action_uses_operator_metadata_boundary_not_control_broker():
+    script, operator_script, _ = dashboard_assets()
+    start = operator_script.index("async function recordOperatorControlReviewDecision")
+    end = operator_script.index("window.iotOperator", start)
+    block = operator_script[start:end]
+    assert "requireOperatorSessionContext" in block
+    assert "requireOperatorControlContext" not in block
+    assert "/operator/control-review-decisions" in block
+    for token in ("/execute", "control-grant", "X-Control-Grant", "prepareSafeControl"):
         assert token not in block
+    review_start = script.index("function renderControlReviewCandidates")
+    review_end = script.index("function controlInventoryDevice", review_start)
+    review_block = script[review_start:review_end]
+    assert "profile_registered" in review_block
+    assert "control_authority_granted" in review_block
+    assert "will not enable device control" in review_block

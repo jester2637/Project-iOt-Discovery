@@ -486,26 +486,85 @@ function controlReviewCandidates(deviceId) {
   return (state.controlReviewQueue?.candidates || []).filter((item) => item.device_id === deviceId);
 }
 
+function controlReviewStatusLabel(item) {
+  if (item.review_status === "approved") return "Human approved";
+  if (item.review_status === "rejected") return "Human rejected";
+  if (item.review_status === "stale") return "Review stale";
+  return item.ready_for_review ? "Ready for review" : "Needs evidence";
+}
+
 function renderControlReviewCandidates(deviceId) {
   if (!state.controlReviewQueue) return "Review information unavailable.";
   const candidates = controlReviewCandidates(deviceId);
-  if (!candidates.length) return "No unreviewed controls matched this device.";
-  return `<p>Review candidate evidence is for human review only. It does not authorize device control.</p>` + candidates.map((item) => `
-    <div class="control-review-card">
-      <strong>${escapeHtml(item.label)}</strong>
-      <span class="review-candidate-chip">${item.ready_for_review ? "Ready for review" : "Needs evidence"}</span>
-      <p>${escapeHtml(item.ready_for_review ? "Identity, current state, and recovery mapping are available." : item.blockers.join(" "))}</p>
-    </div>`).join("");
+  if (!candidates.length) return "No unregistered controls matched this device.";
+  return `<p>Human review records evidence only. Approval never registers a safe-control profile or grants device-control authority.</p>` + candidates.map((item) => {
+    const recovery = (item.recovery_commands || []).map((command) => command.operation).join(" ? ") || "none";
+    const statusClass = ["approved", "rejected", "stale"].includes(item.review_status) ? item.review_status : (item.ready_for_review ? "ready" : "blocked");
+    const note = item.review_note ? `<small>Review note: ${escapeHtml(item.review_note)}</small>` : "";
+    const reviewedAt = item.reviewed_at ? `<small>Reviewed: ${escapeHtml(new Date(item.reviewed_at).toLocaleString())}</small>` : "";
+    const blockers = item.blockers?.length ? `<div class="control-blockers">${item.blockers.map((value) => `<small>- ${escapeHtml(value)}</small>`).join("")}</div>` : "";
+    return `<div class="control-review-card" data-review-operation="${escapeHtml(item.operation)}">
+      <div class="control-review-heading"><strong>${escapeHtml(item.label)}</strong><span class="review-candidate-chip ${statusClass}">${escapeHtml(controlReviewStatusLabel(item))}</span></div>
+      <div class="control-review-evidence">
+        <small>${escapeHtml(item.adapter_id)} ? ${escapeHtml(item.expected_model || "model unknown")}</small>
+        <small>${escapeHtml(item.expected_ip || "IP unavailable")} ? ${escapeHtml(item.expected_mac || "MAC unavailable")}</small>
+        <small>State: ${escapeHtml(item.state_key || "none")} from ${escapeHtml(item.state_source || "unavailable")}</small>
+        <small>Recovery: ${escapeHtml(recovery)}</small>
+      </div>
+      ${blockers}${note}${reviewedAt}
+      <div class="control-review-actions">
+        <button type="button" class="secondary review-decision-button" data-review-decision="approved" data-review-device="${escapeHtml(item.device_id)}" data-review-adapter="${escapeHtml(item.adapter_id)}" data-review-operation="${escapeHtml(item.operation)}" ${item.ready_for_review ? "" : "disabled"}>Approve evidence</button>
+        <button type="button" class="secondary review-decision-button" data-review-decision="rejected" data-review-device="${escapeHtml(item.device_id)}" data-review-adapter="${escapeHtml(item.adapter_id)}" data-review-operation="${escapeHtml(item.operation)}">Reject</button>
+      </div>
+      <small class="control-boundary">Review metadata only ? profile_registered=${item.profile_registered === true} ? control_authority_granted=${item.control_authority_granted === true}</small>
+    </div>`;
+  }).join("");
+}
+
+async function recordControlReviewDecision(button) {
+  const candidate = (state.controlReviewQueue?.candidates || []).find((item) =>
+    item.device_id === button.dataset.reviewDevice
+    && item.adapter_id === button.dataset.reviewAdapter
+    && item.operation === button.dataset.reviewOperation
+  );
+  if (!candidate) throw new Error("Refresh review evidence before recording a decision.");
+  const decision = button.dataset.reviewDecision;
+  const verb = decision === "approved" ? "approve" : "reject";
+  if (!window.confirm(`Record a human decision to ${verb} ${candidate.label}? This will not enable device control.`)) return;
+  const note = window.prompt("Optional review note:", candidate.review_note || "");
+  if (note === null) return;
+  if (!window.iotOperator?.recordControlReviewDecision) throw new Error("Operator review support is unavailable.");
+  button.disabled = true;
+  try {
+    await window.iotOperator.recordControlReviewDecision(candidate, decision, note);
+    await refreshControlReview();
+    const scanStatus = $("scanStatus");
+    if (scanStatus) scanStatus.textContent = `Review ${decision}; physical control remains unchanged.`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function wireControlReviewActions(root) {
+  root?.querySelectorAll(".review-decision-button").forEach((button) => {
+    button.addEventListener("click", () => recordControlReviewDecision(button).catch((error) => {
+      const scanStatus = $("scanStatus");
+      if (scanStatus) scanStatus.textContent = String(error?.message || error);
+    }));
+  });
 }
 
 function renderControlReviewSummary() {
   const summary = $("controlReviewSummary");
   const queue = state.controlReviewQueue;
   if (summary) summary.textContent = queue
-    ? `${queue.ready_for_review_count} ready for review · ${queue.blocked_count} need evidence. Review does not enable device control.`
+    ? `${queue.approved_count || 0} approved ? ${queue.rejected_count || 0} rejected ? ${queue.stale_review_count || 0} stale ? ${queue.unreviewed_count || 0} unreviewed ? ${queue.blocked_count} need evidence. No review decision enables device control.`
     : "Review information unavailable.";
   const detail = $("controlReviewOutput");
-  if (detail && state.selected) detail.innerHTML = renderControlReviewCandidates(state.selected.id);
+  if (detail && state.selected) {
+    detail.innerHTML = renderControlReviewCandidates(state.selected.id);
+    wireControlReviewActions(detail);
+  }
 }
 
 function controlInventoryDevice(deviceId) {

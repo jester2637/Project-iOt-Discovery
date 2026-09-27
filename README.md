@@ -62,6 +62,8 @@ Key endpoints include:
 - `GET /devices/{device_id}/capability-contract`
 - `GET /devices/{device_id}/control-catalog` (read-only planner-backed logical controls)
 - `GET /control-inventory` (fleet-wide logical/reviewed control summary)
+- `GET /control-review-candidates` (current structural evidence plus human-review status)
+- `GET /control-review-decisions` (append-only human-review decision history)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -69,6 +71,7 @@ Key endpoints include:
 - `GET /devices/{device_id}/providers/{provider_id}/state` (provider-neutral read-only state query)
 - `POST /devices/{device_id}/command-plan` (dry-run only)
 - `PUT /operator/devices/{device_id}/area` (paired operator session + CSRF; registry metadata only)
+- `POST /operator/control-review-decisions` (paired operator session + CSRF; review metadata only, never control authority)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -97,6 +100,8 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `get_device_capability_contract`
 - `get_device_control_catalog`
 - `control_inventory`
+- `control_review_candidates`
+- `control_review_decisions`
 - `areas`
 - `plan_command`
 - `control_readiness`
@@ -133,7 +138,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 341 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 385 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -291,13 +296,17 @@ Device identities, names, room assignments, current state, and control audit his
 
 Configuration: `IOT_DISCOVERY_OBSERVATION_RETENTION_ENABLED=0` disables automatic cleanup, `IOT_DISCOVERY_OBSERVATION_RETENTION_DAYS` sets raw days (default 30), and `IOT_DISCOVERY_OBSERVATION_SUMMARY_DAYS` sets summary days (default 365). Invalid values stop startup rather than choosing a destructive fallback. Summary days must be at least raw days; both must be between 1 and 3650. Retention duration is an age policy, not a hard byte cap: unusually high ingestion can still exhaust storage. Low disk warnings trigger below 10% free or 1 GiB; investigate rather than deleting unrelated data automatically.
 
-Schema v6 adds summary storage and indexes for age-based cleanup and per-device history. Existing observations are preserved during migration. Back up the database using SQLite's online backup API before deploying. A large initial backlog drains over successive hourly runs. No automatic `VACUUM` is run: freed pages are reused by later inserts, so the file may not immediately shrink. This avoids a large blocking rewrite and extra SD-card writes. Backups and control audits need separate lifecycle management; they are deliberately outside this observation policy.
+Schema v6 added summary storage and indexes for age-based cleanup and per-device history; schema v7 subsequently adds only the append-only control-review ledger and its indexes. Existing observations and prior tables are preserved during migration. Back up the database using SQLite's online backup API before deploying. A large initial backlog drains over successive hourly runs. No automatic `VACUUM` is run: freed pages are reused by later inserts, so the file may not immediately shrink. This avoids a large blocking rewrite and extra SD-card writes. Backups and control audits need separate lifecycle management; they are deliberately outside this observation policy.
 
 ## Prototype security boundary
 
 ### Control review evidence
 
-`GET /control-review-candidates` and the read-only MCP tool `control_review_candidates` list unreviewed logical operations with identity pins, baseline freshness/source, recovery commands, and reasons that review is blocked. Already-reviewed operations are excluded. Brightness review also requires companion power state so recovery can restore it. Readiness describes evidence for human review, not authorization or guaranteed physical reversibility; no profile is created, no scope is armed, and no command is executed. The dashboard summarizes the queue and displays evidence status in device details, refreshing it when details are opened or live state is refreshed.
+`GET /control-review-candidates` and the read-only MCP tool `control_review_candidates` list unregistered logical operations with identity pins, baseline freshness/source, recovery commands, and reasons that review is blocked. Code-registered safe-control operations are excluded. Brightness review also requires companion power state so recovery can restore it. Readiness describes evidence for human review, not authorization or guaranteed physical reversibility; no profile is created, no scope is armed, and no command is executed.
+
+Schema v7 adds an append-only `control_review_decisions` ledger. A paired HTTPS operator may record `approved` or `rejected` review metadata through `POST /operator/control-review-decisions` with the existing session+CSRF boundary. Approval requires the candidate to be currently review-ready and requires the browser to submit the exact structural-evidence fingerprint it displayed; changed evidence returns a conflict and must be reviewed again. The fingerprint binds device identity/model, adapter/protocol/capabilities, normalized state source, companion-state requirements, and the ordered recovery command/parameter shape while deliberately excluding transient state values. `GET /control-review-decisions` and MCP `control_review_decisions` are read-only. The queue reports `unreviewed`, `approved`, `rejected`, or `stale` when current structural evidence no longer matches the most recent decision.
+
+A review decision is intentionally not a safe-control profile: ledger responses report `profile_registered=false` and `control_authority_granted=false`, automatic profile creation remains disabled, MCP exposes no review mutation, and the existing code-registered profile/arm/grant/execution boundaries are unchanged. The dashboard may record review metadata only after operator pairing; it does not require or open the physical-control broker.
 
 ### Execution boundary
 

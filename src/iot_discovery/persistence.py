@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class SQLiteStore:
@@ -97,6 +97,22 @@ class SQLiteStore:
                     ON control_audit(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_control_audit_device
                     ON control_audit(device_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS control_review_decisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reviewed_at TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
+                    evidence_fingerprint TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    note TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_control_review_decision_key
+                    ON control_review_decisions(device_id, adapter_id, operation, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_control_review_decision_time
+                    ON control_review_decisions(reviewed_at DESC);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -270,6 +286,78 @@ class SQLiteStore:
                 "operation": row["operation"],
                 "outcome": row["outcome"],
                 "detail": json.loads(row["detail_json"]),
+            }
+            for row in rows
+        ]
+
+    def save_control_review_decision(
+        self,
+        *,
+        device_id: str,
+        device_name: str,
+        adapter_id: str,
+        operation: str,
+        decision: str,
+        evidence_fingerprint: str,
+        evidence: dict[str, Any],
+        note: str | None = None,
+    ) -> int:
+        if decision not in {"approved", "rejected"}:
+            raise ValueError(f"Unsupported control review decision: {decision}")
+        reviewed_at = utcnow().isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO control_review_decisions(
+                    reviewed_at, device_id, device_name, adapter_id, operation,
+                    decision, evidence_fingerprint, evidence_json, note
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    reviewed_at, device_id, device_name, adapter_id, operation,
+                    decision, evidence_fingerprint,
+                    json.dumps(evidence, sort_keys=True, separators=(",", ":")),
+                    note,
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def control_review_decisions(
+        self, *, latest_only: bool = True, limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            if latest_only:
+                rows = connection.execute(
+                    """
+                    SELECT d.* FROM control_review_decisions AS d
+                    WHERE d.id IN (
+                        SELECT MAX(id) FROM control_review_decisions
+                        GROUP BY device_id, adapter_id, operation
+                    )
+                    ORDER BY d.id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM control_review_decisions ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "reviewed_at": row["reviewed_at"],
+                "device_id": row["device_id"],
+                "device_name": row["device_name"],
+                "adapter_id": row["adapter_id"],
+                "operation": row["operation"],
+                "decision": row["decision"],
+                "evidence_fingerprint": row["evidence_fingerprint"],
+                "evidence": json.loads(row["evidence_json"]),
+                "note": row["note"],
+                "profile_registered": False,
+                "control_authority_granted": False,
             }
             for row in rows
         ]

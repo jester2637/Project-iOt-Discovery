@@ -259,12 +259,45 @@ async function setOperatorDeviceArea(deviceId, area) {
   return payload;
 }
 
+async function recordOperatorControlReviewDecision(candidate, decision, note = null) {
+  const csrf = requireOperatorSessionContext();
+  if (!candidate?.device_id || !candidate?.adapter_id || !candidate?.operation) {
+    throw new Error("Control review candidate identity is incomplete.");
+  }
+  if (!/^[0-9a-f]{64}$/.test(String(candidate.evidence_fingerprint || ""))) {
+    throw new Error("Refresh control review evidence before recording a decision.");
+  }
+  if (!["approved", "rejected"].includes(decision)) {
+    throw new Error("Unsupported control review decision.");
+  }
+  const response = await fetch("/operator/control-review-decisions", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-IOT-Operator-CSRF": csrf},
+    body: JSON.stringify({
+      device_id: candidate.device_id,
+      adapter_id: candidate.adapter_id,
+      operation: candidate.operation,
+      decision,
+      evidence_fingerprint: candidate.evidence_fingerprint,
+      note: String(note || "").trim() || null,
+    }),
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 403) await refreshOperatorStatus();
+    throw new Error(payload.detail || "Control review decision failed.");
+  }
+  return payload;
+}
+
 window.iotOperator = Object.freeze({
   getStatus: operatorSnapshot,
   refreshStatus: refreshOperatorStatus,
   prepareSafeControl: prepareOperatorSafeControl,
   executeSafeControl: executePreparedOperatorSafeControl,
   setDeviceArea: setOperatorDeviceArea,
+  recordControlReviewDecision: recordOperatorControlReviewDecision,
 });
 
 op("operatorButton")?.addEventListener("click", openOperatorDialog);
