@@ -629,6 +629,7 @@ function renderStats(stats) {
 }
 
 async function refresh() {
+  refreshStorage();
   const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes] = await Promise.all([
     fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas")
   ]);
@@ -641,6 +642,23 @@ async function refresh() {
   renderControlCenter();
   renderAreas();
   renderDevices();
+}
+
+async function refreshStorage() {
+  const summary = $("storageSummary");
+  const warning = $("storageWarning");
+  if (!summary || !warning) return;
+  try {
+    const response = await fetch("/storage");
+    if (!response.ok) throw new Error("Storage status unavailable");
+    const info = await response.json();
+    const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+    summary.textContent = `${info.retention_enabled ? `${info.raw_retention_days}-day detail retention` : "Retention disabled"} · ${info.summary_retention_days}-day summaries · ${mb(info.database_bytes)} MB database · ${(info.disk_free_bytes / (1024 ** 3)).toFixed(1)} GB free. ${info.summarized_observations.toLocaleString()} older observations summarized. Cleanup: ${info.last_cleanup_at ? new Date(info.last_cleanup_at).toLocaleString() : "awaiting first run"}.`;
+    warning.textContent = (info.warnings || []).join(" ");
+  } catch {
+    summary.textContent = "Storage status unavailable.";
+    warning.textContent = "";
+  }
 }
 
 function eventText(event) {
