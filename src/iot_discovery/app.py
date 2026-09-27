@@ -40,6 +40,7 @@ from .control_execution import (
     execute_control_command,
 )
 from .commands import plan_device_command
+from .areas import build_area_inventory
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -122,8 +123,13 @@ class DeviceOverrideRequest(BaseModel):
     name: str | None = None
     category: str | None = None
     device_type: str | None = None
+    area: str | None = Field(default=None, max_length=80)
     capabilities: set[str] = Field(default_factory=set)
     note: str | None = None
+
+
+class OperatorAreaRequest(BaseModel):
+    area: str | None = Field(default=None, max_length=80)
 
 
 DISCOVERY_SOURCES = frozenset(discovery_source_names())
@@ -479,16 +485,23 @@ async def set_device_override(
     if not decision.allowed:
         raise HTTPException(status_code=403, detail=decision.reason)
     try:
+        existing_area = None
+        if "area" not in request.model_fields_set:
+            existing = next((item for item in await registry.list_devices() if item.id == device_id), None)
+            existing_area = existing.area if existing is not None else None
         updated = await registry.set_override(
             device_id,
             name=request.name,
             category=request.category,
             device_type=request.device_type,
+            area=request.area if "area" in request.model_fields_set else existing_area,
             capabilities=set(request.capabilities),
             note=request.note,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Device not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return updated.model_dump(mode="json") | {"display_name": updated.display_name}
 
 
@@ -620,6 +633,21 @@ async def operator_logout(
     return {"authenticated": False}
 
 
+@app.put("/operator/devices/{device_id}/area")
+async def operator_set_device_area(
+    device_id: str, request_body: OperatorAreaRequest, request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    try:
+        updated = await registry.set_area(device_id, request_body.area)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Device not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"device_id": updated.id, "device_name": updated.display_name, "area": updated.area}
+
+
 @app.get("/state-providers")
 async def state_providers() -> list[dict[str, object]]:
     return state_provider_catalog()
@@ -693,6 +721,12 @@ async def control_inventory() -> dict[str, object]:
     return build_fleet_control_inventory(devices).model_dump(mode="json")
 
 
+@app.get("/areas")
+async def area_inventory() -> dict[str, object]:
+    devices = await registry.list_devices()
+    return build_area_inventory(devices).model_dump(mode="json")
+
+
 @app.get("/devices/{device_id}/control-catalog")
 async def device_control_catalog(device_id: str) -> dict[str, object]:
     for item in await registry.list_devices():
@@ -740,7 +774,7 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
 
 
 
-def _require_operator_control_session(request: Request, csrf_token: str | None) -> str:
+def _require_operator_session(request: Request, csrf_token: str | None) -> str:
     client_host = request.client.host if request.client else None
     cookie_value = request.cookies.get(OPERATOR_COOKIE_NAME)
     status = operator_sessions.verify(
@@ -756,6 +790,10 @@ def _require_operator_control_session(request: Request, csrf_token: str | None) 
     if not cookie_value:
         raise HTTPException(status_code=403, detail="Operator session cookie is missing.")
     return cookie_value
+
+
+def _require_operator_control_session(request: Request, csrf_token: str | None) -> str:
+    return _require_operator_session(request, csrf_token)
 
 
 async def _fresh_safe_control_state(target: DeviceRecord, provider_id: str):

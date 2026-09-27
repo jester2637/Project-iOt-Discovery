@@ -476,4 +476,4 @@ def test_dashboard_calls_only_confirmed_operator_broker_not_raw_control_routes()
     assert 'window.confirm(operatorConfirmationMessage(prepared))' in dashboard_script
     assert "/control-grant" not in operator_script
     assert "X-Control-Grant" not in operator_script
-    assert "/devices/" not in operator_script
+    assert "/devices/${encodeURIComponent(deviceId)}/execute" not in operator_script

@@ -32,6 +32,8 @@
       <article><p>Observations</p><strong id="observationCount">—</strong><small>stored evidence</small></article>
       <article><p>Logical controls</p><strong id="logicalControlCount">&mdash;</strong><small>planner-backed devices</small></article>
       <article><p>Reviewed control</p><strong id="reviewedControlCount">&mdash;</strong><small>safe-profile devices</small></article>
+      <article><p>Areas</p><strong id="areaCount">&mdash;</strong><small>assigned rooms / zones</small></article>
+      <article><p>Unassigned</p><strong id="unassignedAreaCount">&mdash;</strong><small>devices needing an area</small></article>
     </section>
 
     <section class="control-center-panel" aria-label="Control center overview">
@@ -41,6 +43,16 @@
       </div>
       <div id="controlDomainCards" class="control-domain-grid">
         <span class="subtext">Loading control inventory…</span>
+      </div>
+    </section>
+
+    <section class="areas-panel" aria-label="Device areas">
+      <div class="section-heading control-center-heading">
+        <div><p class="eyebrow">AREAS</p><h2>Rooms & zones</h2></div>
+        <small>User-assigned registry metadata · physical control authority unchanged</small>
+      </div>
+      <div id="areaCards" class="area-grid">
+        <span class="subtext">Loading areas…</span>
       </div>
     </section>
 
