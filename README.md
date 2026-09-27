@@ -285,6 +285,12 @@ On the appliance, configure credentials interactively with `sudo ./scripts/insta
 
 ## Prototype security boundary
 
+### Control review evidence
+
+`GET /control-review-candidates` and the read-only MCP tool `control_review_candidates` list unreviewed logical operations with identity pins, baseline freshness/source, recovery commands, and reasons that review is blocked. Already-reviewed operations are excluded. Brightness review also requires companion power state so recovery can restore it. Readiness describes evidence for human review, not authorization or guaranteed physical reversibility; no profile is created, no scope is armed, and no command is executed. The dashboard summarizes the queue and displays evidence status in device details, refreshing it when details are opened or live state is refreshed.
+
+### Execution boundary
+
 Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`; Kasa writes also have an independent default-off `IOT_DISCOVERY_KASA_WRITE_ENABLED=0` gate. The MCP surface does not expose a mutating execution tool.
 
 Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control Bearer token can only mint an intent-bound single-use grant when control is enabled and the device/adapter/operation scopes match. Physical execution requires that grant through `X-Control-Grant`, rechecks policy, and consumes the grant before provider dispatch. MCP remains non-mutating. Control attempts and grant issuance are audited without storing Bearer tokens or grant secrets.

@@ -275,3 +275,5 @@ footer a { color: #8caeff; text-decoration: none; }
   .operator-pairing-form { grid-template-columns: 1fr; }
   footer { padding-left: 18px; padding-right: 18px; }
 }
+.control-review-card { padding: 16px; margin: 12px 0; border: 1px solid #334155; border-radius: 12px; overflow-wrap: anywhere; }
+.review-candidate-chip { display: inline-block; margin: 6px; padding: 4px 8px; border-radius: 8px; background: #20334a; color: #d5e8ff; font-size: .85rem; }

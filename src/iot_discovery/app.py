@@ -41,6 +41,7 @@ from .control_execution import (
 )
 from .commands import plan_device_command
 from .areas import build_area_inventory
+from .control_review import build_control_review_queue
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -725,6 +726,13 @@ async def control_inventory() -> dict[str, object]:
 async def area_inventory() -> dict[str, object]:
     devices = await registry.list_devices()
     return build_area_inventory(devices).model_dump(mode="json")
+
+
+@app.get("/control-review-candidates")
+async def control_review_candidates() -> dict[str, object]:
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    return build_control_review_queue(devices, snapshots).model_dump(mode="json")
 
 
 @app.get("/devices/{device_id}/control-catalog")

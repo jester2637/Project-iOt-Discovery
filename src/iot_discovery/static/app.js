@@ -12,6 +12,7 @@ const state = {
   operatorControlReadiness: null,
   controlCatalog: null,
   controlInventory: null,
+  controlReviewQueue: null,
   areaInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
@@ -461,6 +462,7 @@ async function refreshDeviceLiveState(deviceId) {
   if (!response.ok) return null;
   const payload = await response.json();
   state.liveState[deviceId] = payload;
+  await refreshControlReview();
   if (state.selected?.id === deviceId) {
     const output = $("normalizedLiveStateOutput");
     if (output) output.innerHTML = renderNormalizedLiveState(payload);
@@ -468,6 +470,42 @@ async function refreshDeviceLiveState(deviceId) {
     if (catalogOutput) catalogOutput.innerHTML = renderDeviceControlCatalog(state.controlCatalog, payload);
   }
   return payload;
+}
+
+async function refreshControlReview() {
+  try {
+    const response = await fetch("/control-review-candidates");
+    state.controlReviewQueue = response.ok ? await response.json() : null;
+  } catch {
+    state.controlReviewQueue = null;
+  }
+  renderControlReviewSummary();
+}
+
+function controlReviewCandidates(deviceId) {
+  return (state.controlReviewQueue?.candidates || []).filter((item) => item.device_id === deviceId);
+}
+
+function renderControlReviewCandidates(deviceId) {
+  if (!state.controlReviewQueue) return "Review information unavailable.";
+  const candidates = controlReviewCandidates(deviceId);
+  if (!candidates.length) return "No unreviewed controls matched this device.";
+  return `<p>Review candidate evidence is for human review only. It does not authorize device control.</p>` + candidates.map((item) => `
+    <div class="control-review-card">
+      <strong>${escapeHtml(item.label)}</strong>
+      <span class="review-candidate-chip">${item.ready_for_review ? "Ready for review" : "Needs evidence"}</span>
+      <p>${escapeHtml(item.ready_for_review ? "Identity, current state, and recovery mapping are available." : item.blockers.join(" "))}</p>
+    </div>`).join("");
+}
+
+function renderControlReviewSummary() {
+  const summary = $("controlReviewSummary");
+  const queue = state.controlReviewQueue;
+  if (summary) summary.textContent = queue
+    ? `${queue.ready_for_review_count} ready for review · ${queue.blocked_count} need evidence. Review does not enable device control.`
+    : "Review information unavailable.";
+  const detail = $("controlReviewOutput");
+  if (detail && state.selected) detail.innerHTML = renderControlReviewCandidates(state.selected.id);
 }
 
 function controlInventoryDevice(deviceId) {
@@ -629,14 +667,16 @@ function renderStats(stats) {
 }
 
 async function refresh() {
-  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes, reviewRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas"), fetch("/control-review-candidates")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
   if (liveStateRes.ok) cacheLiveState(await liveStateRes.json());
   state.controlInventory = inventoryRes.ok ? await inventoryRes.json() : null;
   state.areaInventory = areasRes.ok ? await areasRes.json() : null;
+  state.controlReviewQueue = reviewRes.ok ? await reviewRes.json() : null;
+  renderControlReviewSummary();
   renderStats(await statsRes.json());
   renderControlCenter();
   renderAreas();
@@ -754,6 +794,7 @@ function lines(values) {
 }
 
 async function showDevice(id) {
+  await refreshControlReview();
   const device = state.devices.find((item) => item.id === id);
   if (!device) return;
   state.selected = device;
@@ -842,6 +883,7 @@ async function showDevice(id) {
     <div class="detail-card detail-wide"><label>Normalized capability contract</label><div>${lines(normalizedCapabilities)}</div></div>
     <div class="detail-card detail-wide"><label>Normalized live state</label><div id="normalizedLiveStateOutput">${renderNormalizedLiveState(normalizedLiveState)}</div></div>
     <div class="detail-card detail-wide control-catalog-card"><label>Available controls</label><div id="controlCatalogOutput">${renderDeviceControlCatalog(controlCatalog, normalizedLiveState)}</div></div>
+    <div class="detail-card detail-wide"><label>Control review</label><div id="controlReviewOutput">${renderControlReviewCandidates(device.id)}</div></div>
     <div class="detail-card detail-wide"><label>Adapter verification</label><div><button id="probeAdaptersButton" class="secondary">Probe adapters (read-only)</button><pre id="adapterProbeOutput">Not run</pre></div></div>
     <div class="detail-card detail-wide"><label>Live adapter state</label><div><button id="readUpnpStateButton" class="secondary" ${hasUpnpAv ? "" : "disabled"}>Read UPnP AV state</button><pre id="upnpStateOutput">Not read</pre></div></div>
     <div class="detail-card detail-wide"><label>Kasa read-state readiness</label><div><div>${escapeHtml(kasaCredentialSummary)}</div><button id="readKasaStateButton" class="secondary" ${kasaReady ? "" : "disabled"}>Read Kasa state</button><div id="kasaStateOutput" class="kasa-state-output">${hasKasa ? (kasaReady ? "Not read" : "Credentials not configured. Use the appliance credential installer when ready.") : "Not applicable"}</div></div></div>
