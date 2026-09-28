@@ -78,6 +78,7 @@ Key endpoints include:
 - `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys)
 - `GET /dynamic-executable-profiles` (audited dynamic executable-profile registry; entries remain non-armable and outside the execution lookup)
 - `GET /dynamic-executable-profile-readiness` (read-only evidence/structure/fresh-baseline revalidation; execution remains unlinked)
+- `GET /dynamic-executable-profile-execution-link-prerequisites` (read-only contract for future execution-lookup linkage; no link mutation)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -353,6 +354,8 @@ Schema v10 adds `inert_promotion_records`, an immutable append-only metadata reg
 Schema v11 adds `dynamic_executable_profiles`, an audited append-only registry for real `SafeControlProfile` objects. `POST /operator/dynamic-executable-profiles` is the only registration mutation and requires a paired operator session plus CSRF, a current promotion record, and a fresh runtime baseline binding. Registration persists the exact baseline values into the new profile's `required_state` and binds the profile to the registration contract, promotion record, activation decision, target, identity pins, capabilities, and recovery shape. The registry is intentionally separate from the hard-coded `safe_control_profile()` execution lookup: dynamic entries report `execution_lookup_linked=false`, `active=false`, `armable=false`, `activation_supported=false`, and `control_authority_granted=false`. No dynamic-profile arm, activate, grant, prepare, execute, policy-scope, broker, lease, executor, or device-write path is added. MCP can list the dynamic registry but cannot mutate it.
 
 `GET /dynamic-executable-profile-readiness` and MCP `dynamic_executable_profile_readiness` continuously revalidate each dynamic profile against the current registration contract, activation/promotion evidence, candidate structure, and fresh normalized runtime baseline. Any evidence, structure, freshness, source, or baseline-value drift fails closed. This remains read-only: execution lookup stays unlinked, physical control remains disabled, and no arm/activate/grant/prepare/execute action is introduced.
+
+`GET /dynamic-executable-profile-execution-link-prerequisites` and MCP `dynamic_executable_profile_execution_link_prerequisites` describe the remaining requirements before any dynamic profile could be linked into the safe-control execution lookup. The contract requires current dynamic readiness and verifies that global physical control, explicit scopes, operator broker, and control lease remain closed; it also identifies explicit link authorization plus audited link/unlink mechanics as deliberately unimplemented. The contract never links, arms, activates, grants, prepares, executes, or mutates a device.
 
 ### Execution boundary
 

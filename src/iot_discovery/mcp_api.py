@@ -16,6 +16,7 @@ from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
 from .live_state import LiveStateStore
 from .control_policy import current_control_policy
+from .operator_control import current_operator_control_lease, current_operator_control_policy
 from .state_providers import (
     StateProviderNotImplemented,
     read_state_provider,
@@ -36,7 +37,10 @@ from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
 from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
 from .dynamic_executable_profiles import build_dynamic_executable_profile_registry_view
-from .dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
+from .dynamic_profile_readiness import (
+    DynamicExecutableProfileReadinessSet, assess_dynamic_executable_profile_readiness,
+)
+from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -424,6 +428,21 @@ def create_mcp_server(
         )
         return assess_dynamic_executable_profile_readiness(
             dynamic_profile_loader_fn(5000), contracts, bindings
+        ).model_dump(mode="json")
+
+    @server.tool(description="Return read-only prerequisites for any future linkage of a current dynamic executable profile into the safe-control execution lookup. No linkage, activation, grant, broker, lease, or device mutation is performed.")
+    async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, Any]:
+        readiness = DynamicExecutableProfileReadinessSet.model_validate(
+            await dynamic_executable_profile_readiness()
+        )
+        policy = current_control_policy()
+        broker = current_operator_control_policy()
+        lease = current_operator_control_lease()
+        scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
+        return build_dynamic_execution_link_contracts(
+            readiness, physical_control_enabled=policy.enabled,
+            control_scopes_empty=scopes_empty, operator_broker_enabled=broker.enabled,
+            operator_lease_active=lease.active,
         ).model_dump(mode="json")
 
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
