@@ -63,6 +63,7 @@ from .dynamic_executable_profiles import (
     build_dynamic_executable_profile_record, build_dynamic_executable_profile_registry_view,
 )
 from .dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
+from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1227,11 +1228,29 @@ async def dynamic_executable_profiles(
     ).model_dump(mode="json")
 
 
-@app.get("/dynamic-executable-profile-readiness")
-async def dynamic_executable_profile_readiness() -> dict[str, object]:
+async def _current_dynamic_executable_profile_readiness():
     contracts, bindings = await _current_executable_registration_context()
     return assess_dynamic_executable_profile_readiness(
         STORE.dynamic_executable_profiles(limit=5000), contracts, bindings
+    )
+
+
+@app.get("/dynamic-executable-profile-readiness")
+async def dynamic_executable_profile_readiness() -> dict[str, object]:
+    return (await _current_dynamic_executable_profile_readiness()).model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-execution-link-prerequisites")
+async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, object]:
+    readiness = await _current_dynamic_executable_profile_readiness()
+    policy = current_control_policy()
+    broker = current_operator_control_policy()
+    lease = current_operator_control_lease()
+    scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
+    return build_dynamic_execution_link_contracts(
+        readiness, physical_control_enabled=policy.enabled,
+        control_scopes_empty=scopes_empty, operator_broker_enabled=broker.enabled,
+        operator_lease_active=lease.active,
     ).model_dump(mode="json")
 
 
