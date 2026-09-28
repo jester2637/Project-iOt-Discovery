@@ -35,6 +35,7 @@ from .promotion_records import render_inert_promotion_record
 from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
 from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
+from .dynamic_executable_profiles import build_dynamic_executable_profile_registry_view
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -47,6 +48,7 @@ ReviewDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 InactiveProfileLoader = Callable[[int], list[dict[str, Any]]]
 ActivationDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 PromotionRecordLoader = Callable[[int], list[dict[str, Any]]]
+DynamicExecutableProfileLoader = Callable[[int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -78,12 +80,14 @@ def create_mcp_server(
     inactive_profile_loader: InactiveProfileLoader | None = None,
     activation_decision_loader: ActivationDecisionLoader | None = None,
     promotion_record_loader: PromotionRecordLoader | None = None,
+    dynamic_executable_profile_loader: DynamicExecutableProfileLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
     profile_loader = inactive_profile_loader or (lambda limit: [])
     activation_loader = activation_decision_loader or (lambda latest_only, limit: [])
     promotion_record_loader_fn = promotion_record_loader or (lambda limit: [])
+    dynamic_profile_loader_fn = dynamic_executable_profile_loader or (lambda limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -331,7 +335,9 @@ def create_mcp_server(
             promotion_records, promotion_proposals
         )
         preliminary = build_executable_profile_registration_contracts(
-            promotion_records, record_readiness
+            promotion_records, record_readiness,
+            explicit_operator_authorization_supported=True,
+            dynamic_registry_available=True,
         )
         bindings = bind_executable_profile_runtime_baselines(preliminary, snapshots)
         status = {
@@ -344,7 +350,9 @@ def create_mcp_server(
             for item in bindings.bindings
         }
         return build_executable_profile_registration_contracts(
-            promotion_records, record_readiness, baseline_status=status
+            promotion_records, record_readiness, baseline_status=status,
+            explicit_operator_authorization_supported=True,
+            dynamic_registry_available=True,
         ).model_dump(mode="json")
 
     @server.tool(description="Bind executable-profile candidate required-state keys to fresh normalized live-state values transiently. Read-only; values are not persisted and no command, registry mutation, activation, grant, or device mutation occurs.")
@@ -364,10 +372,19 @@ def create_mcp_server(
             promotion_records, promotion_proposals
         )
         registration_contracts = build_executable_profile_registration_contracts(
-            promotion_records, record_readiness
+            promotion_records, record_readiness,
+            explicit_operator_authorization_supported=True,
+            dynamic_registry_available=True,
         )
         return bind_executable_profile_runtime_baselines(
             registration_contracts, snapshots
+        ).model_dump(mode="json")
+
+    @server.tool(description="List audited dynamic executable-profile objects. Read-only; profiles are not linked into the safe-control execution lookup, cannot be armed through MCP, and grant no control authority.")
+    async def dynamic_executable_profiles(limit: int = 1000) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        return build_dynamic_executable_profile_registry_view(
+            dynamic_profile_loader_fn(bounded)
         ).model_dump(mode="json")
 
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")

@@ -59,6 +59,9 @@ from .promotion_records import build_inert_promotion_record, render_inert_promot
 from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
 from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
+from .dynamic_executable_profiles import (
+    build_dynamic_executable_profile_record, build_dynamic_executable_profile_registry_view,
+)
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -172,6 +175,10 @@ class InactiveProfileActivationDecisionRequest(BaseModel):
 
 class InertPromotionRecordRequest(BaseModel):
     promotion_proposal_id: str = Field(min_length=1, max_length=128)
+
+
+class DynamicExecutableProfileRegistrationRequest(BaseModel):
+    registration_contract_id: str = Field(min_length=1, max_length=128)
 
 
 
@@ -654,6 +661,7 @@ async def lifespan(_: FastAPI):
             latest_only=latest_only, limit=limit
         ),
         lambda limit: STORE.inert_promotion_records(limit=limit),
+        lambda limit: STORE.dynamic_executable_profiles(limit=limit),
     )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -1174,7 +1182,11 @@ async def inactive_control_profile_promotion_record_readiness() -> dict[str, obj
 
 async def _current_executable_registration_context():
     records, readiness = await _current_promotion_record_readiness()
-    preliminary = build_executable_profile_registration_contracts(records, readiness)
+    preliminary = build_executable_profile_registration_contracts(
+        records, readiness,
+        explicit_operator_authorization_supported=True,
+        dynamic_registry_available=True,
+    )
     snapshots = {item.device_id: item for item in await live_state.list()}
     bindings = bind_executable_profile_runtime_baselines(preliminary, snapshots)
     status = {
@@ -1187,7 +1199,9 @@ async def _current_executable_registration_context():
         for item in bindings.bindings
     }
     contracts = build_executable_profile_registration_contracts(
-        records, readiness, baseline_status=status
+        records, readiness, baseline_status=status,
+        explicit_operator_authorization_supported=True,
+        dynamic_registry_available=True,
     )
     return contracts, bindings
 
@@ -1202,6 +1216,73 @@ async def inactive_control_profile_executable_registration_contracts() -> dict[s
 async def inactive_control_profile_runtime_baseline_bindings() -> dict[str, object]:
     _, bindings = await _current_executable_registration_context()
     return bindings.model_dump(mode="json")
+
+@app.get("/dynamic-executable-profiles")
+async def dynamic_executable_profiles(
+    limit: int = Query(default=1000, ge=1, le=5000),
+) -> dict[str, object]:
+    return build_dynamic_executable_profile_registry_view(
+        STORE.dynamic_executable_profiles(limit=limit)
+    ).model_dump(mode="json")
+
+
+@app.post("/operator/dynamic-executable-profiles")
+async def operator_register_dynamic_executable_profile(
+    request_body: DynamicExecutableProfileRegistrationRequest,
+    request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    contracts, bindings = await _current_executable_registration_context()
+    contract = next((
+        item for item in contracts.contracts
+        if item.registration_contract_id == request_body.registration_contract_id
+    ), None)
+    if contract is None:
+        raise HTTPException(status_code=409, detail="Executable-profile registration contract is not current.")
+    remaining = [
+        item.reason for item in contract.prerequisites
+        if item.key != "registration.explicit_operator_authorization" and not item.satisfied
+    ]
+    if remaining:
+        raise HTTPException(status_code=409, detail=" ".join(remaining))
+    binding = next((
+        item for item in bindings.bindings
+        if item.registration_contract_id == contract.registration_contract_id
+    ), None)
+    if binding is None or not binding.binding_ready:
+        raise HTTPException(status_code=409, detail="Runtime baseline binding is not ready.")
+    existing = STORE.dynamic_executable_profiles(limit=5000)
+    if any(
+        item.get("registration_contract_id") == contract.registration_contract_id
+        or item.get("promotion_record_id") == contract.promotion_record_id
+        for item in existing
+    ):
+        raise HTTPException(status_code=409, detail="Executable profile is already registered for this evidence.")
+    record = build_dynamic_executable_profile_record(
+        contract, binding, registered_at=utcnow().isoformat()
+    ).model_dump(mode="json")
+    STORE.save_dynamic_executable_profile(record)
+    await events.publish("control.dynamic_executable_profile_registered", {
+        "profile_id": record["profile_id"],
+        "registration_contract_id": record["registration_contract_id"],
+        "promotion_record_id": record["promotion_record_id"],
+        "device_id": record["profile"]["device_id"],
+        "adapter_id": record["profile"]["adapter_id"],
+        "operation": record["profile"]["operation"],
+    })
+    return {
+        "record": record,
+        "executable_profile_registered": True,
+        "dynamic_registry_linked": True,
+        "execution_lookup_linked": False,
+        "armable": False,
+        "activation_supported": False,
+        "control_authority_granted": False,
+        "physical_control_enabled": False,
+        "device_mutation_performed": False,
+    }
+
 
 @app.post("/operator/inactive-control-profile-promotion-records")
 async def operator_record_inert_promotion(

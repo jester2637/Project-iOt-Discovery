@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -122,7 +122,7 @@ def test_rest_and_mcp_contracts_are_read_only(monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert payload["contract_count"] == 1
-    assert payload["registration_supported"] is False
+    assert payload["registration_supported"] is True
     assert set(schema["paths"]["/inactive-control-profile-executable-registration-contracts"]) == {"get"}
     assert "/operator/inactive-control-profile-executable-registration-contracts" not in schema["paths"]
 
