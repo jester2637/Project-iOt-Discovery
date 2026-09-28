@@ -32,6 +32,7 @@ from .inactive_profile_readiness import assess_inactive_profile_readiness
 from .activation_prerequisites import build_activation_prerequisite_contracts
 from .promotion_proposals import build_executable_profile_promotion_proposals
 from .promotion_records import render_inert_promotion_record
+from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -296,6 +297,21 @@ def create_mcp_server(
             "promotion_performed": False, "activation_supported": False,
             "control_authority_granted": False,
         }
+    @server.tool(description="Assess whether inert promotion records still exactly match a current explicitly approved promotion proposal. Read-only; no executable registry linkage, activation, arming, grant, or device mutation is performed.")
+    async def inactive_control_profile_promotion_record_readiness() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await state_store.list()}
+        queue = build_control_review_queue(devices, snapshots)
+        proposals = build_reviewed_profile_proposals(queue, decision_loader(True, 5000))
+        contracts = build_proposal_target_contracts(proposals, devices)
+        inactive_records = profile_loader(5000)
+        readiness = assess_inactive_profile_readiness(inactive_records, proposals, contracts)
+        promotion_proposals = build_executable_profile_promotion_proposals(
+            inactive_records, readiness, activation_loader(True, 5000)
+        )
+        return assess_inert_promotion_record_readiness(
+            promotion_record_loader_fn(5000), promotion_proposals
+        ).model_dump(mode="json")
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
     async def inactive_control_profile_activation_decisions(
         latest_only: bool = True, limit: int = 1000,

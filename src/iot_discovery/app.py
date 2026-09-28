@@ -56,6 +56,7 @@ from .inactive_profile_readiness import assess_inactive_profile_readiness
 from .activation_prerequisites import build_activation_prerequisite_contracts
 from .promotion_proposals import build_executable_profile_promotion_proposals
 from .promotion_records import build_inert_promotion_record, render_inert_promotion_record
+from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1156,6 +1157,12 @@ async def inactive_control_profile_promotion_records(
         "control_authority_granted": False,
     }
 
+
+@app.get("/inactive-control-profile-promotion-record-readiness")
+async def inactive_control_profile_promotion_record_readiness() -> dict[str, object]:
+    proposals = await _current_promotion_proposals()
+    records = STORE.inert_promotion_records(limit=5000)
+    return assess_inert_promotion_record_readiness(records, proposals).model_dump(mode="json")
 
 @app.post("/operator/inactive-control-profile-promotion-records")
 async def operator_record_inert_promotion(
