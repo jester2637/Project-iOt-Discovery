@@ -82,3 +82,63 @@ def build_proposal_target_contracts(
         validation_ready_count=sum(item.validation_ready for item in contracts),
         contracts=contracts,
     )
+
+
+class ProposalTargetValidation(BaseModel):
+    proposal_id: str
+    valid: bool = False
+    canonical_parameters: dict[str, object] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
+    validation_only: bool = True
+    target_selection_performed: bool = False
+    target_persisted: bool = False
+    command_planned: bool = False
+    profile_registered: bool = False
+    control_authority_granted: bool = False
+    device_mutation_performed: bool = False
+
+
+def validate_proposal_target(
+    contract: ProposalTargetContract, parameters: dict[str, object],
+) -> ProposalTargetValidation:
+    errors: list[str] = list(contract.blockers) if not contract.validation_ready else []
+    supplied = set(parameters)
+    expected = set(contract.exact_parameter_keys)
+    unknown = sorted(supplied - expected)
+    if unknown:
+        errors.append(f"Unknown target parameter(s): {', '.join(unknown)}.")
+    canonical: dict[str, object] = {}
+    for descriptor in contract.parameters:
+        if descriptor.name not in parameters:
+            if descriptor.required:
+                errors.append(f"Missing required target parameter: {descriptor.name}.")
+            continue
+        value = parameters[descriptor.name]
+        if descriptor.value_type == "boolean":
+            if not isinstance(value, bool):
+                errors.append(f"{descriptor.name} must be a boolean.")
+                continue
+        elif descriptor.value_type == "integer":
+            if not isinstance(value, int) or isinstance(value, bool):
+                errors.append(f"{descriptor.name} must be an integer.")
+                continue
+            if descriptor.minimum is not None and value < descriptor.minimum:
+                errors.append(f"{descriptor.name} must be at least {descriptor.minimum}.")
+                continue
+            if descriptor.maximum is not None and value > descriptor.maximum:
+                errors.append(f"{descriptor.name} must be at most {descriptor.maximum}.")
+                continue
+            if descriptor.step is not None and descriptor.minimum is not None:
+                if (value - descriptor.minimum) % descriptor.step != 0:
+                    errors.append(f"{descriptor.name} must align to step {descriptor.step}.")
+                    continue
+        else:
+            errors.append(f"Unsupported target parameter type for {descriptor.name}: {descriptor.value_type}.")
+            continue
+        canonical[descriptor.name] = value
+    if errors:
+        canonical = {}
+    return ProposalTargetValidation(
+        proposal_id=contract.proposal_id, valid=not errors,
+        canonical_parameters=canonical, errors=errors,
+    )

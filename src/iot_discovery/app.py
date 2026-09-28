@@ -48,7 +48,7 @@ from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
 )
 from .control_profile_proposals import build_reviewed_profile_proposals
-from .control_target_contracts import build_proposal_target_contracts
+from .control_target_contracts import build_proposal_target_contracts, validate_proposal_target
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -142,6 +142,10 @@ class DeviceOverrideRequest(BaseModel):
 
 class OperatorAreaRequest(BaseModel):
     area: str | None = Field(default=None, max_length=80)
+
+
+class ProposalTargetValidationRequest(BaseModel):
+    parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class ControlReviewDecisionRequest(BaseModel):
@@ -1038,6 +1042,22 @@ async def control_profile_target_contracts() -> dict[str, object]:
     decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
     proposals = build_reviewed_profile_proposals(queue, decisions)
     return build_proposal_target_contracts(proposals, devices).model_dump(mode="json")
+
+
+@app.post("/control-profile-target-contracts/{proposal_id}/validate")
+async def validate_control_profile_target(
+    proposal_id: str, request_body: ProposalTargetValidationRequest,
+) -> dict[str, object]:
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    queue = build_control_review_queue(devices, snapshots)
+    decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+    proposals = build_reviewed_profile_proposals(queue, decisions)
+    contracts = build_proposal_target_contracts(proposals, devices)
+    contract = next((item for item in contracts.contracts if item.proposal_id == proposal_id), None)
+    if contract is None:
+        raise HTTPException(status_code=404, detail="Current reviewed profile proposal target contract not found")
+    return validate_proposal_target(contract, request_body.parameters).model_dump(mode="json")
 
 
 @app.post("/operator/control-review-decisions")

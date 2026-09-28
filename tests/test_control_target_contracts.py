@@ -10,7 +10,7 @@ from iot_discovery.control_review_decisions import (
     candidate_review_evidence,
     candidate_review_fingerprint,
 )
-from iot_discovery.control_target_contracts import build_proposal_target_contracts
+from iot_discovery.control_target_contracts import build_proposal_target_contracts, validate_proposal_target
 from iot_discovery.live_state import LiveStateStore
 from iot_discovery.mcp_api import create_mcp_server
 from iot_discovery.models import DeviceRecord
@@ -124,4 +124,94 @@ def test_mcp_target_contracts_remain_read_only():
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     assert "control_profile_target_contracts" in names
     for name in ("select_proposal_target", "persist_proposal_target", "register_control_profile", "grant_control_authority"):
+        assert name not in names
+
+
+def test_target_validation_accepts_exact_boolean_and_persists_nothing():
+    device, _, _, proposals = device_and_proposal()
+    contract = build_proposal_target_contracts(proposals, [device]).contracts[0]
+    result = validate_proposal_target(contract, {"on": True})
+    assert result.valid is True
+    assert result.canonical_parameters == {"on": True}
+    assert result.errors == []
+    assert result.validation_only is True
+    assert result.target_selection_performed is False
+    assert result.target_persisted is False
+    assert result.command_planned is False
+    assert result.profile_registered is False
+    assert result.control_authority_granted is False
+    assert result.device_mutation_performed is False
+
+
+def test_target_validation_rejects_type_missing_and_unknown_keys():
+    device, _, _, proposals = device_and_proposal()
+    contract = build_proposal_target_contracts(proposals, [device]).contracts[0]
+    wrong = validate_proposal_target(contract, {"on": 1})
+    assert wrong.valid is False
+    assert wrong.canonical_parameters == {}
+    assert "must be a boolean" in wrong.errors[0]
+    missing = validate_proposal_target(contract, {})
+    assert missing.valid is False
+    assert "Missing required target parameter: on." in missing.errors
+    extra = validate_proposal_target(contract, {"on": True, "extra": 1})
+    assert extra.valid is False
+    assert extra.canonical_parameters == {}
+    assert any("Unknown target parameter" in item for item in extra.errors)
+
+
+def test_target_validation_enforces_brightness_bounds():
+    device = DeviceRecord(
+        id="dimmer-v", names={"Dimmer"}, model="KS230",
+        ip_addresses={"192.168.99.71"}, mac_addresses={"01:23:45:67:89:ac"},
+        capabilities={"kasa.local", "kasa.dimmer", "power.switch"},
+    )
+    state = LiveStateStore()
+    live = asyncio.run(state.update(device.id, "kasa-local", {"light.brightness": 40, "power.on": False}, stale_after_seconds=600))
+    queue = build_control_review_queue([device], {device.id: live})
+    candidate = next(item for item in queue.candidates if item.operation == "light.set_brightness")
+    record = {
+        "id": 9, "reviewed_at": "2026-09-28T15:00:00+00:00",
+        "device_id": candidate.device_id, "device_name": candidate.device_name,
+        "adapter_id": candidate.adapter_id, "operation": candidate.operation,
+        "decision": "approved", "evidence_fingerprint": candidate_review_fingerprint(candidate),
+        "evidence": candidate_review_evidence(candidate), "note": None,
+    }
+    proposals = build_reviewed_profile_proposals(queue, [record])
+    contract = build_proposal_target_contracts(proposals, [device]).contracts[0]
+    assert validate_proposal_target(contract, {"brightness": 0}).valid is True
+    assert validate_proposal_target(contract, {"brightness": 100}).valid is True
+    assert validate_proposal_target(contract, {"brightness": -1}).valid is False
+    assert validate_proposal_target(contract, {"brightness": 101}).valid is False
+    assert validate_proposal_target(contract, {"brightness": True}).valid is False
+
+
+def test_rest_target_validation_is_dry_run_only(monkeypatch):
+    device, state, record, proposals = device_and_proposal()
+    proposal_id = proposals.proposals[0].proposal_id
+    async def list_devices(): return [device]
+    monkeypatch.setattr(app_module.registry, "list_devices", list_devices)
+    monkeypatch.setattr(app_module, "live_state", state)
+    monkeypatch.setattr(app_module.STORE, "control_review_decisions", lambda *, latest_only=True, limit=100: [record][:limit])
+    with TestClient(app) as client:
+        response = client.post(f"/control-profile-target-contracts/{proposal_id}/validate", json={"parameters": {"on": True}})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["valid"] is True
+    assert payload["canonical_parameters"] == {"on": True}
+    assert payload["validation_only"] is True
+    assert payload["target_persisted"] is False
+    assert payload["command_planned"] is False
+    assert payload["profile_registered"] is False
+    assert payload["control_authority_granted"] is False
+    assert payload["device_mutation_performed"] is False
+
+
+def test_mcp_exposes_validation_but_no_target_persistence_tool():
+    device, state, record, _ = device_and_proposal()
+    class Registry:
+        async def list_devices(self): return [device]
+    server = create_mcp_server(Registry(), _discoverer, state, lambda latest_only, limit: [record][:limit])
+    names = {tool.name for tool in asyncio.run(server.list_tools())}
+    assert "validate_control_profile_target" in names
+    for name in ("select_proposal_target", "persist_proposal_target", "register_proposal_target", "activate_proposal_target"):
         assert name not in names
