@@ -75,6 +75,7 @@ Key endpoints include:
 - GET /inactive-control-profile-promotion-records (immutable inert promotion records; never part of the executable registry)
 - GET /inactive-control-profile-promotion-record-readiness (read-only current/stale assessment for inert promotion records)
 - `GET /inactive-control-profile-executable-registration-contracts` (read-only executable-profile candidate shape + registration blockers; no registry mutation)
+- `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys; never persisted)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -344,7 +345,7 @@ Schema v10 adds `inert_promotion_records`, an immutable append-only metadata reg
 
 `GET /inactive-control-profile-promotion-record-readiness` and MCP `inactive_control_profile_promotion_record_readiness` re-evaluate every inert record against the current promotion proposal set. The assessment fails closed if approval/readiness disappears or any immutable binding drifts, including the deterministic record ID, activation decision/fingerprint, identity pins, target parameters, or recovery shape. A current result is informational only and still reports no executable registration, promotion support, activation support, authority, or device mutation.
 
-`GET /inactive-control-profile-executable-registration-contracts` and MCP `inactive_control_profile_executable_registration_contracts` translate current inert promotion records into deterministic executable-profile candidate shapes without touching the executable registry. The contract intentionally leaves concrete required-state baseline values unbound and identifies three hard blockers: explicit operator authorization for executable registration, a runtime baseline-binding contract, and a dedicated audited dynamic registry separate from the code-defined `MappingProxyType`. Every contract reports `registration_supported=false`, `registration_ready=false`, `executable_registry_mutation_supported=false`, `armable=false`, and no control authority.
+`GET /inactive-control-profile-executable-registration-contracts` and MCP `inactive_control_profile_executable_registration_contracts` translate current inert promotion records into deterministic executable-profile candidate shapes without touching the executable registry. `GET /inactive-control-profile-runtime-baseline-bindings` and MCP `inactive_control_profile_runtime_baseline_bindings` now satisfy the technical baseline-binding prerequisite only when every required state key is present, fresh, and sourced from the expected normalized state provider. Bound values are transient and never persisted into the candidate or database. Explicit operator authorization and a dedicated audited dynamic registry separate from the code-defined `MappingProxyType` remain deliberately unimplemented, so every contract continues to report `registration_supported=false`, `registration_ready=false`, `executable_registry_mutation_supported=false`, `armable=false`, and no control authority.
 
 ### Execution boundary
 

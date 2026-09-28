@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import hashlib
 import json
@@ -89,6 +89,7 @@ def _contract_id(record: dict[str, Any]) -> str:
 def build_executable_profile_registration_contracts(
     records: list[dict[str, Any]],
     readiness: InertPromotionRecordReadinessSet,
+    *, baseline_status: dict[str, tuple[bool, str]] | None = None,
 ) -> ExecutableProfileRegistrationContractSet:
     readiness_by_id = {item.record_id: item for item in readiness.records}
     contracts: list[ExecutableProfileRegistrationContract] = []
@@ -113,6 +114,13 @@ def build_executable_profile_registration_contracts(
             recovery_shape=list(record.get("recovery_shape") or []),
             runtime_baseline_binding_required=bool(state_keys),
         )
+        baseline = (baseline_status or {}).get(record_id)
+        baseline_implemented = baseline is not None
+        baseline_satisfied = bool(baseline and baseline[0])
+        baseline_reason = (
+            baseline[1] if baseline is not None
+            else "Runtime baseline binding has not been evaluated."
+        )
         prerequisites = [
             ExecutableProfileRegistrationPrerequisite(
                 key="promotion_record.current",
@@ -129,9 +137,8 @@ def build_executable_profile_registration_contracts(
             ExecutableProfileRegistrationPrerequisite(
                 key="registration.runtime_baseline_binding",
                 description="Required state keys must be bound to fresh runtime baseline values before an executable session can be constructed.",
-                implemented=False, satisfied=False,
-                reason=("Required state values are intentionally not persisted in promotion evidence."
-                        if state_keys else "A dedicated runtime-baseline registration contract is not implemented."),
+                implemented=baseline_implemented, satisfied=baseline_satisfied,
+                reason=baseline_reason,
             ),
             ExecutableProfileRegistrationPrerequisite(
                 key="registration.dynamic_registry",
