@@ -53,6 +53,7 @@ from .inactive_control_profiles import (
     inactive_profile_id, render_inactive_profile_record, validate_inactive_profile_registration,
 )
 from .inactive_profile_readiness import assess_inactive_profile_readiness
+from .activation_prerequisites import build_activation_prerequisite_contracts
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -1089,6 +1090,19 @@ async def inactive_control_profile_readiness() -> dict[str, object]:
     contracts = build_proposal_target_contracts(proposals, devices)
     records = STORE.inactive_control_profiles(limit=5000)
     return assess_inactive_profile_readiness(records, proposals, contracts).model_dump(mode="json")
+
+
+@app.get("/inactive-control-profile-activation-prerequisites")
+async def inactive_control_profile_activation_prerequisites() -> dict[str, object]:
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    queue = build_control_review_queue(devices, snapshots)
+    decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+    proposals = build_reviewed_profile_proposals(queue, decisions)
+    contracts = build_proposal_target_contracts(proposals, devices)
+    records = STORE.inactive_control_profiles(limit=5000)
+    readiness = assess_inactive_profile_readiness(records, proposals, contracts)
+    return build_activation_prerequisite_contracts(records, readiness).model_dump(mode="json")
 
 
 @app.post("/operator/inactive-control-profiles")
