@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from iot_discovery import kasa_runtime, live_state, state_providers as provider_module
+from iot_discovery import kasa_runtime, live_state, state_providers as provider_module, upnp_runtime
 from iot_discovery.models import DeviceRecord
 from iot_discovery.state_providers import (
     StateProviderNotImplemented,
@@ -64,3 +64,21 @@ def test_kasa_provider_dispatches_reader_and_normalizer(monkeypatch):
     assert result.provider_id == "kasa-local"
     assert result.state is sentinel
     assert result.normalized_values == {"power.on": True}
+
+
+def test_upnp_provider_uses_partial_merge_semantics(monkeypatch):
+    device = DeviceRecord(
+        id="tv-1", names={"TV"}, capabilities={"media.upnp_renderer"},
+    )
+    state = upnp_runtime.UpnpAVState(
+        verified=True, transport_state="STOPPED",
+    )
+
+    async def fake_read(target, timeout=3.0):
+        assert target is device
+        return state
+
+    monkeypatch.setattr(upnp_runtime, "read_upnp_av_state", fake_read)
+    result = asyncio.run(read_state_provider(device, "upnp-av"))
+    assert result.normalized_values == {"media.transport_state": "STOPPED"}
+    assert result.replace_source is False
