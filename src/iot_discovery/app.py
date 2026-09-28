@@ -48,6 +48,7 @@ from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
 )
 from .control_profile_proposals import build_reviewed_profile_proposals
+from .control_target_contracts import build_proposal_target_contracts
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -1027,6 +1028,16 @@ async def control_profile_proposals() -> dict[str, object]:
     queue = build_control_review_queue(devices, snapshots)
     decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
     return build_reviewed_profile_proposals(queue, decisions).model_dump(mode="json")
+
+
+@app.get("/control-profile-target-contracts")
+async def control_profile_target_contracts() -> dict[str, object]:
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    queue = build_control_review_queue(devices, snapshots)
+    decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+    proposals = build_reviewed_profile_proposals(queue, decisions)
+    return build_proposal_target_contracts(proposals, devices).model_dump(mode="json")
 
 
 @app.post("/operator/control-review-decisions")
