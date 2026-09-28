@@ -34,6 +34,7 @@ from .promotion_proposals import build_executable_profile_promotion_proposals
 from .promotion_records import render_inert_promotion_record
 from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
+from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -329,9 +330,46 @@ def create_mcp_server(
         record_readiness = assess_inert_promotion_record_readiness(
             promotion_records, promotion_proposals
         )
-        return build_executable_profile_registration_contracts(
+        preliminary = build_executable_profile_registration_contracts(
             promotion_records, record_readiness
+        )
+        bindings = bind_executable_profile_runtime_baselines(preliminary, snapshots)
+        status = {
+            item.promotion_record_id: (
+                item.binding_ready,
+                "Fresh normalized runtime baseline is bound transiently."
+                if item.binding_ready
+                else " ".join(item.blockers) or "Runtime baseline binding is not ready.",
+            )
+            for item in bindings.bindings
+        }
+        return build_executable_profile_registration_contracts(
+            promotion_records, record_readiness, baseline_status=status
         ).model_dump(mode="json")
+
+    @server.tool(description="Bind executable-profile candidate required-state keys to fresh normalized live-state values transiently. Read-only; values are not persisted and no command, registry mutation, activation, grant, or device mutation occurs.")
+    async def inactive_control_profile_runtime_baseline_bindings() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await state_store.list()}
+        queue = build_control_review_queue(devices, snapshots)
+        proposals = build_reviewed_profile_proposals(queue, decision_loader(True, 5000))
+        target_contracts = build_proposal_target_contracts(proposals, devices)
+        inactive_records = profile_loader(5000)
+        readiness = assess_inactive_profile_readiness(inactive_records, proposals, target_contracts)
+        promotion_proposals = build_executable_profile_promotion_proposals(
+            inactive_records, readiness, activation_loader(True, 5000)
+        )
+        promotion_records = promotion_record_loader_fn(5000)
+        record_readiness = assess_inert_promotion_record_readiness(
+            promotion_records, promotion_proposals
+        )
+        registration_contracts = build_executable_profile_registration_contracts(
+            promotion_records, record_readiness
+        )
+        return bind_executable_profile_runtime_baselines(
+            registration_contracts, snapshots
+        ).model_dump(mode="json")
+
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
     async def inactive_control_profile_activation_decisions(
         latest_only: bool = True, limit: int = 1000,

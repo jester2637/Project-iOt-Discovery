@@ -58,6 +58,7 @@ from .promotion_proposals import build_executable_profile_promotion_proposals
 from .promotion_records import build_inert_promotion_record, render_inert_promotion_record
 from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
+from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1171,10 +1172,36 @@ async def inactive_control_profile_promotion_record_readiness() -> dict[str, obj
     return readiness.model_dump(mode="json")
 
 
+async def _current_executable_registration_context():
+    records, readiness = await _current_promotion_record_readiness()
+    preliminary = build_executable_profile_registration_contracts(records, readiness)
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    bindings = bind_executable_profile_runtime_baselines(preliminary, snapshots)
+    status = {
+        item.promotion_record_id: (
+            item.binding_ready,
+            "Fresh normalized runtime baseline is bound transiently."
+            if item.binding_ready
+            else " ".join(item.blockers) or "Runtime baseline binding is not ready.",
+        )
+        for item in bindings.bindings
+    }
+    contracts = build_executable_profile_registration_contracts(
+        records, readiness, baseline_status=status
+    )
+    return contracts, bindings
+
+
 @app.get("/inactive-control-profile-executable-registration-contracts")
 async def inactive_control_profile_executable_registration_contracts() -> dict[str, object]:
-    records, readiness = await _current_promotion_record_readiness()
-    return build_executable_profile_registration_contracts(records, readiness).model_dump(mode="json")
+    contracts, _ = await _current_executable_registration_context()
+    return contracts.model_dump(mode="json")
+
+
+@app.get("/inactive-control-profile-runtime-baseline-bindings")
+async def inactive_control_profile_runtime_baseline_bindings() -> dict[str, object]:
+    _, bindings = await _current_executable_registration_context()
+    return bindings.model_dump(mode="json")
 
 @app.post("/operator/inactive-control-profile-promotion-records")
 async def operator_record_inert_promotion(
