@@ -66,6 +66,7 @@ Key endpoints include:
 - `GET /control-review-decisions` (append-only human-review decision history)
 - `GET /control-profile-proposals` (deterministic structural previews from current approved review evidence; no profile creation)
 - `GET /control-profile-target-contracts` (read-only canonical target parameter types/ranges for current proposals; no target selection or persistence)
+- `POST /control-profile-target-contracts/{proposal_id}/validate` (transient contract validation only; no planning, persistence, profile creation, or device mutation)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -316,7 +317,9 @@ A review decision is intentionally not a safe-control profile: ledger responses 
 
 `GET /control-profile-proposals` and the read-only MCP tool `control_profile_proposals` derive deterministic structural proposal previews only from the latest `approved` decision whose fingerprint still matches a currently review-ready candidate. Each preview carries the approved identity/adapter/operation binding, required capability and state-key set, target parameter-key shape, and ordered recovery command shape. It deliberately contains no concrete target parameters or transient baseline values. Proposal IDs remain stable when transient state changes but structural evidence does not. Rejected, stale, missing, or currently blocked reviews yield no proposal. These previews always report `target_parameters_selected=false`, `profile_registered=false`, `registration_ready=false`, `automatic_registration_allowed=false`, and `control_authority_granted=false`; no persistent profile table, grant, broker, lease, write gate, or execution path is added.
 
-`GET /control-profile-target-contracts` and MCP `control_profile_target_contracts` bind each current reviewed proposal back to the canonical device control catalog and expose only the target parameter contract: names, types, required flags, numeric bounds, and step. A contract is validation-ready only when exactly one current device/adapter/operation catalog entry exists and its parameter-key shape still matches the reviewed proposal. Shape drift fails closed. This layer performs no target selection or validation request, persists no target value, creates no profile, and grants no control authority.
+`GET /control-profile-target-contracts` and MCP `control_profile_target_contracts` bind each current reviewed proposal back to the canonical device control catalog and expose only the target parameter contract: names, types, required flags, numeric bounds, and step. A contract is validation-ready only when exactly one current device/adapter/operation catalog entry exists and its parameter-key shape still matches the reviewed proposal. Shape drift fails closed. This layer performs no target selection or persistence, creates no profile, and grants no control authority.
+
+`POST /control-profile-target-contracts/{proposal_id}/validate` and MCP `validate_control_profile_target` accept hypothetical target parameters for transient validation against that current contract. Validation requires exact JSON types and canonical parameter names, rejects unknown or missing keys, and enforces bounds/steps. It does not invoke the command planner, produce a protocol action, persist a target, register a profile, grant control authority, or mutate a device. A stale or absent proposal has no validation surface.
 
 ### Execution boundary
 
