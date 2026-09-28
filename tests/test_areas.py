@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -41,7 +41,7 @@ def test_v4_override_schema_migrates_area_without_losing_row(tmp_path):
         columns = {row[1] for row in connection.execute("PRAGMA table_info(device_overrides)")}
         version = connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
     assert "area" in columns
-    assert int(version) == SCHEMA_VERSION == 8
+    assert int(version) == SCHEMA_VERSION == 9
     loaded = store.load_device_override("device-1")
     assert loaded["name"] == "Desk Lamp"
     assert loaded["note"] == "keep me"

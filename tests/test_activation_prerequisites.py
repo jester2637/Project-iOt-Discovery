@@ -78,13 +78,13 @@ def test_default_contract_is_descriptive_and_activation_remains_unsupported(monk
     assert contract.activation_supported is False and contract.activation_ready is False
     assert contract.control_authority_granted is False and contract.device_mutation_performed is False
     assert items["profile.current"].satisfied is True
-    assert items["activation.explicit_approval"].implemented is False
+    assert items["activation.explicit_approval"].implemented is True
     assert items["activation.executable_profile_promotion"].implemented is False
     assert items["broker.enabled"].satisfied is False
     assert items["control.global_enabled"].satisfied is False
     assert items["executor.implemented"].satisfied is True
     assert items["executor.provider_gate"].satisfied is False
-    assert contract.unimplemented_count == 2
+    assert contract.unimplemented_count == 1
     assert contract.all_prerequisites_satisfied is False
 
 
@@ -133,6 +133,7 @@ def test_rest_and_mcp_prerequisite_contracts_are_read_only(monkeypatch):
     monkeypatch.setattr(app_module, "live_state", state)
     monkeypatch.setattr(app_module.STORE, "control_review_decisions", lambda *, latest_only=True, limit=100: [decision])
     monkeypatch.setattr(app_module.STORE, "inactive_control_profiles", lambda *, limit=1000: [profile])
+    monkeypatch.setattr(app_module.STORE, "inactive_profile_activation_decisions", lambda *, latest_only=True, limit=1000: [])
     with TestClient(app) as client:
         response = client.get("/inactive-control-profile-activation-prerequisites")
         schema = client.get("/openapi.json").json()

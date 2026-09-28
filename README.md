@@ -70,6 +70,7 @@ Key endpoints include:
 - `GET /inactive-control-profiles` (persisted reviewed profiles; always inactive/non-armable)
 - `GET /inactive-control-profile-readiness` (read-only current/stale assessment for stored inactive profiles; activation remains unsupported)
 - `GET /inactive-control-profile-activation-prerequisites` (read-only prerequisite contract; no activation/arm/grant action)
+- `GET /inactive-control-profile-activation-decisions` (append-only human activation-review history; metadata only)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -79,6 +80,7 @@ Key endpoints include:
 - `PUT /operator/devices/{device_id}/area` (paired operator session + CSRF; registry metadata only)
 - `POST /operator/control-review-decisions` (paired operator session + CSRF; review metadata only, never control authority)
 - `POST /operator/inactive-control-profiles` (paired operator session + CSRF; registers immutable inactive metadata only)
+- `POST /operator/inactive-control-profile-activation-decisions` (paired operator session + CSRF; activation approval/rejection metadata only)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -329,7 +331,7 @@ Schema v8 adds `inactive_control_profiles`, an immutable registry for explicit o
 
 `GET /inactive-control-profile-readiness` and MCP `inactive_control_profile_readiness` re-evaluate stored inactive profiles against the current approved proposal set and current target contracts. The assessment fails closed if the approved proposal disappears, any stored structural binding drifts, or the persisted target no longer satisfies the planner-free contract validator. A current result is informational only: every result still reports `activation_supported=false`, `activation_performed=false`, `control_authority_granted=false`, and `device_mutation_performed=false`.
 
-`GET /inactive-control-profile-activation-prerequisites` and MCP `inactive_control_profile_activation_prerequisites` describe, without changing, the additional structural, human-approval, authority, execution, and runtime conditions that would have to exist before an inactive profile could ever approach activation. The contract reads current policy/broker/executor/lease state but performs no mutation. Two required prerequisites are intentionally unimplemented in this layer: a separate explicit activation-approval record and an audited promotion path from the inactive registry into the executable safe-control registry. Consequently, runtime configuration alone cannot make an inactive profile activatable; all contracts continue to report `activation_supported=false`, `activation_ready=false`, `activation_performed=false`, and `control_authority_granted=false`.
+`GET /inactive-control-profile-activation-prerequisites` and MCP `inactive_control_profile_activation_prerequisites` describe, without changing, the additional structural, human-approval, authority, execution, and runtime conditions that would have to exist before an inactive profile could ever approach activation. The contract reads current policy/broker/executor/lease state but performs no mutation. Schema v9 adds an append-only activation-approval ledger for inactive profiles. A paired operator may record `approved` or `rejected` metadata only when the submitted SHA-256 fingerprint exactly matches the current immutable inactive-profile evidence; approval also requires the current inactive-profile readiness assessment to pass. The latest exact/current approval can satisfy the human-approval prerequisite, while stale/rejected evidence fails closed. The audited promotion path from the inactive registry into the executable safe-control registry remains intentionally unimplemented, so approval cannot activate, arm, promote, grant, or execute anything. Runtime configuration alone still cannot make an inactive profile activatable; all contracts continue to report `activation_supported=false`, `activation_ready=false`, `activation_performed=false`, and `control_authority_granted=false`.
 
 ### Execution boundary
 

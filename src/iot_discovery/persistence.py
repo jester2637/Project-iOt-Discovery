@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 class SQLiteStore:
@@ -127,6 +127,20 @@ class SQLiteStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_inactive_control_profiles_device
                     ON inactive_control_profiles(device_id, adapter_id, operation);
+                CREATE TABLE IF NOT EXISTS inactive_profile_activation_decisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    reviewed_at TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    proposal_id TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
+                    evidence_fingerprint TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    note TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_inactive_activation_decision_profile
+                    ON inactive_profile_activation_decisions(profile_id, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_inactive_activation_decision_time
+                    ON inactive_profile_activation_decisions(reviewed_at DESC);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -402,6 +416,63 @@ class SQLiteStore:
                 (limit,),
             ).fetchall()
         return [json.loads(row["profile_json"]) for row in rows]
+
+    def save_inactive_profile_activation_decision(
+        self, *, profile_id: str, proposal_id: str, decision: str,
+        evidence_fingerprint: str, evidence: dict[str, Any], note: str | None = None,
+    ) -> int:
+        if decision not in {"approved", "rejected"}:
+            raise ValueError(f"Unsupported activation decision: {decision}")
+        reviewed_at = utcnow().isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO inactive_profile_activation_decisions(
+                    reviewed_at, profile_id, proposal_id, decision,
+                    evidence_fingerprint, evidence_json, note
+                ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    reviewed_at, profile_id, proposal_id, decision, evidence_fingerprint,
+                    json.dumps(evidence, sort_keys=True, separators=(",", ":")), note,
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def inactive_profile_activation_decisions(
+        self, *, latest_only: bool = True, limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            if latest_only:
+                rows = connection.execute(
+                    """
+                    SELECT d.* FROM inactive_profile_activation_decisions AS d
+                    WHERE d.id IN (
+                        SELECT MAX(id) FROM inactive_profile_activation_decisions
+                        GROUP BY profile_id
+                    )
+                    ORDER BY d.id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM inactive_profile_activation_decisions ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [
+            {
+                "id": int(row["id"]), "reviewed_at": row["reviewed_at"],
+                "profile_id": row["profile_id"], "proposal_id": row["proposal_id"],
+                "decision": row["decision"],
+                "evidence_fingerprint": row["evidence_fingerprint"],
+                "evidence": json.loads(row["evidence_json"]), "note": row["note"],
+                "activation_performed": False, "promotion_performed": False,
+                "control_authority_granted": False,
+            }
+            for row in rows
+        ]
 
     def save_live_state_fields(
         self,
