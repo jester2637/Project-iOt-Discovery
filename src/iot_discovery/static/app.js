@@ -14,6 +14,7 @@ const state = {
   controlInventory: null,
   controlReviewQueue: null,
   controlProfileProposals: null,
+  controlTargetContracts: null,
   areaInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
@@ -475,14 +476,16 @@ async function refreshDeviceLiveState(deviceId) {
 
 async function refreshControlReview() {
   try {
-    const [reviewResponse, proposalResponse] = await Promise.all([
-      fetch("/control-review-candidates"), fetch("/control-profile-proposals")
+    const [reviewResponse, proposalResponse, contractResponse] = await Promise.all([
+      fetch("/control-review-candidates"), fetch("/control-profile-proposals"), fetch("/control-profile-target-contracts")
     ]);
     state.controlReviewQueue = reviewResponse.ok ? await reviewResponse.json() : null;
     state.controlProfileProposals = proposalResponse.ok ? await proposalResponse.json() : null;
+    state.controlTargetContracts = contractResponse.ok ? await contractResponse.json() : null;
   } catch {
     state.controlReviewQueue = null;
     state.controlProfileProposals = null;
+    state.controlTargetContracts = null;
   }
   renderControlReviewSummary();
 }
@@ -495,6 +498,21 @@ function controlProfileProposal(deviceId, adapterId, operation) {
   return (state.controlProfileProposals?.proposals || []).find((item) =>
     item.device_id === deviceId && item.adapter_id === adapterId && item.operation === operation
   ) || null;
+}
+
+function controlTargetContract(proposalId) {
+  return (state.controlTargetContracts?.contracts || []).find((item) => item.proposal_id === proposalId) || null;
+}
+
+function renderTargetContract(contract) {
+  if (!contract) return "";
+  const params = (contract.parameters || []).map((item) => {
+    const bounds = item.minimum != null || item.maximum != null
+      ? ` ${item.minimum ?? ""}?${item.maximum ?? ""}` : "";
+    return `${item.name}: ${item.value_type}${bounds}`;
+  }).join(", ") || "no parameters";
+  const blockers = (contract.blockers || []).join("; ");
+  return `<small>Target contract: ${escapeHtml(params)} ? validation_ready=${contract.validation_ready === true}${blockers ? ` ? ${escapeHtml(blockers)}` : ""}</small>`;
 }
 
 function controlReviewStatusLabel(item) {
@@ -515,10 +533,12 @@ function renderControlReviewCandidates(deviceId) {
     const reviewedAt = item.reviewed_at ? `<small>Reviewed: ${escapeHtml(new Date(item.reviewed_at).toLocaleString())}</small>` : "";
     const blockers = item.blockers?.length ? `<div class="control-blockers">${item.blockers.map((value) => `<small>- ${escapeHtml(value)}</small>`).join("")}</div>` : "";
     const proposal = controlProfileProposal(item.device_id, item.adapter_id, item.operation);
+    const contract = proposal ? controlTargetContract(proposal.proposal_id) : null;
     const proposalPreview = proposal ? `<div class="control-profile-proposal">
       <small><strong>Structural proposal:</strong> ${escapeHtml(proposal.proposal_id)}</small>
       <small>Target parameter shape: ${escapeHtml((proposal.target_parameter_keys || []).join(", ") || "none")} ? Required state: ${escapeHtml((proposal.required_state_keys || []).join(", ") || "none")}</small>
-      <small class="control-boundary">Preview only ? target_parameters_selected=${proposal.target_parameters_selected === true} ? profile_registered=${proposal.profile_registered === true} ? control_authority_granted=${proposal.control_authority_granted === true}</small>
+      ${renderTargetContract(contract)}
+      <small class="control-boundary">Preview only ? target_parameters_selected=${proposal.target_parameters_selected === true} ? target_persisted=${contract?.target_persisted === true} ? profile_registered=${proposal.profile_registered === true} ? control_authority_granted=${proposal.control_authority_granted === true}</small>
     </div>` : "";
     return `<div class="control-review-card" data-review-operation="${escapeHtml(item.operation)}">
       <div class="control-review-heading"><strong>${escapeHtml(item.label)}</strong><span class="review-candidate-chip ${statusClass}">${escapeHtml(controlReviewStatusLabel(item))}</span></div>
@@ -744,8 +764,8 @@ function renderStats(stats) {
 
 async function refresh() {
   refreshStorage();
-  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes, reviewRes, proposalRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas"), fetch("/control-review-candidates"), fetch("/control-profile-proposals")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes, reviewRes, proposalRes, contractRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas"), fetch("/control-review-candidates"), fetch("/control-profile-proposals"), fetch("/control-profile-target-contracts")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
@@ -754,6 +774,7 @@ async function refresh() {
   state.areaInventory = areasRes.ok ? await areasRes.json() : null;
   state.controlReviewQueue = reviewRes.ok ? await reviewRes.json() : null;
   state.controlProfileProposals = proposalRes.ok ? await proposalRes.json() : null;
+  state.controlTargetContracts = contractRes.ok ? await contractRes.json() : null;
   renderControlReviewSummary();
   renderStats(await statsRes.json());
   renderControlCenter();
