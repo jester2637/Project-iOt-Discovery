@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 class SQLiteStore:
@@ -141,6 +141,21 @@ class SQLiteStore:
                     ON inactive_profile_activation_decisions(profile_id, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_inactive_activation_decision_time
                     ON inactive_profile_activation_decisions(reviewed_at DESC);
+                CREATE TABLE IF NOT EXISTS inert_promotion_records (
+                    record_id TEXT PRIMARY KEY,
+                    promotion_proposal_id TEXT NOT NULL UNIQUE,
+                    recorded_at TEXT NOT NULL,
+                    inactive_profile_id TEXT NOT NULL,
+                    proposal_id TEXT NOT NULL,
+                    activation_decision_id INTEGER NOT NULL,
+                    activation_evidence_fingerprint TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    record_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_inert_promotion_record_device
+                    ON inert_promotion_records(device_id, adapter_id, operation);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -473,6 +488,34 @@ class SQLiteStore:
             }
             for row in rows
         ]
+
+    def save_inert_promotion_record(self, record: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO inert_promotion_records(
+                    record_id, promotion_proposal_id, recorded_at, inactive_profile_id,
+                    proposal_id, activation_decision_id, activation_evidence_fingerprint,
+                    device_id, adapter_id, operation, record_json
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record["record_id"], record["promotion_proposal_id"], record["recorded_at"],
+                    record["inactive_profile_id"], record["proposal_id"],
+                    int(record["activation_decision_id"]), record["activation_evidence_fingerprint"],
+                    record["device_id"], record["adapter_id"], record["operation"],
+                    json.dumps(record, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+
+    def inert_promotion_records(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT record_json FROM inert_promotion_records ORDER BY recorded_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [json.loads(row["record_json"]) for row in rows]
 
     def save_live_state_fields(
         self,

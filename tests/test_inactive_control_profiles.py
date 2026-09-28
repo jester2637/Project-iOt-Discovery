@@ -80,7 +80,7 @@ def test_schema_v8_persists_inactive_profile_without_activation_surface(tmp_path
         store.save_inactive_control_profile({**profile, "profile_id": "inactive-other"})
     with sqlite3.connect(store.path) as connection:
         version = int(connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
-    assert version == SCHEMA_VERSION == 9
+    assert version == SCHEMA_VERSION == 10
 
 
 def test_operator_registration_requires_current_approved_proposal_and_stays_inactive(monkeypatch):

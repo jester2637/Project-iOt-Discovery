@@ -31,6 +31,7 @@ from .control_target_contracts import build_proposal_target_contracts, validate_
 from .inactive_profile_readiness import assess_inactive_profile_readiness
 from .activation_prerequisites import build_activation_prerequisite_contracts
 from .promotion_proposals import build_executable_profile_promotion_proposals
+from .promotion_records import render_inert_promotion_record
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -42,6 +43,7 @@ Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
 ReviewDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 InactiveProfileLoader = Callable[[int], list[dict[str, Any]]]
 ActivationDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
+PromotionRecordLoader = Callable[[int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -72,11 +74,13 @@ def create_mcp_server(
     review_decision_loader: ReviewDecisionLoader | None = None,
     inactive_profile_loader: InactiveProfileLoader | None = None,
     activation_decision_loader: ActivationDecisionLoader | None = None,
+    promotion_record_loader: PromotionRecordLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
     profile_loader = inactive_profile_loader or (lambda limit: [])
     activation_loader = activation_decision_loader or (lambda latest_only, limit: [])
+    promotion_record_loader_fn = promotion_record_loader or (lambda limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -282,6 +286,16 @@ def create_mcp_server(
             records, readiness, activation_loader(True, 5000)
         ).model_dump(mode="json")
 
+    @server.tool(description="List immutable inert promotion records derived from current approved promotion proposals. Read-only; records are not executable profiles and cannot be armed, activated, granted, or executed through MCP.")
+    async def inactive_control_profile_promotion_records(limit: int = 1000) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        records = [render_inert_promotion_record(item) for item in promotion_record_loader_fn(bounded)]
+        return {
+            "count": len(records), "records": records, "append_only": True,
+            "executable_registry_linked": False, "promotion_supported": False,
+            "promotion_performed": False, "activation_supported": False,
+            "control_authority_granted": False,
+        }
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
     async def inactive_control_profile_activation_decisions(
         latest_only: bool = True, limit: int = 1000,
