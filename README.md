@@ -71,7 +71,8 @@ Key endpoints include:
 - `GET /inactive-control-profile-readiness` (read-only current/stale assessment for stored inactive profiles; activation remains unsupported)
 - `GET /inactive-control-profile-activation-prerequisites` (read-only prerequisite contract; no activation/arm/grant action)
 - `GET /inactive-control-profile-activation-decisions` (append-only human activation-review history; metadata only)
-- `GET /inactive-control-profile-promotion-proposals` (deterministic structural promotion previews only; no executable registration)
+- GET /inactive-control-profile-promotion-proposals (deterministic structural promotion previews only; no executable registration)
+- `GET /inactive-control-profile-promotion-records` (immutable inert promotion records; never part of the executable registry)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -81,7 +82,8 @@ Key endpoints include:
 - `PUT /operator/devices/{device_id}/area` (paired operator session + CSRF; registry metadata only)
 - `POST /operator/control-review-decisions` (paired operator session + CSRF; review metadata only, never control authority)
 - `POST /operator/inactive-control-profiles` (paired operator session + CSRF; registers immutable inactive metadata only)
-- `POST /operator/inactive-control-profile-activation-decisions` (paired operator session + CSRF; activation approval/rejection metadata only)
+- POST /operator/inactive-control-profile-activation-decisions (paired operator session + CSRF; activation approval/rejection metadata only)
+- `POST /operator/inactive-control-profile-promotion-records` (paired operator session + CSRF; records current promotion evidence only, never executable registration)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -306,7 +308,7 @@ On the appliance, configure credentials interactively with `sudo ./scripts/insta
 
 Raw discovery observations are retained for 30 days by default. An hourly background job starts 60 seconds after service startup and processes at most 20 batches of 1,000 rows per run, yielding between batches. Before deleting each batch it aggregates counts and first/last UTC sightings by day, device, and discovery source. Summary creation and raw deletion commit together; an interrupted transaction cannot lose evidence or double-count a retry. Daily summaries are retained for 365 days by UTC day. Records older than that summary window expire entirely. Summary data contains counts and sighting times, not the original observation payloads.
 
-Device identities, names, room assignments, current state, and control audit history are not expired by this job. The Observations metric counts retained detailed rows, not lifetime sightings. The storage panel reports retention, database size, disk space, summarized observations, last cleanup, and warnings. Read-only `GET /storage` returns those metrics plus reusable SQLite space, WAL size, cumulative pruning, and errors; `GET /observation-summaries?device_id=...&limit=100` returns expired-detail daily summaries (limit 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“1000). Recent detail remains available through the existing history endpoints.
+Device identities, names, room assignments, current state, and control audit history are not expired by this job. The Observations metric counts retained detailed rows, not lifetime sightings. The storage panel reports retention, database size, disk space, summarized observations, last cleanup, and warnings. Read-only `GET /storage` returns those metrics plus reusable SQLite space, WAL size, cumulative pruning, and errors; `GET /observation-summaries?device_id=...&limit=100` returns expired-detail daily summaries (limit 1ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“1000). Recent detail remains available through the existing history endpoints.
 
 Configuration: `IOT_DISCOVERY_OBSERVATION_RETENTION_ENABLED=0` disables automatic cleanup, `IOT_DISCOVERY_OBSERVATION_RETENTION_DAYS` sets raw days (default 30), and `IOT_DISCOVERY_OBSERVATION_SUMMARY_DAYS` sets summary days (default 365). Invalid values stop startup rather than choosing a destructive fallback. Summary days must be at least raw days; both must be between 1 and 3650. Retention duration is an age policy, not a hard byte cap: unusually high ingestion can still exhaust storage. Low disk warnings trigger below 10% free or 1 GiB; investigate rather than deleting unrelated data automatically.
 
@@ -336,10 +338,12 @@ Schema v8 adds `inactive_control_profiles`, an immutable registry for explicit o
 
 `GET /inactive-control-profile-promotion-proposals` and MCP `inactive_control_profile_promotion_proposals` derive deterministic structural previews only when an inactive profile is currently ready and its latest activation decision is an exact current approval. The preview binds the inactive profile, approval decision/fingerprint, identity pins, canonical target parameters, and recovery shape into a stable promotion-proposal ID. It does not register an executable profile or expose any mutation tool; every preview reports `executable_profile_registered=false`, `promotion_supported=false`, `promotion_performed=false`, `activation_supported=false`, and `control_authority_granted=false`.
 
+Schema v10 adds `inert_promotion_records`, an immutable append-only metadata registry for explicitly recording a currently recomputed promotion proposal. Recording requires the paired operator + CSRF boundary and rejects stale or duplicate proposal IDs. The stored snapshot remains structurally isolated from the code-registered safe-control `_PROFILES` mapping: it is never executable, linked, armable, activated, granted, or consumed by session planning. REST and MCP listing surfaces are read-only, and no update/delete/register-executable/arm/activate/grant action exists for these records.
+
 ### Execution boundary
 
 Read-only REST/dashboard/MCP access currently assumes a trusted local network. Mutating device control is disabled by default with `IOT_DISCOVERY_CONTROL_ENABLED=0`; Kasa writes also have an independent default-off `IOT_DISCOVERY_KASA_WRITE_ENABLED=0` gate. The MCP surface does not expose a mutating execution tool.
 
 Destructive admin mutations such as registry clear are fail-closed: if `IOT_DISCOVERY_ADMIN_TOKEN` is not configured, they are disabled; when configured, a matching Bearer token is required. The control Bearer token can only mint an intent-bound single-use grant when control is enabled and the device/adapter/operation scopes match. Physical execution requires that grant through `X-Control-Grant`, rechecks policy, and consumes the grant before provider dispatch. MCP remains non-mutating. Control attempts and grant issuance are audited without storing Bearer tokens or grant secrets.
 
-The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. A live Office HS200 canary successfully completed ON ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ OFF ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ verified OFF ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ON ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ verified ON using separate single-use grants, after which the canary automatically removed its control token/drop-in and returned the appliance to the disabled default state.
+The current appliance configuration leaves control disabled and has no control token configured, so the execution boundary cannot authorize a state-changing request. A live Office HS200 canary successfully completed ON ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ OFF ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ verified OFF ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ ON ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ verified ON using separate single-use grants, after which the canary automatically removed its control token/drop-in and returned the appliance to the disabled default state.

@@ -55,6 +55,7 @@ from .inactive_control_profiles import (
 from .inactive_profile_readiness import assess_inactive_profile_readiness
 from .activation_prerequisites import build_activation_prerequisite_contracts
 from .promotion_proposals import build_executable_profile_promotion_proposals
+from .promotion_records import build_inert_promotion_record, render_inert_promotion_record
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -165,6 +166,10 @@ class InactiveProfileActivationDecisionRequest(BaseModel):
     decision: Literal["approved", "rejected"]
     evidence_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     note: str | None = Field(default=None, max_length=500)
+
+class InertPromotionRecordRequest(BaseModel):
+    promotion_proposal_id: str = Field(min_length=1, max_length=128)
+
 
 
 class ControlReviewDecisionRequest(BaseModel):
@@ -645,6 +650,7 @@ async def lifespan(_: FastAPI):
         lambda latest_only, limit: STORE.inactive_profile_activation_decisions(
             latest_only=latest_only, limit=limit
         ),
+        lambda limit: STORE.inert_promotion_records(limit=limit),
     )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -1120,8 +1126,7 @@ async def inactive_control_profile_activation_prerequisites() -> dict[str, objec
     ).model_dump(mode="json")
 
 
-@app.get("/inactive-control-profile-promotion-proposals")
-async def inactive_control_profile_promotion_proposals() -> dict[str, object]:
+async def _current_promotion_proposals():
     devices = await registry.list_devices()
     snapshots = {item.device_id: item for item in await live_state.list()}
     queue = build_control_review_queue(devices, snapshots)
@@ -1131,9 +1136,53 @@ async def inactive_control_profile_promotion_proposals() -> dict[str, object]:
     records = STORE.inactive_control_profiles(limit=5000)
     readiness = assess_inactive_profile_readiness(records, proposals, contracts)
     activation_decisions = STORE.inactive_profile_activation_decisions(latest_only=True, limit=5000)
-    return build_executable_profile_promotion_proposals(
-        records, readiness, activation_decisions
-    ).model_dump(mode="json")
+    return build_executable_profile_promotion_proposals(records, readiness, activation_decisions)
+
+
+@app.get("/inactive-control-profile-promotion-proposals")
+async def inactive_control_profile_promotion_proposals() -> dict[str, object]:
+    return (await _current_promotion_proposals()).model_dump(mode="json")
+
+
+@app.get("/inactive-control-profile-promotion-records")
+async def inactive_control_profile_promotion_records(
+    limit: int = Query(default=1000, ge=1, le=5000),
+) -> dict[str, object]:
+    records = [render_inert_promotion_record(item) for item in STORE.inert_promotion_records(limit=limit)]
+    return {
+        "count": len(records), "records": records, "append_only": True,
+        "executable_registry_linked": False, "promotion_supported": False,
+        "promotion_performed": False, "activation_supported": False,
+        "control_authority_granted": False,
+    }
+
+
+@app.post("/operator/inactive-control-profile-promotion-records")
+async def operator_record_inert_promotion(
+    request_body: InertPromotionRecordRequest,
+    request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    proposal_set = await _current_promotion_proposals()
+    proposal = next((item for item in proposal_set.proposals if item.promotion_proposal_id == request_body.promotion_proposal_id), None)
+    if proposal is None:
+        raise HTTPException(status_code=409, detail="Promotion proposal is not current and explicitly approved.")
+    if any(item.get("promotion_proposal_id") == proposal.promotion_proposal_id for item in STORE.inert_promotion_records(limit=5000)):
+        raise HTTPException(status_code=409, detail="Promotion proposal is already recorded.")
+    record = build_inert_promotion_record(proposal, recorded_at=utcnow().isoformat()).model_dump(mode="json")
+    STORE.save_inert_promotion_record(record)
+    await events.publish("control.inert_promotion_recorded", {
+        "record_id": record["record_id"], "promotion_proposal_id": proposal.promotion_proposal_id,
+        "inactive_profile_id": proposal.inactive_profile_id, "device_id": proposal.device_id,
+        "adapter_id": proposal.adapter_id, "operation": proposal.operation,
+    })
+    return {
+        "record": render_inert_promotion_record(record), "promotion_recorded": True,
+        "executable_profile_registered": False, "executable_registry_linked": False,
+        "promotion_performed": False, "activation_performed": False,
+        "control_authority_granted": False, "device_mutation_performed": False,
+    }
 
 
 @app.get("/inactive-control-profile-activation-decisions")
