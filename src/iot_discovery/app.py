@@ -54,6 +54,7 @@ from .inactive_control_profiles import (
 )
 from .inactive_profile_readiness import assess_inactive_profile_readiness
 from .activation_prerequisites import build_activation_prerequisite_contracts
+from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -156,6 +157,13 @@ class ProposalTargetValidationRequest(BaseModel):
 class InactiveControlProfileRegistrationRequest(BaseModel):
     proposal_id: str = Field(min_length=1, max_length=128)
     target_parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class InactiveProfileActivationDecisionRequest(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=128)
+    decision: Literal["approved", "rejected"]
+    evidence_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    note: str | None = Field(default=None, max_length=500)
 
 
 class ControlReviewDecisionRequest(BaseModel):
@@ -633,6 +641,9 @@ async def lifespan(_: FastAPI):
             latest_only=latest_only, limit=limit
         ),
         lambda limit: STORE.inactive_control_profiles(limit=limit),
+        lambda latest_only, limit: STORE.inactive_profile_activation_decisions(
+            latest_only=latest_only, limit=limit
+        ),
     )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -1102,7 +1113,72 @@ async def inactive_control_profile_activation_prerequisites() -> dict[str, objec
     contracts = build_proposal_target_contracts(proposals, devices)
     records = STORE.inactive_control_profiles(limit=5000)
     readiness = assess_inactive_profile_readiness(records, proposals, contracts)
-    return build_activation_prerequisite_contracts(records, readiness).model_dump(mode="json")
+    activation_decisions = STORE.inactive_profile_activation_decisions(latest_only=True, limit=5000)
+    return build_activation_prerequisite_contracts(
+        records, readiness, activation_decisions
+    ).model_dump(mode="json")
+
+
+@app.get("/inactive-control-profile-activation-decisions")
+async def inactive_control_profile_activation_decisions(
+    latest_only: bool = Query(default=False), limit: int = Query(default=1000, ge=1, le=5000),
+) -> dict[str, object]:
+    records = STORE.inactive_profile_activation_decisions(latest_only=latest_only, limit=limit)
+    return {
+        "count": len(records), "decisions": records, "append_only": True,
+        "activation_performed": False, "promotion_performed": False,
+        "control_authority_granted": False,
+    }
+
+
+@app.post("/operator/inactive-control-profile-activation-decisions")
+async def operator_record_inactive_profile_activation_decision(
+    request_body: InactiveProfileActivationDecisionRequest,
+    request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    profiles = STORE.inactive_control_profiles(limit=5000)
+    profile = next((item for item in profiles if item.get("profile_id") == request_body.profile_id), None)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Inactive control profile not found")
+    fingerprint = activation_decision_fingerprint(profile)
+    if request_body.evidence_fingerprint != fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail="Activation approval evidence changed; refresh before recording a decision.",
+        )
+    if request_body.decision == "approved":
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await live_state.list()}
+        queue = build_control_review_queue(devices, snapshots)
+        review_decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+        proposals = build_reviewed_profile_proposals(queue, review_decisions)
+        contracts = build_proposal_target_contracts(proposals, devices)
+        readiness = assess_inactive_profile_readiness(profiles, proposals, contracts)
+        current = next((item for item in readiness.profiles if item.profile_id == request_body.profile_id), None)
+        if current is None or not current.current:
+            raise HTTPException(
+                status_code=409,
+                detail="Inactive control profile is not currently ready for activation approval.",
+            )
+    note = str(request_body.note or "").strip() or None
+    decision_id = STORE.save_inactive_profile_activation_decision(
+        profile_id=str(profile["profile_id"]), proposal_id=str(profile["proposal_id"]),
+        decision=request_body.decision, evidence_fingerprint=fingerprint,
+        evidence=activation_decision_evidence(profile), note=note,
+    )
+    await events.publish("control.inactive_profile_activation_review_recorded", {
+        "decision_id": decision_id, "profile_id": profile["profile_id"],
+        "proposal_id": profile["proposal_id"], "decision": request_body.decision,
+    })
+    history = STORE.inactive_profile_activation_decisions(latest_only=False, limit=5000)
+    record = next(item for item in history if item["id"] == decision_id)
+    return {
+        "decision": record, "activation_approval_recorded": True,
+        "activation_performed": False, "promotion_performed": False,
+        "control_authority_granted": False, "device_mutation_performed": False,
+    }
 
 
 @app.post("/operator/inactive-control-profiles")

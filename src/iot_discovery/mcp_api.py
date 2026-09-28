@@ -40,6 +40,7 @@ from .registry import DeviceRegistry
 Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
 ReviewDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 InactiveProfileLoader = Callable[[int], list[dict[str, Any]]]
+ActivationDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -69,10 +70,12 @@ def create_mcp_server(
     live_state: LiveStateStore | None = None,
     review_decision_loader: ReviewDecisionLoader | None = None,
     inactive_profile_loader: InactiveProfileLoader | None = None,
+    activation_decision_loader: ActivationDecisionLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
     profile_loader = inactive_profile_loader or (lambda limit: [])
+    activation_loader = activation_decision_loader or (lambda latest_only, limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -260,7 +263,22 @@ def create_mcp_server(
         contracts = build_proposal_target_contracts(proposals, devices)
         records = profile_loader(5000)
         readiness = assess_inactive_profile_readiness(records, proposals, contracts)
-        return build_activation_prerequisite_contracts(records, readiness).model_dump(mode="json")
+        activation_decisions = activation_loader(True, 5000)
+        return build_activation_prerequisite_contracts(
+            records, readiness, activation_decisions
+        ).model_dump(mode="json")
+
+    @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
+    async def inactive_control_profile_activation_decisions(
+        latest_only: bool = True, limit: int = 1000,
+    ) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        records = activation_loader(bool(latest_only), bounded)
+        return {
+            "count": len(records), "decisions": records, "append_only": True,
+            "activation_performed": False, "promotion_performed": False,
+            "control_authority_granted": False,
+        }
 
     @server.tool(description="Return user-assigned device areas and counts. Read-only; no device or registry mutation is performed.")
     async def areas() -> dict[str, Any]:
