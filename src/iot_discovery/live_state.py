@@ -193,6 +193,14 @@ def kasa_state_values(state: Any) -> dict[str, Any]:
     return values
 
 
+def samsung_tv_state_values(state: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    power_on = getattr(state, "power_on", None)
+    if isinstance(power_on, bool):
+        values["power.on"] = power_on
+    return values
+
+
 def upnp_av_state_values(state: Any) -> dict[str, Any]:
     values: dict[str, Any] = {}
     volume = getattr(state, "volume", None)

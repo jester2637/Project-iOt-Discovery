@@ -30,6 +30,7 @@ from .state_providers import (
     StateProviderNotImplemented,
     read_state_provider,
     state_provider_catalog,
+    supports_state_provider,
 )
 from .control_authorization import evaluate_control_authorization
 from .control_grants import ControlGrantStore, control_grant_ttl_seconds
@@ -90,6 +91,7 @@ operator_confirmations = OperatorControlConfirmationStore()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 upnp_read_lock = asyncio.Lock()
+native_tv_read_lock = asyncio.Lock()
 
 
 async def _on_live_state_change(snapshot: Any, changed_fields: list[str], source: str) -> None:
@@ -417,6 +419,54 @@ async def _refresh_upnp_live_state_internal(trigger: str) -> dict[str, Any]:
     return result
 
 
+async def _refresh_samsung_live_state_internal(trigger: str) -> dict[str, Any]:
+    devices = [
+        item for item in await registry.list_devices()
+        if supports_state_provider(item, "samsung-tv-websocket")
+    ]
+    result: dict[str, Any] = {
+        "eligible": len(devices), "attempted": 0, "updated": 0,
+        "unavailable": 0, "errors": {},
+    }
+    async with native_tv_read_lock:
+        await events.publish(
+            "state.refresh_started",
+            {"provider": "samsung-tv-websocket", "trigger": trigger},
+        )
+        for item in devices:
+            result["attempted"] += 1
+            try:
+                provider_read = await read_state_provider(
+                    item, "samsung-tv-websocket", timeout=3.0
+                )
+            except Exception as exc:
+                result["errors"][item.id] = {
+                    "category": "read_failure", "reason": type(exc).__name__,
+                }
+                continue
+            state = provider_read.state
+            if not getattr(state, "verified", False):
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "adapter_unavailable",
+                    "reason": str(getattr(state, "error", None) or "unverified_response"),
+                }
+                continue
+            if provider_read.normalized_values:
+                await _publish_provider_read(item.id, provider_read)
+                result["updated"] += 1
+            else:
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "no_normalized_state", "reason": "no_readable_values",
+                }
+    await events.publish(
+        "state.refresh_completed",
+        {"provider": "samsung-tv-websocket", "trigger": trigger, **result},
+    )
+    return result
+
+
 async def _auto_discovery_loop() -> None:
     await asyncio.sleep(5)
     while True:
@@ -474,6 +524,21 @@ async def _upnp_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+async def _samsung_live_state_loop() -> None:
+    await asyncio.sleep(min(45.0, LIVE_STATE_REFRESH_INTERVAL))
+    while True:
+        try:
+            await _refresh_samsung_live_state_internal("automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "state.refresh_loop_error",
+                {"provider": "samsung-tv-websocket", "error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
@@ -517,6 +582,7 @@ async def lifespan(_: FastAPI):
             if LIVE_STATE_AUTO_REFRESH:
                 tasks.append(asyncio.create_task(_kasa_live_state_loop()))
                 tasks.append(asyncio.create_task(_upnp_live_state_loop()))
+                tasks.append(asyncio.create_task(_samsung_live_state_loop()))
             try:
                 yield
             finally:

@@ -203,6 +203,8 @@ async def probe_kasa_local(device: DeviceRecord, timeout: float = 3.0) -> Adapte
 
 _PROBE_TARGETS: Mapping[str, tuple[str, str]] = MappingProxyType({
     "kasa-local": ("iot_discovery.adapter_probes", "probe_kasa_local"),
+    "lg-webos-ssap": ("iot_discovery.tv_native_runtime", "probe_lg_webos"),
+    "samsung-tv-websocket": ("iot_discovery.tv_native_runtime", "probe_samsung_tv"),
     "upnp-av": ("iot_discovery.adapter_probes", "probe_upnp_av"),
 })
 

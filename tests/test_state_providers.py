@@ -22,7 +22,7 @@ def kasa_device() -> DeviceRecord:
 
 def test_state_provider_catalog_is_read_only_and_vendor_neutral():
     catalog = state_provider_catalog()
-    assert [item["provider_id"] for item in catalog] == ["kasa-local", "upnp-av"]
+    assert [item["provider_id"] for item in catalog] == ["kasa-local", "samsung-tv-websocket", "upnp-av"]
     assert all(item["read_only"] is True for item in catalog)
     assert all(set(item) == {"provider_id", "title", "capability", "read_only"} for item in catalog)
 
@@ -34,10 +34,20 @@ def test_state_provider_registry_mapping_is_immutable():
             provider_module._STATE_PROVIDERS["kasa-local"]
         )
 
-def test_provider_support_uses_discovery_capability():
+def test_provider_support_uses_discovery_capability_and_vendor_fingerprint():
     device = kasa_device()
     assert supports_state_provider(device, "kasa-local") is True
     assert supports_state_provider(device, "upnp-av") is False
+
+    samsung = DeviceRecord(
+        id="tv-1", names={"Samsung TU7000 55 TV"}, vendor="Samsung",
+        capabilities={"media.upnp_renderer"},
+    )
+    generic = DeviceRecord(
+        id="tv-2", names={"Generic TV"}, capabilities={"media.upnp_renderer"},
+    )
+    assert supports_state_provider(samsung, "samsung-tv-websocket") is True
+    assert supports_state_provider(generic, "samsung-tv-websocket") is False
 
 
 def test_unknown_state_provider_fails_closed():
