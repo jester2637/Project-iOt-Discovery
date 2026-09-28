@@ -89,7 +89,10 @@ def _contract_id(record: dict[str, Any]) -> str:
 def build_executable_profile_registration_contracts(
     records: list[dict[str, Any]],
     readiness: InertPromotionRecordReadinessSet,
-    *, baseline_status: dict[str, tuple[bool, str]] | None = None,
+    *,
+    baseline_status: dict[str, tuple[bool, str]] | None = None,
+    explicit_operator_authorization_supported: bool = False,
+    dynamic_registry_available: bool = False,
 ) -> ExecutableProfileRegistrationContractSet:
     readiness_by_id = {item.record_id: item for item in readiness.records}
     contracts: list[ExecutableProfileRegistrationContract] = []
@@ -130,9 +133,13 @@ def build_executable_profile_registration_contracts(
             ),
             ExecutableProfileRegistrationPrerequisite(
                 key="registration.explicit_operator_authorization",
-                description="An explicit operator authorization must permit executable-registry registration.",
-                implemented=False, satisfied=False,
-                reason="No executable-profile registration authorization action or ledger is implemented.",
+                description="An explicit paired-operator action must authorize each executable-registry registration.",
+                implemented=explicit_operator_authorization_supported, satisfied=False,
+                reason=(
+                    "Paired-operator + CSRF executable-profile registration is implemented and must be invoked explicitly."
+                    if explicit_operator_authorization_supported
+                    else "No executable-profile registration authorization action is implemented."
+                ),
             ),
             ExecutableProfileRegistrationPrerequisite(
                 key="registration.runtime_baseline_binding",
@@ -143,11 +150,16 @@ def build_executable_profile_registration_contracts(
             ExecutableProfileRegistrationPrerequisite(
                 key="registration.dynamic_registry",
                 description="A dedicated audited dynamic registry must exist separately from the hard-coded safe-control profile mapping.",
-                implemented=False, satisfied=False,
-                reason="The executable safe-control registry remains a code-defined immutable MappingProxyType.",
+                implemented=dynamic_registry_available, satisfied=dynamic_registry_available,
+                reason=(
+                    "The audited dynamic executable-profile registry is available and remains separate from the execution lookup."
+                    if dynamic_registry_available
+                    else "The executable safe-control registry remains a code-defined immutable MappingProxyType."
+                ),
             ),
         ]
         blockers = [item.reason for item in prerequisites if not item.satisfied]
+        mechanisms_implemented = explicit_operator_authorization_supported and dynamic_registry_available
         contracts.append(ExecutableProfileRegistrationContract(
             registration_contract_id=_contract_id(record),
             promotion_record_id=record_id,
@@ -161,6 +173,15 @@ def build_executable_profile_registration_contracts(
             satisfied_count=sum(item.satisfied for item in prerequisites),
             blockers=blockers,
             prerequisites=prerequisites,
+            executable_registry_mutation_supported=dynamic_registry_available,
+            registration_supported=mechanisms_implemented,
+            registration_ready=False,
         ))
     contracts.sort(key=lambda item: (item.candidate.display_name.lower(), item.registration_contract_id))
-    return ExecutableProfileRegistrationContractSet(contract_count=len(contracts), contracts=contracts)
+    return ExecutableProfileRegistrationContractSet(
+        contract_count=len(contracts),
+        registration_ready_count=0,
+        contracts=contracts,
+        executable_registry_mutation_supported=dynamic_registry_available,
+        registration_supported=(explicit_operator_authorization_supported and dynamic_registry_available),
+    )

@@ -71,11 +71,12 @@ Key endpoints include:
 - `GET /inactive-control-profile-readiness` (read-only current/stale assessment for stored inactive profiles; activation remains unsupported)
 - `GET /inactive-control-profile-activation-prerequisites` (read-only prerequisite contract; no activation/arm/grant action)
 - `GET /inactive-control-profile-activation-decisions` (append-only human activation-review history; metadata only)
-- GET /inactive-control-profile-promotion-proposals (deterministic structural promotion previews only; no executable registration)
-- GET /inactive-control-profile-promotion-records (immutable inert promotion records; never part of the executable registry)
-- GET /inactive-control-profile-promotion-record-readiness (read-only current/stale assessment for inert promotion records)
+- `GET /inactive-control-profile-promotion-proposals` (deterministic structural promotion previews only; no executable registration)
+- `GET /inactive-control-profile-promotion-records` (immutable inert promotion records; never part of the executable registry)
+- `GET /inactive-control-profile-promotion-record-readiness` (read-only current/stale assessment for inert promotion records)
 - `GET /inactive-control-profile-executable-registration-contracts` (read-only executable-profile candidate shape + registration blockers; no registry mutation)
-- `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys; never persisted)
+- `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys)
+- `GET /dynamic-executable-profiles` (audited dynamic executable-profile registry; entries remain non-armable and outside the execution lookup)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -87,6 +88,7 @@ Key endpoints include:
 - `POST /operator/inactive-control-profiles` (paired operator session + CSRF; registers immutable inactive metadata only)
 - POST /operator/inactive-control-profile-activation-decisions (paired operator session + CSRF; activation approval/rejection metadata only)
 - `POST /operator/inactive-control-profile-promotion-records` (paired operator session + CSRF; records current promotion evidence only, never executable registration)
+- `POST /operator/dynamic-executable-profiles` (paired operator session + CSRF; registers a current baseline-bound `SafeControlProfile` object without linking it to execution)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -345,7 +347,9 @@ Schema v10 adds `inert_promotion_records`, an immutable append-only metadata reg
 
 `GET /inactive-control-profile-promotion-record-readiness` and MCP `inactive_control_profile_promotion_record_readiness` re-evaluate every inert record against the current promotion proposal set. The assessment fails closed if approval/readiness disappears or any immutable binding drifts, including the deterministic record ID, activation decision/fingerprint, identity pins, target parameters, or recovery shape. A current result is informational only and still reports no executable registration, promotion support, activation support, authority, or device mutation.
 
-`GET /inactive-control-profile-executable-registration-contracts` and MCP `inactive_control_profile_executable_registration_contracts` translate current inert promotion records into deterministic executable-profile candidate shapes without touching the executable registry. `GET /inactive-control-profile-runtime-baseline-bindings` and MCP `inactive_control_profile_runtime_baseline_bindings` now satisfy the technical baseline-binding prerequisite only when every required state key is present, fresh, and sourced from the expected normalized state provider. Bound values are transient and never persisted into the candidate or database. Explicit operator authorization and a dedicated audited dynamic registry separate from the code-defined `MappingProxyType` remain deliberately unimplemented, so every contract continues to report `registration_supported=false`, `registration_ready=false`, `executable_registry_mutation_supported=false`, `armable=false`, and no control authority.
+`GET /inactive-control-profile-executable-registration-contracts` and MCP `inactive_control_profile_executable_registration_contracts` translate current inert promotion records into deterministic executable-profile candidate shapes. `GET /inactive-control-profile-runtime-baseline-bindings` and MCP `inactive_control_profile_runtime_baseline_bindings` satisfy the technical baseline-binding prerequisite only when every required state key is present, fresh, and sourced from the expected normalized state provider. The binding remains transient until an explicit paired-operator registration request is made.
+
+Schema v11 adds `dynamic_executable_profiles`, an audited append-only registry for real `SafeControlProfile` objects. `POST /operator/dynamic-executable-profiles` is the only registration mutation and requires a paired operator session plus CSRF, a current promotion record, and a fresh runtime baseline binding. Registration persists the exact baseline values into the new profile's `required_state` and binds the profile to the registration contract, promotion record, activation decision, target, identity pins, capabilities, and recovery shape. The registry is intentionally separate from the hard-coded `safe_control_profile()` execution lookup: dynamic entries report `execution_lookup_linked=false`, `active=false`, `armable=false`, `activation_supported=false`, and `control_authority_granted=false`. No dynamic-profile arm, activate, grant, prepare, execute, policy-scope, broker, lease, executor, or device-write path is added. MCP can list the dynamic registry but cannot mutate it.
 
 ### Execution boundary
 

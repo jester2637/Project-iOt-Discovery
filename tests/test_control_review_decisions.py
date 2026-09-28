@@ -107,7 +107,7 @@ def test_schema_v7_control_review_ledger_is_append_only_and_latest_selects_newes
         version = int(connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()[0])
-    assert version == SCHEMA_VERSION == 10
+    assert version == SCHEMA_VERSION == 11
     history = store.control_review_decisions(latest_only=False)
     assert [item["id"] for item in history] == [second, first]
     latest = store.control_review_decisions(latest_only=True)
@@ -329,7 +329,7 @@ def test_v6_database_migrates_control_review_ledger_additively(tmp_path):
         version = int(connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()[0])
-    assert version == SCHEMA_VERSION == 10
+    assert version == SCHEMA_VERSION == 11
     assert "control_review_decisions" in tables
     assert "inactive_control_profiles" in tables
     assert "inactive_profile_activation_decisions" in tables

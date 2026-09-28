@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 class SQLiteStore:
@@ -156,6 +156,18 @@ class SQLiteStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_inert_promotion_record_device
                     ON inert_promotion_records(device_id, adapter_id, operation);
+                CREATE TABLE IF NOT EXISTS dynamic_executable_profiles (
+                    profile_id TEXT PRIMARY KEY,
+                    registration_contract_id TEXT NOT NULL UNIQUE,
+                    promotion_record_id TEXT NOT NULL UNIQUE,
+                    registered_at TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    profile_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_dynamic_executable_profile_device
+                    ON dynamic_executable_profiles(device_id, adapter_id, operation);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -516,6 +528,33 @@ class SQLiteStore:
                 (limit,),
             ).fetchall()
         return [json.loads(row["record_json"]) for row in rows]
+
+    def save_dynamic_executable_profile(self, record: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO dynamic_executable_profiles(
+                    profile_id, registration_contract_id, promotion_record_id, registered_at,
+                    device_id, adapter_id, operation, profile_json
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record["profile_id"], record["registration_contract_id"],
+                    record["promotion_record_id"], record["registered_at"],
+                    record["profile"]["device_id"], record["profile"]["adapter_id"],
+                    record["profile"]["operation"],
+                    json.dumps(record, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+
+    def dynamic_executable_profiles(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT profile_json FROM dynamic_executable_profiles ORDER BY registered_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [json.loads(row["profile_json"]) for row in rows]
 
     def save_live_state_fields(
         self,
