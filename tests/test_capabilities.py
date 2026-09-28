@@ -73,3 +73,19 @@ def test_kasa_dimmer_adds_planned_brightness_capability():
     assert brightness.adapter_id == "kasa-local"
     assert {"brightness.get", "brightness.set"} <= set(adapter.operations)
     assert contract.writable is False
+
+
+def test_lg_webos_media_contract_adds_read_only_native_adapter():
+    device = DeviceRecord(
+        id="lg-1", names={"LG webOS TV 0A40"}, vendor="LG Electronics",
+        model="UT8000AUA", category="media",
+        capabilities={"media.upnp_renderer", "media.dial"},
+    )
+    contract = build_capability_contract(device)
+    assert contract.writable is False
+    adapter = next(item for item in contract.adapters if item.id == "lg-webos-ssap")
+    assert adapter.status == CapabilityStatus.PLANNED
+    assert adapter.operations == ["state.read"]
+    native = next(item for item in contract.capabilities if item.id == "media.native_state")
+    assert native.adapter_id == "lg-webos-ssap"
+    assert native.status == CapabilityStatus.PLANNED

@@ -17,11 +17,12 @@ class StateProviderNotImplemented(LookupError):
 class StateProviderSpec:
     provider_id: str
     title: str
-    capability: str
+    capability: str | None
     reader: tuple[str, str]
     normalizer: tuple[str, str]
     read_only: bool = True
     replace_source: bool = True
+    fingerprints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,15 @@ _STATE_PROVIDERS: Mapping[str, StateProviderSpec] = MappingProxyType({
         normalizer=("iot_discovery.live_state", "upnp_av_state_values"),
         replace_source=False,
     ),
+    "samsung-tv-websocket": StateProviderSpec(
+        provider_id="samsung-tv-websocket",
+        title="Samsung Smart TV local info",
+        capability="media.upnp_renderer",
+        reader=("iot_discovery.tv_native_runtime", "read_samsung_tv_state"),
+        normalizer=("iot_discovery.live_state", "samsung_tv_state_values"),
+        replace_source=False,
+        fingerprints=("samsung",),
+    ),
 })
 
 
@@ -69,7 +79,17 @@ def has_state_provider(provider_id: str | None) -> bool:
 
 def supports_state_provider(device: DeviceRecord, provider_id: str) -> bool:
     spec = _STATE_PROVIDERS.get(provider_id)
-    return bool(spec and spec.capability in device.capabilities)
+    if spec is None:
+        return False
+    if spec.capability and spec.capability not in device.capabilities:
+        return False
+    if spec.fingerprints:
+        text = " ".join([
+            device.display_name, device.vendor or "", device.model or "", device.device_type or ""
+        ]).lower()
+        if not any(token in text for token in spec.fingerprints):
+            return False
+    return True
 
 
 def _resolve(target: tuple[str, str]):

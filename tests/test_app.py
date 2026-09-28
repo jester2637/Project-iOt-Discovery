@@ -110,7 +110,7 @@ def test_state_provider_catalog_is_read_only():
     response = client.get("/state-providers")
     assert response.status_code == 200
     payload = response.json()
-    assert {item["provider_id"] for item in payload} == {"kasa-local", "upnp-av"}
+    assert {item["provider_id"] for item in payload} == {"kasa-local", "samsung-tv-websocket", "upnp-av"}
     assert all(item["read_only"] is True for item in payload)
 
 

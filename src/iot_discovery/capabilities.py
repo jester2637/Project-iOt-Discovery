@@ -152,6 +152,17 @@ def build_capability_contract(device: DeviceRecord) -> DeviceCapabilityContract:
             ["set_volume"], evidence, 0.72,
         ))
 
+    if ("webos" in text or "lg" in text) and device.category == "media":
+        evidence = ["fingerprint:lg_webos_media"]
+        add_adapter(_adapter(
+            "lg-webos-ssap", "LG webOS SSAP", "webos-ssap",
+            ["state.read"], evidence,
+        ))
+        add_potential(_potential_capability(
+            "media.native_state", "Native TV state", "media", "lg-webos-ssap",
+            ["read"], evidence, 0.9,
+        ))
+
     if "samsung" in text and device.category == "media":
         evidence = ["fingerprint:samsung_media"]
         add_adapter(_adapter(
@@ -267,6 +278,7 @@ def build_capability_contract(device: DeviceRecord) -> DeviceCapabilityContract:
 def adapter_catalog() -> list[dict[str, object]]:
     return [
         {"id": "upnp-av", "status": "planned", "scope": "UPnP AV renderers"},
+        {"id": "lg-webos-ssap", "status": "planned", "scope": "LG webOS TVs"},
         {"id": "samsung-tv-websocket", "status": "planned", "scope": "Samsung Smart TVs"},
         {"id": "vizio-smartcast", "status": "planned", "scope": "Vizio SmartCast TVs"},
         {"id": "firetv-adb", "status": "planned", "scope": "Amazon Fire TV"},
