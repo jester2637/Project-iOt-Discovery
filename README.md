@@ -69,6 +69,7 @@ Key endpoints include:
 - `POST /control-profile-target-contracts/{proposal_id}/validate` (transient contract validation only; no planning, persistence, profile creation, or device mutation)
 - `GET /inactive-control-profiles` (persisted reviewed profiles; always inactive/non-armable)
 - `GET /inactive-control-profile-readiness` (read-only current/stale assessment for stored inactive profiles; activation remains unsupported)
+- `GET /inactive-control-profile-activation-prerequisites` (read-only prerequisite contract; no activation/arm/grant action)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -327,6 +328,8 @@ A review decision is intentionally not a safe-control profile: ledger responses 
 Schema v8 adds `inactive_control_profiles`, an immutable registry for explicit operator registration of a current approved proposal plus target parameters that pass the same planner-free target-contract validator. Registration stores the approved evidence fingerprint, identity pins, required state keys, canonical target parameters, and recovery-command shape. `GET /inactive-control-profiles` and MCP `inactive_control_profiles` are read-only. Every stored profile reports `active=false`, `armed=false`, `activation_supported=false`, and `control_authority_granted=false`. There is no update, delete, activate, arm, grant, policy-scope, executor-enable, or physical-command endpoint/tool for these profiles; the executable code-registered `_PROFILES` registry remains separate and unchanged.
 
 `GET /inactive-control-profile-readiness` and MCP `inactive_control_profile_readiness` re-evaluate stored inactive profiles against the current approved proposal set and current target contracts. The assessment fails closed if the approved proposal disappears, any stored structural binding drifts, or the persisted target no longer satisfies the planner-free contract validator. A current result is informational only: every result still reports `activation_supported=false`, `activation_performed=false`, `control_authority_granted=false`, and `device_mutation_performed=false`.
+
+`GET /inactive-control-profile-activation-prerequisites` and MCP `inactive_control_profile_activation_prerequisites` describe, without changing, the additional structural, human-approval, authority, execution, and runtime conditions that would have to exist before an inactive profile could ever approach activation. The contract reads current policy/broker/executor/lease state but performs no mutation. Two required prerequisites are intentionally unimplemented in this layer: a separate explicit activation-approval record and an audited promotion path from the inactive registry into the executable safe-control registry. Consequently, runtime configuration alone cannot make an inactive profile activatable; all contracts continue to report `activation_supported=false`, `activation_ready=false`, `activation_performed=false`, and `control_authority_granted=false`.
 
 ### Execution boundary
 
