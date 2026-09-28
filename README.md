@@ -64,6 +64,7 @@ Key endpoints include:
 - `GET /control-inventory` (fleet-wide logical/reviewed control summary)
 - `GET /control-review-candidates` (current structural evidence plus human-review status)
 - `GET /control-review-decisions` (append-only human-review decision history)
+- `GET /control-profile-proposals` (deterministic structural previews from current approved review evidence; no profile creation)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -311,6 +312,8 @@ Schema v6 added summary storage and indexes for age-based cleanup and per-device
 Schema v7 adds an append-only `control_review_decisions` ledger. A paired HTTPS operator may record `approved` or `rejected` review metadata through `POST /operator/control-review-decisions` with the existing session+CSRF boundary. Approval requires the candidate to be currently review-ready and requires the browser to submit the exact structural-evidence fingerprint it displayed; changed evidence returns a conflict and must be reviewed again. The fingerprint binds device identity/model, adapter/protocol/capabilities, normalized state source, companion-state requirements, and the ordered recovery command/parameter shape while deliberately excluding transient state values. `GET /control-review-decisions` and MCP `control_review_decisions` are read-only. The queue reports `unreviewed`, `approved`, `rejected`, or `stale` when current structural evidence no longer matches the most recent decision.
 
 A review decision is intentionally not a safe-control profile: ledger responses report `profile_registered=false` and `control_authority_granted=false`, automatic profile creation remains disabled, MCP exposes no review mutation, and the existing code-registered profile/arm/grant/execution boundaries are unchanged. The dashboard may record review metadata only after operator pairing; it does not require or open the physical-control broker.
+
+`GET /control-profile-proposals` and the read-only MCP tool `control_profile_proposals` derive deterministic structural proposal previews only from the latest `approved` decision whose fingerprint still matches a currently review-ready candidate. Each preview carries the approved identity/adapter/operation binding, required capability and state-key set, target parameter-key shape, and ordered recovery command shape. It deliberately contains no concrete target parameters or transient baseline values. Proposal IDs remain stable when transient state changes but structural evidence does not. Rejected, stale, missing, or currently blocked reviews yield no proposal. These previews always report `target_parameters_selected=false`, `profile_registered=false`, `registration_ready=false`, `automatic_registration_allowed=false`, and `control_authority_granted=false`; no persistent profile table, grant, broker, lease, write gate, or execution path is added.
 
 ### Execution boundary
 

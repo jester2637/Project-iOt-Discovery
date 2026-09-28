@@ -284,3 +284,4 @@ footer a { color: #8caeff; text-decoration: none; }
 .review-candidate-chip.ready, .review-candidate-chip.approved { background: rgba(51, 181, 140, .16); color: #9ee8d0; }
 .review-candidate-chip.blocked, .review-candidate-chip.rejected { background: rgba(225, 104, 104, .14); color: #ffc1c1; }
 .review-candidate-chip.stale { background: rgba(230, 174, 65, .16); color: #f6d68e; }
+.control-profile-proposal { display: grid; gap: 4px; margin: 10px 0; padding: 10px; border: 1px dashed #475569; border-radius: 10px; background: rgba(71, 85, 105, .12); }

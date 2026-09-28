@@ -13,6 +13,7 @@ const state = {
   controlCatalog: null,
   controlInventory: null,
   controlReviewQueue: null,
+  controlProfileProposals: null,
   areaInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
@@ -474,16 +475,26 @@ async function refreshDeviceLiveState(deviceId) {
 
 async function refreshControlReview() {
   try {
-    const response = await fetch("/control-review-candidates");
-    state.controlReviewQueue = response.ok ? await response.json() : null;
+    const [reviewResponse, proposalResponse] = await Promise.all([
+      fetch("/control-review-candidates"), fetch("/control-profile-proposals")
+    ]);
+    state.controlReviewQueue = reviewResponse.ok ? await reviewResponse.json() : null;
+    state.controlProfileProposals = proposalResponse.ok ? await proposalResponse.json() : null;
   } catch {
     state.controlReviewQueue = null;
+    state.controlProfileProposals = null;
   }
   renderControlReviewSummary();
 }
 
 function controlReviewCandidates(deviceId) {
   return (state.controlReviewQueue?.candidates || []).filter((item) => item.device_id === deviceId);
+}
+
+function controlProfileProposal(deviceId, adapterId, operation) {
+  return (state.controlProfileProposals?.proposals || []).find((item) =>
+    item.device_id === deviceId && item.adapter_id === adapterId && item.operation === operation
+  ) || null;
 }
 
 function controlReviewStatusLabel(item) {
@@ -503,6 +514,12 @@ function renderControlReviewCandidates(deviceId) {
     const note = item.review_note ? `<small>Review note: ${escapeHtml(item.review_note)}</small>` : "";
     const reviewedAt = item.reviewed_at ? `<small>Reviewed: ${escapeHtml(new Date(item.reviewed_at).toLocaleString())}</small>` : "";
     const blockers = item.blockers?.length ? `<div class="control-blockers">${item.blockers.map((value) => `<small>- ${escapeHtml(value)}</small>`).join("")}</div>` : "";
+    const proposal = controlProfileProposal(item.device_id, item.adapter_id, item.operation);
+    const proposalPreview = proposal ? `<div class="control-profile-proposal">
+      <small><strong>Structural proposal:</strong> ${escapeHtml(proposal.proposal_id)}</small>
+      <small>Target parameter shape: ${escapeHtml((proposal.target_parameter_keys || []).join(", ") || "none")} ? Required state: ${escapeHtml((proposal.required_state_keys || []).join(", ") || "none")}</small>
+      <small class="control-boundary">Preview only ? target_parameters_selected=${proposal.target_parameters_selected === true} ? profile_registered=${proposal.profile_registered === true} ? control_authority_granted=${proposal.control_authority_granted === true}</small>
+    </div>` : "";
     return `<div class="control-review-card" data-review-operation="${escapeHtml(item.operation)}">
       <div class="control-review-heading"><strong>${escapeHtml(item.label)}</strong><span class="review-candidate-chip ${statusClass}">${escapeHtml(controlReviewStatusLabel(item))}</span></div>
       <div class="control-review-evidence">
@@ -511,7 +528,7 @@ function renderControlReviewCandidates(deviceId) {
         <small>State: ${escapeHtml(item.state_key || "none")} from ${escapeHtml(item.state_source || "unavailable")}</small>
         <small>Recovery: ${escapeHtml(recovery)}</small>
       </div>
-      ${blockers}${note}${reviewedAt}
+      ${blockers}${note}${reviewedAt}${proposalPreview}
       <div class="control-review-actions">
         <button type="button" class="secondary review-decision-button" data-review-decision="approved" data-review-device="${escapeHtml(item.device_id)}" data-review-adapter="${escapeHtml(item.adapter_id)}" data-review-operation="${escapeHtml(item.operation)}" ${item.ready_for_review ? "" : "disabled"}>Approve evidence</button>
         <button type="button" class="secondary review-decision-button" data-review-decision="rejected" data-review-device="${escapeHtml(item.device_id)}" data-review-adapter="${escapeHtml(item.adapter_id)}" data-review-operation="${escapeHtml(item.operation)}">Reject</button>
@@ -727,8 +744,8 @@ function renderStats(stats) {
 
 async function refresh() {
   refreshStorage();
-  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes, reviewRes] = await Promise.all([
-    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas"), fetch("/control-review-candidates")
+  const [devicesRes, statsRes, candidatesRes, liveStateRes, inventoryRes, areasRes, reviewRes, proposalRes] = await Promise.all([
+    fetch("/devices"), fetch("/stats"), fetch("/identity-candidates"), fetch("/live-state"), fetch("/control-inventory"), fetch("/areas"), fetch("/control-review-candidates"), fetch("/control-profile-proposals")
   ]);
   state.devices = await devicesRes.json();
   state.candidates = await candidatesRes.json();
@@ -736,6 +753,7 @@ async function refresh() {
   state.controlInventory = inventoryRes.ok ? await inventoryRes.json() : null;
   state.areaInventory = areasRes.ok ? await areasRes.json() : null;
   state.controlReviewQueue = reviewRes.ok ? await reviewRes.json() : null;
+  state.controlProfileProposals = proposalRes.ok ? await proposalRes.json() : null;
   renderControlReviewSummary();
   renderStats(await statsRes.json());
   renderControlCenter();
