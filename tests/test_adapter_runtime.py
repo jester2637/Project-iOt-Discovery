@@ -25,6 +25,11 @@ def test_adapter_runtime_matrix_matches_implemented_surfaces():
     assert rows["kasa-local"]["command_planner_implemented"] is True
     assert rows["kasa-local"]["control_executor_implemented"] is True
     assert rows["kasa-local"]["control_executor_enabled"] is False
+    assert rows["lg-webos-ssap"]["probe_implemented"] is True
+    assert rows["lg-webos-ssap"]["state_reader_implemented"] is True
+    assert rows["lg-webos-ssap"]["command_planner_implemented"] is False
+    assert rows["lg-webos-ssap"]["control_executor_implemented"] is False
+    assert rows["lg-webos-ssap"]["control_executor_enabled"] is False
     assert rows["homekit-local"]["probe_implemented"] is False
     assert rows["homekit-local"]["state_reader_implemented"] is False
     assert rows["homekit-local"]["command_planner_implemented"] is False

@@ -110,8 +110,19 @@ def test_state_provider_catalog_is_read_only():
     response = client.get("/state-providers")
     assert response.status_code == 200
     payload = response.json()
-    assert {item["provider_id"] for item in payload} == {"kasa-local", "samsung-tv-websocket", "upnp-av"}
+    assert {item["provider_id"] for item in payload} == {"kasa-local", "lg-webos-ssap", "samsung-tv-websocket", "upnp-av"}
     assert all(item["read_only"] is True for item in payload)
+
+
+def test_lg_webos_credential_status_is_read_only_and_secret_free():
+    response = client.get("/lg-webos-credential-status")
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {
+        "configured", "client_key_configured", "certificate_pin_configured", "source"
+    }
+    assert "client_key" not in payload
+    assert "certificate" not in payload
 
 
 def test_openapi_exposes_generic_read_only_provider_state_route():

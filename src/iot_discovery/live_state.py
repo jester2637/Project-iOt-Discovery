@@ -201,6 +201,23 @@ def samsung_tv_state_values(state: Any) -> dict[str, Any]:
     return values
 
 
+def lg_webos_state_values(state: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    volume = getattr(state, "volume", None)
+    muted = getattr(state, "muted", None)
+    power_on = getattr(state, "power_on", None)
+    current_app_id = getattr(state, "current_app_id", None)
+    if isinstance(volume, int) and not isinstance(volume, bool):
+        values["media.volume"] = volume
+    if isinstance(muted, bool):
+        values["media.muted"] = muted
+    if isinstance(power_on, bool):
+        values["power.on"] = power_on
+    if current_app_id:
+        values["media.current_app_id"] = str(current_app_id)
+    return values
+
+
 def upnp_av_state_values(state: Any) -> dict[str, Any]:
     values: dict[str, Any] = {}
     volume = getattr(state, "volume", None)

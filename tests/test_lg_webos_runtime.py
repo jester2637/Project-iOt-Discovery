@@ -1,0 +1,127 @@
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from iot_discovery import lg_webos_runtime as lg
+from iot_discovery.models import DeviceRecord
+
+
+class FakeSocket:
+    def __init__(self, responses):
+        self.responses = [json.dumps(item) for item in responses]
+        self.sent = []
+        self.closed = False
+
+    async def send(self, value):
+        self.sent.append(json.loads(value))
+
+    async def recv(self):
+        if not self.responses:
+            raise RuntimeError("no response")
+        return self.responses.pop(0)
+
+    async def close(self):
+        self.closed = True
+
+
+def lg_device():
+    return DeviceRecord(
+        id="lg-1", names={"LG webOS TV 0A40"}, vendor="LG", model="UT8000AUA",
+        ip_addresses={"192.168.99.149"}, capabilities={"media.upnp_renderer"},
+    )
+
+
+def test_credential_status_reads_systemd_credentials(monkeypatch, tmp_path):
+    (tmp_path / "lg_webos_client_key").write_text("secret-key", encoding="utf-8")
+    (tmp_path / "lg_webos_cert_sha256").write_text("ab" * 32, encoding="utf-8")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    status = lg.current_lg_webos_credential_status()
+    assert status.configured is True
+    assert status.client_key_configured is True
+    assert status.certificate_pin_configured is True
+    assert status.source == "systemd_credentials"
+
+
+def test_invalid_certificate_pin_is_fail_closed():
+    with pytest.raises(ValueError):
+        lg.normalize_certificate_sha256("not-a-fingerprint")
+
+
+def test_read_only_allowlist_rejects_mutating_uri():
+    socket = FakeSocket([])
+    with pytest.raises(ValueError, match="read-only allowlist"):
+        asyncio.run(lg._request_read_only(socket, "x", "ssap://audio/setVolume", 1.0))
+    assert socket.sent == []
+
+
+def test_lg_read_state_registers_existing_key_then_reads_only(monkeypatch):
+    pin = "11" * 32
+    socket = FakeSocket([
+        {"type": "registered", "payload": {"client-key": "key-1"}},
+        {"type": "response", "payload": {"volumeStatus": {"volume": 33, "mute": False}}},
+        {"type": "response", "payload": {"mute": True}},
+        {"type": "response", "payload": {"state": "Active"}},
+        {"type": "response", "payload": {"appId": "netflix"}},
+    ])
+
+    async def fake_open(ip, expected_pin, timeout):
+        assert ip == "192.168.99.149"
+        assert expected_pin == pin
+        return "wss://192.168.99.149:3001/", pin, socket
+
+    monkeypatch.setattr(lg, "_open_pinned", fake_open)
+    monkeypatch.setattr(lg, "_credential_values", lambda: ("key-1", pin, "test"))
+    state = asyncio.run(lg.read_lg_webos_state(lg_device()))
+    assert state.verified is True
+    assert state.registered is True
+    assert state.volume == 33
+    assert state.muted is True
+    assert state.power_on is True
+    assert state.current_app_id == "netflix"
+    assert socket.closed is True
+    uris = [item.get("uri") for item in socket.sent if item.get("type") == "request"]
+    assert set(uris) == lg._READ_ONLY_URIS
+    assert all("set" not in str(uri).lower() for uri in uris)
+
+
+def test_existing_key_that_prompts_is_not_repaired_automatically(monkeypatch):
+    pin = "22" * 32
+    socket = FakeSocket([
+        {"type": "response", "payload": {"pairingType": "PROMPT"}},
+    ])
+    async def fake_open(*args, **kwargs):
+        return "wss://192.168.99.149:3001/", pin, socket
+    monkeypatch.setattr(lg, "_open_pinned", fake_open)
+    monkeypatch.setattr(lg, "_credential_values", lambda: ("old-key", pin, "test"))
+    state = asyncio.run(lg.read_lg_webos_state(lg_device()))
+    assert state.verified is False
+    assert state.error == "LGWebOSPairingRequired"
+    assert len(socket.sent) == 1
+    assert socket.sent[0]["type"] == "register"
+
+
+def test_pairing_uses_minimal_unsigned_manifest(monkeypatch):
+    pin = "33" * 32
+    socket = FakeSocket([
+        {"type": "response", "payload": {"pairingType": "PROMPT"}},
+        {"type": "registered", "payload": {"client-key": "new-key"}},
+    ])
+    async def fake_open(ip, expected_pin, timeout):
+        return f"wss://{ip}:3001/", pin, socket
+    monkeypatch.setattr(lg, "_open_pinned", fake_open)
+    result = asyncio.run(lg.pair_lg_webos_client(
+        "192.168.99.149", pin, timeout=1.0, pairing_timeout=1.0
+    ))
+    assert result.paired is True
+    assert result.prompt_seen is True
+    assert result.client_key == "new-key"
+    register = socket.sent[0]
+    manifest = register["payload"]["manifest"]
+    assert manifest == {
+        "manifestVersion": 1,
+        "permissions": ["READ_APP_STATUS", "READ_POWER_STATE", "CONTROL_AUDIO"],
+    }
+    assert "signatures" not in manifest
+    assert "client-key" not in register["payload"]

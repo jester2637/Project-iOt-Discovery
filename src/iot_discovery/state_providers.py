@@ -58,6 +58,15 @@ _STATE_PROVIDERS: Mapping[str, StateProviderSpec] = MappingProxyType({
         replace_source=False,
         fingerprints=("samsung",),
     ),
+    "lg-webos-ssap": StateProviderSpec(
+        provider_id="lg-webos-ssap",
+        title="LG webOS SSAP read-only state",
+        capability="media.upnp_renderer",
+        reader=("iot_discovery.lg_webos_runtime", "read_lg_webos_state"),
+        normalizer=("iot_discovery.live_state", "lg_webos_state_values"),
+        replace_source=False,
+        fingerprints=("lg", "webos"),
+    ),
 })
 
 
