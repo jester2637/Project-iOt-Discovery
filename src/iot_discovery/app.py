@@ -23,6 +23,7 @@ from .discovery_registry import (
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
+from .lg_webos_runtime import current_lg_webos_credential_status
 from .kasa_reconcile import reconcile_kasa_metadata
 from .live_state import LiveStateStore
 from .control_policy import current_control_policy
@@ -467,6 +468,57 @@ async def _refresh_samsung_live_state_internal(trigger: str) -> dict[str, Any]:
     return result
 
 
+async def _refresh_lg_live_state_internal(trigger: str) -> dict[str, Any]:
+    status = current_lg_webos_credential_status()
+    devices = [
+        item for item in await registry.list_devices()
+        if supports_state_provider(item, "lg-webos-ssap")
+    ]
+    result: dict[str, Any] = {
+        "configured": status.configured, "eligible": len(devices),
+        "attempted": 0, "updated": 0, "unavailable": 0, "errors": {},
+    }
+    if not status.configured:
+        return result
+    async with native_tv_read_lock:
+        await events.publish(
+            "state.refresh_started",
+            {"provider": "lg-webos-ssap", "trigger": trigger},
+        )
+        for item in devices:
+            result["attempted"] += 1
+            try:
+                provider_read = await read_state_provider(
+                    item, "lg-webos-ssap", timeout=3.0
+                )
+            except Exception as exc:
+                result["errors"][item.id] = {
+                    "category": "read_failure", "reason": type(exc).__name__,
+                }
+                continue
+            state = provider_read.state
+            if not getattr(state, "verified", False) or not getattr(state, "registered", False):
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "adapter_unavailable",
+                    "reason": str(getattr(state, "error", None) or "unverified_response"),
+                }
+                continue
+            if provider_read.normalized_values:
+                await _publish_provider_read(item.id, provider_read)
+                result["updated"] += 1
+            else:
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "no_normalized_state", "reason": "no_readable_values",
+                }
+    await events.publish(
+        "state.refresh_completed",
+        {"provider": "lg-webos-ssap", "trigger": trigger, **result},
+    )
+    return result
+
+
 async def _auto_discovery_loop() -> None:
     await asyncio.sleep(5)
     while True:
@@ -539,6 +591,21 @@ async def _samsung_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+async def _lg_live_state_loop() -> None:
+    await asyncio.sleep(min(60.0, LIVE_STATE_REFRESH_INTERVAL))
+    while True:
+        try:
+            await _refresh_lg_live_state_internal("automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "state.refresh_loop_error",
+                {"provider": "lg-webos-ssap", "error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
@@ -583,6 +650,7 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(_kasa_live_state_loop()))
                 tasks.append(asyncio.create_task(_upnp_live_state_loop()))
                 tasks.append(asyncio.create_task(_samsung_live_state_loop()))
+                tasks.append(asyncio.create_task(_lg_live_state_loop()))
             try:
                 yield
             finally:
@@ -853,6 +921,11 @@ async def state_providers() -> list[dict[str, object]]:
 @app.get("/kasa-credential-status")
 async def kasa_credential_status() -> dict[str, object]:
     return current_kasa_credential_status().model_dump(mode="json")
+
+
+@app.get("/lg-webos-credential-status")
+async def lg_webos_credential_status() -> dict[str, object]:
+    return current_lg_webos_credential_status().model_dump(mode="json")
 
 
 @app.get("/devices/{device_id}/providers/{provider_id}/state")

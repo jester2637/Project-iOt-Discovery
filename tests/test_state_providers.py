@@ -22,7 +22,7 @@ def kasa_device() -> DeviceRecord:
 
 def test_state_provider_catalog_is_read_only_and_vendor_neutral():
     catalog = state_provider_catalog()
-    assert [item["provider_id"] for item in catalog] == ["kasa-local", "samsung-tv-websocket", "upnp-av"]
+    assert [item["provider_id"] for item in catalog] == ["kasa-local", "lg-webos-ssap", "samsung-tv-websocket", "upnp-av"]
     assert all(item["read_only"] is True for item in catalog)
     assert all(set(item) == {"provider_id", "title", "capability", "read_only"} for item in catalog)
 
@@ -48,6 +48,13 @@ def test_provider_support_uses_discovery_capability_and_vendor_fingerprint():
     )
     assert supports_state_provider(samsung, "samsung-tv-websocket") is True
     assert supports_state_provider(generic, "samsung-tv-websocket") is False
+
+    lg = DeviceRecord(
+        id="tv-3", names={"LG webOS TV"}, vendor="LG",
+        capabilities={"media.upnp_renderer"},
+    )
+    assert supports_state_provider(lg, "lg-webos-ssap") is True
+    assert supports_state_provider(generic, "lg-webos-ssap") is False
 
 
 def test_unknown_state_provider_fails_closed():
