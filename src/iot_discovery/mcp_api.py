@@ -26,6 +26,7 @@ from .commands import plan_device_command
 from .areas import build_area_inventory
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
+from .control_profile_proposals import build_reviewed_profile_proposals
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -184,6 +185,16 @@ def create_mcp_server(
             "profile_creation_performed": False,
             "control_authority_granted": False,
         }
+
+    @server.tool(description="Preview deterministic structural profile proposals derived only from current approved control-review evidence. Read-only; no profile is created, armed, or granted control authority.")
+    async def control_profile_proposals() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await state_store.list()}
+        queue = build_control_review_queue(devices, snapshots)
+        proposals = build_reviewed_profile_proposals(
+            queue, decision_loader(True, 5000)
+        )
+        return proposals.model_dump(mode="json")
 
     @server.tool(description="Return user-assigned device areas and counts. Read-only; no device or registry mutation is performed.")
     async def areas() -> dict[str, Any]:
