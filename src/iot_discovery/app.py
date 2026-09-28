@@ -49,6 +49,9 @@ from .control_review_decisions import (
 )
 from .control_profile_proposals import build_reviewed_profile_proposals
 from .control_target_contracts import build_proposal_target_contracts, validate_proposal_target
+from .inactive_control_profiles import (
+    inactive_profile_id, render_inactive_profile_record, validate_inactive_profile_registration,
+)
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
@@ -68,7 +71,7 @@ from .operator_control import (
 )
 from .events import EventBroker
 from .identity_links import find_identity_candidates
-from .models import DeviceRecord, Observation
+from .models import DeviceRecord, Observation, utcnow
 from .persistence import SQLiteStore
 from .registry import DeviceRegistry
 from .mcp_api import create_mcp_server
@@ -146,6 +149,11 @@ class OperatorAreaRequest(BaseModel):
 
 class ProposalTargetValidationRequest(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class InactiveControlProfileRegistrationRequest(BaseModel):
+    proposal_id: str = Field(min_length=1, max_length=128)
+    target_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class ControlReviewDecisionRequest(BaseModel):
@@ -622,6 +630,7 @@ async def lifespan(_: FastAPI):
         lambda latest_only, limit: STORE.control_review_decisions(
             latest_only=latest_only, limit=limit
         ),
+        lambda limit: STORE.inactive_control_profiles(limit=limit),
     )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -1058,6 +1067,71 @@ async def validate_control_profile_target(
     if contract is None:
         raise HTTPException(status_code=404, detail="Current reviewed profile proposal target contract not found")
     return validate_proposal_target(contract, request_body.parameters).model_dump(mode="json")
+
+
+@app.get("/inactive-control-profiles")
+async def inactive_control_profiles(limit: int = Query(default=1000, ge=1, le=5000)) -> dict[str, object]:
+    records = [render_inactive_profile_record(item) for item in STORE.inactive_control_profiles(limit=limit)]
+    return {
+        "count": len(records), "profiles": records, "all_inactive": True,
+        "activation_supported": False, "control_authority_granted": False,
+    }
+
+
+@app.post("/operator/inactive-control-profiles")
+async def operator_register_inactive_control_profile(
+    request_body: InactiveControlProfileRegistrationRequest,
+    request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    devices = await registry.list_devices()
+    snapshots = {item.device_id: item for item in await live_state.list()}
+    queue = build_control_review_queue(devices, snapshots)
+    decisions = STORE.control_review_decisions(latest_only=True, limit=5000)
+    proposal_set = build_reviewed_profile_proposals(queue, decisions)
+    proposal = next((item for item in proposal_set.proposals if item.proposal_id == request_body.proposal_id), None)
+    if proposal is None:
+        raise HTTPException(status_code=409, detail="Reviewed profile proposal is not currently approved and current.")
+    if any(item.get("proposal_id") == proposal.proposal_id for item in STORE.inactive_control_profiles(limit=5000)):
+        raise HTTPException(status_code=409, detail="Reviewed profile proposal is already registered.")
+    contracts = build_proposal_target_contracts(proposal_set, devices)
+    contract = next((item for item in contracts.contracts if item.proposal_id == proposal.proposal_id), None)
+    if contract is None:
+        raise HTTPException(status_code=409, detail="Reviewed profile proposal target contract is not currently available.")
+    try:
+        parameters = validate_inactive_profile_registration(proposal, contract, request_body.target_parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    profile = {
+        "profile_id": inactive_profile_id(proposal, parameters),
+        "proposal_id": proposal.proposal_id,
+        "registered_at": utcnow().isoformat(),
+        "review_decision_id": proposal.review_decision_id,
+        "evidence_fingerprint": proposal.evidence_fingerprint,
+        "device_id": proposal.device_id, "device_name": proposal.device_name,
+        "adapter_id": proposal.adapter_id, "operation": proposal.operation,
+        "protocol": proposal.protocol, "state_provider_id": proposal.state_provider_id,
+        "expected_ip": proposal.expected_ip, "expected_mac": proposal.expected_mac,
+        "expected_model": proposal.expected_model,
+        "required_capabilities": proposal.required_capabilities,
+        "required_state_keys": proposal.required_state_keys,
+        "target_parameters": parameters,
+        "recovery_shape": [item.model_dump(mode="json") for item in proposal.recovery_shape],
+        "active": False, "armed": False, "activation_supported": False,
+        "control_authority_granted": False,
+    }
+    STORE.save_inactive_control_profile(profile)
+    await events.publish("control.inactive_profile_registered", {
+        "profile_id": profile["profile_id"], "proposal_id": proposal.proposal_id,
+        "device_id": proposal.device_id, "adapter_id": proposal.adapter_id,
+        "operation": proposal.operation,
+    })
+    return {
+        "profile": render_inactive_profile_record(profile),
+        "inactive_profile_registered": True, "activation_performed": False,
+        "control_authority_granted": False,
+    }
 
 
 @app.post("/operator/control-review-decisions")
