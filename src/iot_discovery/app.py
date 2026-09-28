@@ -62,6 +62,7 @@ from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
 from .dynamic_executable_profiles import (
     build_dynamic_executable_profile_record, build_dynamic_executable_profile_registry_view,
 )
+from .dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1223,6 +1224,14 @@ async def dynamic_executable_profiles(
 ) -> dict[str, object]:
     return build_dynamic_executable_profile_registry_view(
         STORE.dynamic_executable_profiles(limit=limit)
+    ).model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-readiness")
+async def dynamic_executable_profile_readiness() -> dict[str, object]:
+    contracts, bindings = await _current_executable_registration_context()
+    return assess_dynamic_executable_profile_readiness(
+        STORE.dynamic_executable_profiles(limit=5000), contracts, bindings
     ).model_dump(mode="json")
 
 

@@ -13,6 +13,7 @@ from iot_discovery.dynamic_executable_profiles import (
     build_dynamic_executable_profile_record,
     build_dynamic_executable_profile_registry_view,
 )
+from iot_discovery.dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
 from iot_discovery.executable_profile_registration import build_executable_profile_registration_contracts
 from iot_discovery.live_state import DeviceLiveState, LiveStateField
 from iot_discovery.mcp_api import create_mcp_server
@@ -243,6 +244,7 @@ def test_mcp_lists_dynamic_profiles_but_has_no_dynamic_registration_or_control_t
     )
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     assert "dynamic_executable_profiles" in names
+    assert "dynamic_executable_profile_readiness" in names
     for name in (
         "register_dynamic_executable_profile", "arm_dynamic_executable_profile",
         "activate_dynamic_executable_profile", "execute_dynamic_executable_profile",
@@ -256,5 +258,103 @@ def test_dynamic_registry_module_does_not_import_planner_executor_grants_or_brok
     for forbidden in (
         "plan_device_command", "build_safe_control_session", "control_execution",
         "ControlGrantStore", "operator_control", "execute_control_command",
+    ):
+        assert forbidden not in source
+
+
+def test_dynamic_profile_readiness_is_current_only_with_matching_live_baseline():
+    contracts, bindings = registration_context()
+    record = build_dynamic_executable_profile_record(
+        contracts.contracts[0], bindings.bindings[0],
+        registered_at="2026-09-28T19:46:00+00:00",
+    ).model_dump(mode="json")
+    result = assess_dynamic_executable_profile_readiness(
+        [record], contracts, bindings
+    )
+    assert result.profile_count == 1
+    assert result.current_count == 1
+    assert result.blocked_count == 0
+    item = result.profiles[0]
+    assert item.current is True
+    assert item.current_registration_contract is True
+    assert item.evidence_match is True
+    assert item.structural_match is True
+    assert item.runtime_baseline_ready is True
+    assert item.runtime_baseline_matches_registered_state is True
+    assert item.execution_lookup_linked is False
+    assert item.execution_link_supported is False
+    assert item.control_authority_granted is False
+
+
+def test_dynamic_profile_readiness_blocks_live_baseline_drift():
+    contracts, bindings = registration_context()
+    record = build_dynamic_executable_profile_record(
+        contracts.contracts[0], bindings.bindings[0],
+        registered_at="2026-09-28T19:46:00+00:00",
+    ).model_dump(mode="json")
+    drifted = bind_executable_profile_runtime_baselines(
+        contracts, {"switch-dynamic-test": live_snapshot(False)}
+    )
+    result = assess_dynamic_executable_profile_readiness(
+        [record], contracts, drifted
+    )
+    item = result.profiles[0]
+    assert item.current is False
+    assert item.runtime_baseline_ready is True
+    assert item.runtime_baseline_matches_registered_state is False
+    assert any("baseline" in blocker.lower() for blocker in item.blockers)
+    assert result.current_count == 0 and result.blocked_count == 1
+
+
+def test_dynamic_profile_readiness_blocks_structural_drift():
+    contracts, bindings = registration_context()
+    record = build_dynamic_executable_profile_record(
+        contracts.contracts[0], bindings.bindings[0],
+        registered_at="2026-09-28T19:46:00+00:00",
+    ).model_dump(mode="json")
+    record["profile"]["target_parameters"] = {"on": True}
+    result = assess_dynamic_executable_profile_readiness(
+        [record], contracts, bindings
+    )
+    item = result.profiles[0]
+    assert item.current is False
+    assert item.structural_match is False
+    assert any("structure" in blocker.lower() for blocker in item.blockers)
+
+
+def test_dynamic_profile_readiness_rest_surface_is_get_only(monkeypatch):
+    contracts, bindings = registration_context()
+    record = build_dynamic_executable_profile_record(
+        contracts.contracts[0], bindings.bindings[0],
+        registered_at="2026-09-28T19:46:00+00:00",
+    ).model_dump(mode="json")
+
+    async def context():
+        return contracts, bindings
+
+    monkeypatch.setattr(app_module, "_current_executable_registration_context", context)
+    monkeypatch.setattr(
+        app_module.STORE, "dynamic_executable_profiles",
+        lambda *, limit=1000: [record],
+    )
+    with TestClient(app) as client:
+        response = client.get("/dynamic-executable-profile-readiness")
+        schema = client.get("/openapi.json").json()
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["profile_count"] == 1
+    assert payload["current_count"] == 1
+    assert payload["execution_lookup_linked"] is False
+    assert payload["execution_link_supported"] is False
+    assert set(schema["paths"]["/dynamic-executable-profile-readiness"]) == {"get"}
+    assert "/operator/dynamic-executable-profile-readiness" not in schema["paths"]
+
+
+def test_dynamic_profile_readiness_module_has_no_execution_authority_imports():
+    source = Path(app_module.__file__).with_name("dynamic_profile_readiness.py").read_text()
+    for forbidden in (
+        "plan_device_command", "build_safe_control_session", "control_execution",
+        "ControlGrantStore", "operator_control", "execute_control_command",
+        "save_dynamic_executable_profile",
     ):
         assert forbidden not in source
