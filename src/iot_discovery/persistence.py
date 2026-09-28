@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 class SQLiteStore:
@@ -113,6 +113,20 @@ class SQLiteStore:
                     ON control_review_decisions(device_id, adapter_id, operation, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_control_review_decision_time
                     ON control_review_decisions(reviewed_at DESC);
+                CREATE TABLE IF NOT EXISTS inactive_control_profiles (
+                    profile_id TEXT PRIMARY KEY,
+                    proposal_id TEXT NOT NULL UNIQUE,
+                    registered_at TEXT NOT NULL,
+                    review_decision_id INTEGER NOT NULL,
+                    evidence_fingerprint TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    profile_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_inactive_control_profiles_device
+                    ON inactive_control_profiles(device_id, adapter_id, operation);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -361,6 +375,33 @@ class SQLiteStore:
             }
             for row in rows
         ]
+
+    def save_inactive_control_profile(self, profile: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO inactive_control_profiles(
+                    profile_id, proposal_id, registered_at, review_decision_id,
+                    evidence_fingerprint, device_id, device_name, adapter_id,
+                    operation, profile_json
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    profile["profile_id"], profile["proposal_id"], profile["registered_at"],
+                    int(profile["review_decision_id"]), profile["evidence_fingerprint"],
+                    profile["device_id"], profile["device_name"], profile["adapter_id"],
+                    profile["operation"], json.dumps(profile, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+
+    def inactive_control_profiles(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT profile_json FROM inactive_control_profiles ORDER BY registered_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [json.loads(row["profile_json"]) for row in rows]
 
     def save_live_state_fields(
         self,

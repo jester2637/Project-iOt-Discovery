@@ -37,6 +37,7 @@ from .registry import DeviceRegistry
 
 Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
 ReviewDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
+InactiveProfileLoader = Callable[[int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -65,9 +66,11 @@ def create_mcp_server(
     discoverer: Discoverer,
     live_state: LiveStateStore | None = None,
     review_decision_loader: ReviewDecisionLoader | None = None,
+    inactive_profile_loader: InactiveProfileLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
+    profile_loader = inactive_profile_loader or (lambda limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -220,6 +223,22 @@ def create_mcp_server(
         if contract is None:
             raise ValueError(f"Current reviewed profile proposal target contract not found: {proposal_id}")
         return validate_proposal_target(contract, parameters or {}).model_dump(mode="json")
+
+    @server.tool(description="List persistently registered reviewed profiles. Read-only; all returned profiles are inactive and cannot be armed or granted control authority through MCP.")
+    async def inactive_control_profiles(limit: int = 1000) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        profiles = []
+        for item in profile_loader(bounded):
+            rendered = dict(item)
+            rendered.update({
+                "active": False, "armed": False,
+                "activation_supported": False, "control_authority_granted": False,
+            })
+            profiles.append(rendered)
+        return {
+            "count": len(profiles), "profiles": profiles, "all_inactive": True,
+            "activation_supported": False, "control_authority_granted": False,
+        }
 
     @server.tool(description="Return user-assigned device areas and counts. Read-only; no device or registry mutation is performed.")
     async def areas() -> dict[str, Any]:

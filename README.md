@@ -67,6 +67,7 @@ Key endpoints include:
 - `GET /control-profile-proposals` (deterministic structural previews from current approved review evidence; no profile creation)
 - `GET /control-profile-target-contracts` (read-only canonical target parameter types/ranges for current proposals; no target selection or persistence)
 - `POST /control-profile-target-contracts/{proposal_id}/validate` (transient contract validation only; no planning, persistence, profile creation, or device mutation)
+- `GET /inactive-control-profiles` (persisted reviewed profiles; always inactive/non-armable)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -75,6 +76,7 @@ Key endpoints include:
 - `POST /devices/{device_id}/command-plan` (dry-run only)
 - `PUT /operator/devices/{device_id}/area` (paired operator session + CSRF; registry metadata only)
 - `POST /operator/control-review-decisions` (paired operator session + CSRF; review metadata only, never control authority)
+- `POST /operator/inactive-control-profiles` (paired operator session + CSRF; registers immutable inactive metadata only)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -320,6 +322,8 @@ A review decision is intentionally not a safe-control profile: ledger responses 
 `GET /control-profile-target-contracts` and MCP `control_profile_target_contracts` bind each current reviewed proposal back to the canonical device control catalog and expose only the target parameter contract: names, types, required flags, numeric bounds, and step. A contract is validation-ready only when exactly one current device/adapter/operation catalog entry exists and its parameter-key shape still matches the reviewed proposal. Shape drift fails closed. This layer performs no target selection or persistence, creates no profile, and grants no control authority.
 
 `POST /control-profile-target-contracts/{proposal_id}/validate` and MCP `validate_control_profile_target` accept hypothetical target parameters for transient validation against that current contract. Validation requires exact JSON types and canonical parameter names, rejects unknown or missing keys, and enforces bounds/steps. It does not invoke the command planner, produce a protocol action, persist a target, register a profile, grant control authority, or mutate a device. A stale or absent proposal has no validation surface.
+
+Schema v8 adds `inactive_control_profiles`, an immutable registry for explicit operator registration of a current approved proposal plus target parameters that pass the same planner-free target-contract validator. Registration stores the approved evidence fingerprint, identity pins, required state keys, canonical target parameters, and recovery-command shape. `GET /inactive-control-profiles` and MCP `inactive_control_profiles` are read-only. Every stored profile reports `active=false`, `armed=false`, `activation_supported=false`, and `control_authority_granted=false`. There is no update, delete, activate, arm, grant, policy-scope, executor-enable, or physical-command endpoint/tool for these profiles; the executable code-registered `_PROFILES` registry remains separate and unchanged.
 
 ### Execution boundary
 
