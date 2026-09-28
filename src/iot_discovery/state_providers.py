@@ -21,6 +21,7 @@ class StateProviderSpec:
     reader: tuple[str, str]
     normalizer: tuple[str, str]
     read_only: bool = True
+    replace_source: bool = True
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class StateProviderRead:
     provider_id: str
     state: Any
     normalized_values: dict[str, Any]
+    replace_source: bool = True
 
 
 _STATE_PROVIDERS: Mapping[str, StateProviderSpec] = MappingProxyType({
@@ -44,6 +46,7 @@ _STATE_PROVIDERS: Mapping[str, StateProviderSpec] = MappingProxyType({
         capability="media.upnp_renderer",
         reader=("iot_discovery.upnp_runtime", "read_upnp_av_state"),
         normalizer=("iot_discovery.live_state", "upnp_av_state_values"),
+        replace_source=False,
     ),
 })
 
@@ -93,4 +96,5 @@ async def read_state_provider(
         provider_id=provider_id,
         state=state,
         normalized_values=values,
+        replace_source=spec.replace_source,
     )

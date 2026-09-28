@@ -89,6 +89,7 @@ operator_sessions = OperatorSessionManager()
 operator_confirmations = OperatorControlConfirmationStore()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
+upnp_read_lock = asyncio.Lock()
 
 
 async def _on_live_state_change(snapshot: Any, changed_fields: list[str], source: str) -> None:
@@ -279,11 +280,27 @@ async def _reconcile_kasa_metadata_internal(trigger: str) -> dict[str, Any]:
 
 async def _publish_live_state(
     device_id: str, source: str, values: dict[str, Any], stale_after_seconds: float,
+    *, replace_source: bool = True,
 ) -> dict[str, Any]:
     snapshot = await live_state.update(
         device_id, source, values, stale_after_seconds=stale_after_seconds,
+        replace_source=replace_source,
     )
     return snapshot.model_dump(mode="json")
+
+
+async def _publish_provider_read(device_id: str, provider_read: Any) -> dict[str, Any]:
+    if not provider_read.normalized_values:
+        return (await live_state.get(device_id)).model_dump(mode="json")
+    if provider_read.replace_source:
+        return await _publish_live_state(
+            device_id, provider_read.provider_id, provider_read.normalized_values,
+            LIVE_STATE_STALE_AFTER,
+        )
+    return await _publish_live_state(
+        device_id, provider_read.provider_id, provider_read.normalized_values,
+        LIVE_STATE_STALE_AFTER, replace_source=False,
+    )
 
 
 def _safe_kasa_state_error(exc: Exception) -> dict[str, str]:
@@ -311,10 +328,7 @@ async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
                 provider_read = await read_state_provider(
                     item, "kasa-local", timeout=3.0
                 )
-                await _publish_live_state(
-                    item.id, provider_read.provider_id,
-                    provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
-                )
+                await _publish_provider_read(item.id, provider_read)
             except Exception as exc:
                 result["errors"][item.id] = _safe_kasa_state_error(exc)
                 continue
@@ -322,6 +336,83 @@ async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
     await events.publish(
         "state.refresh_completed",
         {"provider": "kasa", "trigger": trigger, **result},
+    )
+    return result
+
+
+def _safe_upnp_action_failures(state: Any) -> list[dict[str, str]]:
+    failures: list[dict[str, str]] = []
+    for action in getattr(state, "actions", []):
+        if not getattr(action, "error", None):
+            continue
+        failures.append({
+            "service_type": str(getattr(action, "service_type", "")),
+            "action": str(getattr(action, "action", "")),
+            "error_type": str(action.error).split(":", 1)[0],
+        })
+    return failures
+
+
+async def _refresh_upnp_live_state_internal(trigger: str) -> dict[str, Any]:
+    devices = [
+        item for item in await registry.list_devices()
+        if "media.upnp_renderer" in item.capabilities
+    ]
+    result: dict[str, Any] = {
+        "eligible": len(devices), "attempted": 0, "updated": 0,
+        "partial": 0, "unavailable": 0, "errors": {},
+    }
+    async with upnp_read_lock:
+        await events.publish(
+            "state.refresh_started", {"provider": "upnp-av", "trigger": trigger}
+        )
+        for item in devices:
+            result["attempted"] += 1
+            try:
+                provider_read = await read_state_provider(item, "upnp-av", timeout=3.0)
+            except Exception as exc:
+                result["errors"][item.id] = {
+                    "category": "read_failure", "reason": type(exc).__name__,
+                }
+                continue
+            state = provider_read.state
+            if not getattr(state, "verified", False):
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "adapter_unavailable", "reason": "probe_unverified",
+                }
+                continue
+            action_failures = _safe_upnp_action_failures(state)
+            if provider_read.normalized_values:
+                await _publish_provider_read(item.id, provider_read)
+                result["updated"] += 1
+                if action_failures:
+                    result["partial"] += 1
+                    result["errors"][item.id] = {
+                        "category": "partial_read",
+                        "reason": ",".join(
+                            sorted({entry["error_type"] for entry in action_failures})
+                        ),
+                        "actions": action_failures,
+                    }
+            else:
+                result["unavailable"] += 1
+                if action_failures:
+                    result["errors"][item.id] = {
+                        "category": "read_actions_failed",
+                        "reason": ",".join(
+                            sorted({entry["error_type"] for entry in action_failures})
+                        ),
+                        "actions": action_failures,
+                    }
+                else:
+                    result["errors"][item.id] = {
+                        "category": "no_normalized_state",
+                        "reason": "no_readable_values",
+                    }
+    await events.publish(
+        "state.refresh_completed",
+        {"provider": "upnp-av", "trigger": trigger, **result},
     )
     return result
 
@@ -368,6 +459,21 @@ async def _kasa_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+async def _upnp_live_state_loop() -> None:
+    await asyncio.sleep(min(30.0, LIVE_STATE_REFRESH_INTERVAL))
+    while True:
+        try:
+            await _refresh_upnp_live_state_internal("automatic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "state.refresh_loop_error",
+                {"provider": "upnp-av", "error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
@@ -410,6 +516,7 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(_kasa_metadata_loop()))
             if LIVE_STATE_AUTO_REFRESH:
                 tasks.append(asyncio.create_task(_kasa_live_state_loop()))
+                tasks.append(asyncio.create_task(_upnp_live_state_loop()))
             try:
                 yield
             finally:
@@ -702,10 +809,7 @@ async def provider_state(
             raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        snapshot = await _publish_live_state(
-            item.id, provider_read.provider_id, provider_read.normalized_values,
-            LIVE_STATE_STALE_AFTER,
-        )
+        snapshot = await _publish_provider_read(item.id, provider_read)
         state_payload = provider_read.state.model_dump(mode="json")
         return {
             "provider_id": provider_read.provider_id,
@@ -731,10 +835,7 @@ async def kasa_state(device_id: str, timeout: float = Query(default=3.0, ge=0.5,
             raise HTTPException(status_code=502, detail=exc.as_dict()) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await _publish_live_state(
-            item.id, provider_read.provider_id,
-            provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
-        )
+        await _publish_provider_read(item.id, provider_read)
         return provider_read.state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
@@ -1375,10 +1476,7 @@ async def upnp_av_state(
             provider_read = await read_state_provider(
                 item, "upnp-av", timeout=timeout
             )
-            await _publish_live_state(
-                item.id, provider_read.provider_id,
-                provider_read.normalized_values, LIVE_STATE_STALE_AFTER,
-            )
+            await _publish_provider_read(item.id, provider_read)
             return provider_read.state.model_dump(mode="json")
     raise HTTPException(status_code=404, detail="Device not found")
 
