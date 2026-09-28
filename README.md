@@ -77,6 +77,7 @@ Key endpoints include:
 - `GET /inactive-control-profile-executable-registration-contracts` (read-only executable-profile candidate shape + registration blockers; no registry mutation)
 - `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys)
 - `GET /dynamic-executable-profiles` (audited dynamic executable-profile registry; entries remain non-armable and outside the execution lookup)
+- `GET /dynamic-executable-profile-readiness` (read-only evidence/structure/fresh-baseline revalidation; execution remains unlinked)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -350,6 +351,8 @@ Schema v10 adds `inert_promotion_records`, an immutable append-only metadata reg
 `GET /inactive-control-profile-executable-registration-contracts` and MCP `inactive_control_profile_executable_registration_contracts` translate current inert promotion records into deterministic executable-profile candidate shapes. `GET /inactive-control-profile-runtime-baseline-bindings` and MCP `inactive_control_profile_runtime_baseline_bindings` satisfy the technical baseline-binding prerequisite only when every required state key is present, fresh, and sourced from the expected normalized state provider. The binding remains transient until an explicit paired-operator registration request is made.
 
 Schema v11 adds `dynamic_executable_profiles`, an audited append-only registry for real `SafeControlProfile` objects. `POST /operator/dynamic-executable-profiles` is the only registration mutation and requires a paired operator session plus CSRF, a current promotion record, and a fresh runtime baseline binding. Registration persists the exact baseline values into the new profile's `required_state` and binds the profile to the registration contract, promotion record, activation decision, target, identity pins, capabilities, and recovery shape. The registry is intentionally separate from the hard-coded `safe_control_profile()` execution lookup: dynamic entries report `execution_lookup_linked=false`, `active=false`, `armable=false`, `activation_supported=false`, and `control_authority_granted=false`. No dynamic-profile arm, activate, grant, prepare, execute, policy-scope, broker, lease, executor, or device-write path is added. MCP can list the dynamic registry but cannot mutate it.
+
+`GET /dynamic-executable-profile-readiness` and MCP `dynamic_executable_profile_readiness` continuously revalidate each dynamic profile against the current registration contract, activation/promotion evidence, candidate structure, and fresh normalized runtime baseline. Any evidence, structure, freshness, source, or baseline-value drift fails closed. This remains read-only: execution lookup stays unlinked, physical control remains disabled, and no arm/activate/grant/prepare/execute action is introduced.
 
 ### Execution boundary
 

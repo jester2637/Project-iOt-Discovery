@@ -36,6 +36,7 @@ from .promotion_record_readiness import assess_inert_promotion_record_readiness
 from .executable_profile_registration import build_executable_profile_registration_contracts
 from .runtime_baseline_binding import bind_executable_profile_runtime_baselines
 from .dynamic_executable_profiles import build_dynamic_executable_profile_registry_view
+from .dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -385,6 +386,44 @@ def create_mcp_server(
         bounded = max(1, min(int(limit), 5000))
         return build_dynamic_executable_profile_registry_view(
             dynamic_profile_loader_fn(bounded)
+        ).model_dump(mode="json")
+
+    @server.tool(description="Assess whether audited dynamic executable profiles still exactly match current approved evidence, candidate structure, and fresh registered baseline state. Read-only; execution lookup remains unlinked and no control authority is granted.")
+    async def dynamic_executable_profile_readiness() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        snapshots = {item.device_id: item for item in await state_store.list()}
+        queue = build_control_review_queue(devices, snapshots)
+        proposals = build_reviewed_profile_proposals(queue, decision_loader(True, 5000))
+        target_contracts = build_proposal_target_contracts(proposals, devices)
+        inactive_records = profile_loader(5000)
+        inactive_readiness = assess_inactive_profile_readiness(inactive_records, proposals, target_contracts)
+        promotion_proposals = build_executable_profile_promotion_proposals(
+            inactive_records, inactive_readiness, activation_loader(True, 5000)
+        )
+        promotion_records = promotion_record_loader_fn(5000)
+        record_readiness = assess_inert_promotion_record_readiness(
+            promotion_records, promotion_proposals
+        )
+        preliminary = build_executable_profile_registration_contracts(
+            promotion_records, record_readiness,
+            explicit_operator_authorization_supported=True,
+            dynamic_registry_available=True,
+        )
+        bindings = bind_executable_profile_runtime_baselines(preliminary, snapshots)
+        status = {
+            item.promotion_record_id: (
+                item.binding_ready,
+                "Fresh normalized runtime baseline is bound transiently."
+                if item.binding_ready else " ".join(item.blockers) or "Runtime baseline binding is not ready.",
+            ) for item in bindings.bindings
+        }
+        contracts = build_executable_profile_registration_contracts(
+            promotion_records, record_readiness, baseline_status=status,
+            explicit_operator_authorization_supported=True,
+            dynamic_registry_available=True,
+        )
+        return assess_dynamic_executable_profile_readiness(
+            dynamic_profile_loader_fn(5000), contracts, bindings
         ).model_dump(mode="json")
 
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")
