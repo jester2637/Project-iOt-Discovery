@@ -66,7 +66,9 @@ from .dynamic_profile_readiness import assess_dynamic_executable_profile_readine
 from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
 from .dynamic_execution_links import (
     build_dynamic_execution_link_event, build_dynamic_execution_link_ledger_view,
+    latest_link_state,
 )
+from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -705,6 +707,7 @@ async def lifespan(_: FastAPI):
                 },
             )
             tasks: list[asyncio.Task[None]] = []
+            tasks.append(asyncio.create_task(_dynamic_execution_link_reconciliation_loop()))
             if RETENTION_POLICY.enabled:
                 tasks.append(asyncio.create_task(retention_loop(STORE, RETENTION_POLICY, events.publish)))
             if AUTO_DISCOVERY:
@@ -1288,6 +1291,24 @@ async def _current_dynamic_execution_link_contracts():
     return readiness, contracts, safety
 
 
+async def _current_dynamic_link_reconciliation():
+    readiness = await _current_dynamic_executable_profile_readiness()
+    safety = _dynamic_execution_safety(readiness)
+    latest_events = STORE.dynamic_execution_link_events(latest_only=True, limit=5000)
+    ledger_state = latest_link_state(latest_events)
+    ledger_linked = {
+        profile_id for profile_id, event in ledger_state.items()
+        if event.action == "linked"
+    }
+    assessment = assess_dynamic_link_reconciliation(
+        readiness,
+        runtime_linked_profile_ids=linked_safe_control_profile_ids(),
+        ledger_linked_profile_ids=ledger_linked,
+        **safety,
+    )
+    return readiness, assessment, safety, ledger_state
+
+
 async def _rehydrate_dynamic_execution_lookup() -> list[str]:
     clear_linked_safe_control_profiles()
     readiness = await _current_dynamic_executable_profile_readiness()
@@ -1323,17 +1344,113 @@ async def _rehydrate_dynamic_execution_lookup() -> list[str]:
     return sorted(restored)
 
 
+async def _revoke_dynamic_execution_link(
+    profile_id: str, readiness_item, safety: dict[str, object], ledger_event,
+    *, trigger: str, reason: str,
+) -> dict[str, object]:
+    runtime_linked = profile_id in linked_safe_control_profile_ids()
+    if runtime_linked:
+        profile = safe_control_profile(profile_id)
+        unlink_safe_control_profile(profile_id)
+    elif ledger_event is not None:
+        profile = ledger_event.profile.model_copy(deep=True)
+    else:
+        return {"profile_id": profile_id, "revoked": False, "audit_persisted": False}
+    provider_enabled = bool(
+        safety["provider_executor_enabled_by_adapter"].get(profile.adapter_id, False)
+    )
+    event = build_dynamic_execution_link_event(
+        profile, readiness_item, action="unlinked", recorded_at=utcnow().isoformat(),
+        physical_control_enabled=bool(safety["physical_control_enabled"]),
+        control_scopes_empty=bool(safety["control_scopes_empty"]),
+        operator_broker_enabled=bool(safety["operator_broker_enabled"]),
+        operator_lease_active=bool(safety["operator_lease_active"]),
+        control_credential_configured=bool(safety["control_credential_configured"]),
+        provider_executor_enabled=provider_enabled,
+        actor="reconciler", reason=f"{trigger}: {reason}",
+    ).model_dump(mode="json")
+    try:
+        event_id = STORE.save_dynamic_execution_link_event(event)
+        event["event_id"] = event_id
+        audit_persisted = True
+    except Exception as exc:
+        event_id = None
+        audit_persisted = False
+        await events.publish(
+            "control.dynamic_execution_lookup_reconcile_audit_failed",
+            {"profile_id": profile_id, "trigger": trigger, "error_type": type(exc).__name__},
+        )
+    await events.publish(
+        "control.dynamic_execution_lookup_reconciled",
+        {
+            "profile_id": profile_id, "trigger": trigger, "reason": reason,
+            "event_id": event_id, "audit_persisted": audit_persisted,
+        },
+    )
+    return {
+        "profile_id": profile_id, "revoked": True,
+        "audit_persisted": audit_persisted, "event_id": event_id,
+    }
+
+
+async def _reconcile_dynamic_execution_links(trigger: str) -> dict[str, object]:
+    readiness, assessment, safety, ledger_state = await _current_dynamic_link_reconciliation()
+    readiness_by_id = {item.profile_id: item for item in readiness.profiles}
+    revocations: list[dict[str, object]] = []
+    for item in assessment.items:
+        if not (item.should_revoke_runtime or item.should_close_ledger):
+            continue
+        reason = "; ".join(item.reasons) or "Dynamic execution-link reconciliation failed closed."
+        revocations.append(await _revoke_dynamic_execution_link(
+            item.profile_id,
+            readiness_by_id.get(item.profile_id),
+            safety,
+            ledger_state.get(item.profile_id),
+            trigger=trigger,
+            reason=reason,
+        ))
+    return {
+        "assessment": assessment.model_dump(mode="json"),
+        "revocation_count": len(revocations),
+        "revocations": revocations,
+        "fail_closed_only": True,
+        "can_create_links": False,
+        "control_authority_granted": False,
+        "device_mutation_performed": False,
+    }
+
+
 async def _require_current_dynamic_link(profile_id: str) -> None:
     if profile_id not in linked_safe_control_profile_ids():
         return
-    readiness = await _current_dynamic_executable_profile_readiness()
-    item = next((entry for entry in readiness.profiles if entry.profile_id == profile_id), None)
-    if item is None or not item.current:
-        blockers = item.blockers if item is not None else ["Dynamic profile readiness is missing."]
+    result = await _reconcile_dynamic_execution_links("request_guard")
+    if profile_id not in linked_safe_control_profile_ids():
         raise HTTPException(
             status_code=409,
-            detail="Linked dynamic profile is no longer current: " + "; ".join(blockers),
+            detail="Linked dynamic profile was revoked by fail-closed reconciliation.",
         )
+
+async def _dynamic_execution_link_reconciliation_loop() -> None:
+    interval = max(5.0, min(30.0, LIVE_STATE_REFRESH_INTERVAL))
+    await asyncio.sleep(min(5.0, interval))
+    while True:
+        try:
+            await _reconcile_dynamic_execution_links("periodic")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await events.publish(
+                "control.dynamic_execution_lookup_reconcile_failed",
+                {"error_type": type(exc).__name__},
+            )
+        await asyncio.sleep(interval)
+
+
+@app.get("/dynamic-executable-profile-execution-link-reconciliation")
+async def dynamic_executable_profile_execution_link_reconciliation() -> dict[str, object]:
+    _readiness, assessment, _safety, _ledger = await _current_dynamic_link_reconciliation()
+    return assessment.model_dump(mode="json")
+
 
 @app.get("/dynamic-executable-profile-execution-link-prerequisites")
 async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, object]:

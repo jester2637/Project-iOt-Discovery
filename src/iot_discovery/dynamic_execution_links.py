@@ -23,6 +23,8 @@ class DynamicExecutionLinkEvent(BaseModel):
     operator_lease_active: bool = False
     control_credential_configured: bool = False
     provider_executor_enabled: bool = False
+    actor: Literal["operator", "reconciler"] = "operator"
+    reason: str | None = None
     profile: SafeControlProfile
     execution_lookup_linked: bool = False
     physical_control_authority_granted: bool = False
@@ -44,8 +46,7 @@ class DynamicExecutionLinkLedgerView(BaseModel):
 def execution_link_evidence_fingerprint(
     readiness: DynamicExecutableProfileReadiness | None,
     *,
-    physical_control_enabled: bool,
-    control_scopes_empty: bool,
+    physical_control_enabled: bool,    control_scopes_empty: bool,
     operator_broker_enabled: bool,
     operator_lease_active: bool,
     control_credential_configured: bool,
@@ -68,14 +69,15 @@ def build_dynamic_execution_link_event(
     profile: SafeControlProfile,
     readiness: DynamicExecutableProfileReadiness | None,
     *,
-    action: Literal["linked", "unlinked"],
-    recorded_at: str,
+    action: Literal["linked", "unlinked"],    recorded_at: str,
     physical_control_enabled: bool,
     control_scopes_empty: bool,
     operator_broker_enabled: bool,
     operator_lease_active: bool,
     control_credential_configured: bool,
     provider_executor_enabled: bool,
+    actor: Literal["operator", "reconciler"] = "operator",
+    reason: str | None = None,
 ) -> DynamicExecutionLinkEvent:
     if readiness is not None and profile.profile_id != readiness.profile_id:
         raise ValueError("Execution-link readiness belongs to a different profile.")
@@ -113,6 +115,8 @@ def build_dynamic_execution_link_event(
         operator_lease_active=operator_lease_active,
         control_credential_configured=control_credential_configured,
         provider_executor_enabled=provider_executor_enabled,
+        actor=actor,
+        reason=reason,
         profile=profile.model_copy(deep=True),
         execution_lookup_linked=(action == "linked"),
     )
