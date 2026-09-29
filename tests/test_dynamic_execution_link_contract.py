@@ -121,7 +121,7 @@ def test_rest_execution_link_contract_is_get_only(monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert payload["contract_count"] == 1
-    assert payload["execution_link_supported"] is False
+    assert payload["execution_link_supported"] is True
     assert set(schema["paths"]["/dynamic-executable-profile-execution-link-prerequisites"]) == {"get"}
     assert "/operator/dynamic-executable-profile-execution-link-prerequisites" not in schema["paths"]
 

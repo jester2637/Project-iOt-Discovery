@@ -64,12 +64,17 @@ from .dynamic_executable_profiles import (
 )
 from .dynamic_profile_readiness import assess_dynamic_executable_profile_readiness
 from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
+from .dynamic_execution_links import (
+    build_dynamic_execution_link_event, build_dynamic_execution_link_ledger_view,
+)
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
-    build_safe_control_session, safe_control_profile, safe_control_profile_catalog, state_command,
+    SafeControlProfile, build_safe_control_session, clear_linked_safe_control_profiles,
+    link_safe_control_profile, linked_safe_control_profile_ids, safe_control_profile,
+    safe_control_profile_catalog, state_command, unlink_safe_control_profile,
 )
 from .auth import authorize
 from .operator_sessions import (
@@ -651,6 +656,15 @@ async def _lg_live_state_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
+    clear_linked_safe_control_profiles()
+    try:
+        await _rehydrate_dynamic_execution_lookup()
+    except Exception as exc:
+        clear_linked_safe_control_profiles()
+        await events.publish(
+            "control.dynamic_execution_lookup_rehydrate_failed",
+            {"error_type": type(exc).__name__},
+        )
     mcp_server = create_mcp_server(
         registry,
         _discover_internal,
@@ -664,6 +678,9 @@ async def lifespan(_: FastAPI):
         ),
         lambda limit: STORE.inert_promotion_records(limit=limit),
         lambda limit: STORE.dynamic_executable_profiles(limit=limit),
+        lambda latest_only, limit: STORE.dynamic_execution_link_events(
+            latest_only=latest_only, limit=limit
+        ),
     )
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -710,6 +727,7 @@ async def lifespan(_: FastAPI):
                 await events.publish("service.stopped", {"version": __version__})
     finally:
         operator_sessions.clear()
+        clear_linked_safe_control_profiles()
         mcp_proxy.app = None
 
 
@@ -1240,18 +1258,95 @@ async def dynamic_executable_profile_readiness() -> dict[str, object]:
     return (await _current_dynamic_executable_profile_readiness()).model_dump(mode="json")
 
 
-@app.get("/dynamic-executable-profile-execution-link-prerequisites")
-async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, object]:
-    readiness = await _current_dynamic_executable_profile_readiness()
+def _dynamic_execution_safety(readiness):
     policy = current_control_policy()
     broker = current_operator_control_policy()
     lease = current_operator_control_lease()
-    scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
-    return build_dynamic_execution_link_contracts(
-        readiness, physical_control_enabled=policy.enabled,
-        control_scopes_empty=scopes_empty, operator_broker_enabled=broker.enabled,
-        operator_lease_active=lease.active,
-    ).model_dump(mode="json")
+    control_auth = authorize("control", None)
+    adapters = {item.adapter_id for item in readiness.profiles}
+    return {
+        "physical_control_enabled": policy.enabled,
+        "control_scopes_empty": not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations),
+        "operator_broker_enabled": broker.enabled,
+        "operator_lease_active": lease.active,
+        "control_credential_configured": control_auth.configured,
+        "provider_executor_enabled_by_adapter": {
+            adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
+        },
+    }
+
+
+async def _current_dynamic_execution_link_contracts():
+    readiness = await _current_dynamic_executable_profile_readiness()
+    safety = _dynamic_execution_safety(readiness)
+    contracts = build_dynamic_execution_link_contracts(
+        readiness, **safety,
+        explicit_operator_authorization_supported=True,
+        audited_lookup_link_available=True, audited_unlink_available=True,
+        linked_profile_ids=linked_safe_control_profile_ids(),
+    )
+    return readiness, contracts, safety
+
+
+async def _rehydrate_dynamic_execution_lookup() -> list[str]:
+    clear_linked_safe_control_profiles()
+    readiness = await _current_dynamic_executable_profile_readiness()
+    safety = _dynamic_execution_safety(readiness)
+    common_unsafe = bool(
+        safety["physical_control_enabled"]
+        or not safety["control_scopes_empty"]
+        or safety["operator_broker_enabled"]
+        or safety["operator_lease_active"]
+        or safety["control_credential_configured"]
+    )
+    if common_unsafe:
+        return []
+    latest_events = STORE.dynamic_execution_link_events(latest_only=True, limit=5000)
+    records = {item["profile_id"]: item for item in STORE.dynamic_executable_profiles(limit=5000)}
+    readiness_by_id = {item.profile_id: item for item in readiness.profiles}
+    restored: list[str] = []
+    for event in latest_events:
+        profile_id = str(event.get("profile_id", ""))
+        if event.get("action") != "linked":
+            continue
+        record = records.get(profile_id)
+        current = readiness_by_id.get(profile_id)
+        if record is None or current is None or not current.current:
+            continue
+        profile = SafeControlProfile.model_validate(record["profile"])
+        if event.get("profile") != profile.model_dump(mode="json"):
+            continue
+        if safety["provider_executor_enabled_by_adapter"].get(profile.adapter_id, False):
+            continue
+        link_safe_control_profile(profile)
+        restored.append(profile_id)
+    return sorted(restored)
+
+
+async def _require_current_dynamic_link(profile_id: str) -> None:
+    if profile_id not in linked_safe_control_profile_ids():
+        return
+    readiness = await _current_dynamic_executable_profile_readiness()
+    item = next((entry for entry in readiness.profiles if entry.profile_id == profile_id), None)
+    if item is None or not item.current:
+        blockers = item.blockers if item is not None else ["Dynamic profile readiness is missing."]
+        raise HTTPException(
+            status_code=409,
+            detail="Linked dynamic profile is no longer current: " + "; ".join(blockers),
+        )
+
+@app.get("/dynamic-executable-profile-execution-link-prerequisites")
+async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, object]:
+    _readiness, contracts, _safety = await _current_dynamic_execution_link_contracts()
+    return contracts.model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-execution-links")
+async def dynamic_executable_profile_execution_links(
+    latest_only: bool = True, limit: int = Query(default=1000, ge=1, le=5000),
+) -> dict[str, object]:
+    rows = STORE.dynamic_execution_link_events(latest_only=latest_only, limit=limit)
+    return build_dynamic_execution_link_ledger_view(rows).model_dump(mode="json")
 
 
 @app.post("/operator/dynamic-executable-profiles")
@@ -1308,6 +1403,91 @@ async def operator_register_dynamic_executable_profile(
         "activation_supported": False,
         "control_authority_granted": False,
         "physical_control_enabled": False,
+        "device_mutation_performed": False,
+    }
+
+
+@app.post("/operator/dynamic-executable-profiles/{profile_id}/execution-link")
+async def operator_link_dynamic_executable_profile(
+    profile_id: str, request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    readiness, contracts, safety = await _current_dynamic_execution_link_contracts()
+    contract = next((item for item in contracts.contracts if item.profile_id == profile_id), None)
+    readiness_item = next((item for item in readiness.profiles if item.profile_id == profile_id), None)
+    if contract is None or readiness_item is None:
+        raise HTTPException(status_code=404, detail="Dynamic executable profile is not registered.")
+    if profile_id in linked_safe_control_profile_ids():
+        raise HTTPException(status_code=409, detail="Dynamic executable profile is already linked.")
+    remaining = [
+        item.reason for item in contract.prerequisites
+        if item.key != "link.explicit_operator_authorization" and not item.satisfied
+    ]
+    if remaining or not contract.execution_link_ready:
+        raise HTTPException(status_code=409, detail=" ".join(remaining) or "Execution-link prerequisites are not ready.")
+    raw_record = next((item for item in STORE.dynamic_executable_profiles(limit=5000) if item.get("profile_id") == profile_id), None)
+    if raw_record is None:
+        raise HTTPException(status_code=404, detail="Dynamic executable profile record is missing.")
+    profile = SafeControlProfile.model_validate(raw_record["profile"])
+    provider_enabled = safety["provider_executor_enabled_by_adapter"].get(profile.adapter_id, False)
+    event = build_dynamic_execution_link_event(
+        profile, readiness_item, action="linked", recorded_at=utcnow().isoformat(),
+        physical_control_enabled=safety["physical_control_enabled"],
+        control_scopes_empty=safety["control_scopes_empty"],
+        operator_broker_enabled=safety["operator_broker_enabled"],
+        operator_lease_active=safety["operator_lease_active"],
+        control_credential_configured=safety["control_credential_configured"],
+        provider_executor_enabled=provider_enabled,
+    ).model_dump(mode="json")
+    try:
+        link_safe_control_profile(profile)
+        event_id = STORE.save_dynamic_execution_link_event(event)
+    except Exception:
+        unlink_safe_control_profile(profile_id)
+        raise
+    event["event_id"] = event_id
+    await events.publish("control.dynamic_execution_lookup_linked", {"profile_id": profile_id, "event_id": event_id})
+    return {
+        "event": event, "execution_lookup_linked": True,
+        "physical_control_enabled": False, "control_authority_granted": False,
+        "device_mutation_performed": False,
+    }
+
+
+@app.post("/operator/dynamic-executable-profiles/{profile_id}/execution-unlink")
+async def operator_unlink_dynamic_executable_profile(
+    profile_id: str, request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    if profile_id not in linked_safe_control_profile_ids():
+        raise HTTPException(status_code=409, detail="Dynamic executable profile is not currently linked.")
+    readiness = await _current_dynamic_executable_profile_readiness()
+    readiness_item = next((item for item in readiness.profiles if item.profile_id == profile_id), None)
+    profile = safe_control_profile(profile_id)
+    safety = _dynamic_execution_safety(readiness)
+    provider_enabled = safety["provider_executor_enabled_by_adapter"].get(profile.adapter_id, False)
+    event = build_dynamic_execution_link_event(
+        profile, readiness_item, action="unlinked", recorded_at=utcnow().isoformat(),
+        physical_control_enabled=safety["physical_control_enabled"],
+        control_scopes_empty=safety["control_scopes_empty"],
+        operator_broker_enabled=safety["operator_broker_enabled"],
+        operator_lease_active=safety["operator_lease_active"],
+        control_credential_configured=safety["control_credential_configured"],
+        provider_executor_enabled=provider_enabled,
+    ).model_dump(mode="json")
+    unlink_safe_control_profile(profile_id)
+    try:
+        event_id = STORE.save_dynamic_execution_link_event(event)
+    except Exception:
+        link_safe_control_profile(profile)
+        raise
+    event["event_id"] = event_id
+    await events.publish("control.dynamic_execution_lookup_unlinked", {"profile_id": profile_id, "event_id": event_id})
+    return {
+        "event": event, "execution_lookup_linked": False,
+        "physical_control_enabled": False, "control_authority_granted": False,
         "device_mutation_performed": False,
     }
 
@@ -1553,6 +1733,7 @@ async def control_session_profiles() -> list[dict[str, object]]:
 
 @app.post("/control-session-profiles/{profile_id}/plan")
 async def plan_control_session(profile_id: str) -> dict[str, object]:
+    await _require_current_dynamic_link(profile_id)
     try:
         profile = safe_control_profile(profile_id)
     except KeyError as exc:
@@ -1618,6 +1799,7 @@ def _operator_prepare_minimum_lease_seconds() -> int:
 
 
 async def _build_operator_safe_session(profile_id: str, *, minimum_lease_seconds: int = 1):
+    await _require_current_dynamic_link(profile_id)
     broker_decision = evaluate_operator_control_authorization(profile_id)
     if not broker_decision.profile_registered:
         raise HTTPException(status_code=404, detail="Safe-control profile is not registered.")

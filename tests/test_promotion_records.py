@@ -90,7 +90,7 @@ def test_schema_v10_persists_append_only_inert_promotion_record(tmp_path):
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
-    assert version == SCHEMA_VERSION == 11
+    assert version == SCHEMA_VERSION == 12
     assert "inert_promotion_records" in tables
 
 
