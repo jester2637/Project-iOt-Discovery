@@ -22,7 +22,7 @@ from .state_providers import (
     read_state_provider,
     state_provider_catalog,
 )
-from .control_execution import control_executor_catalog
+from .control_execution import control_executor_catalog, control_executor_enabled
 from .commands import plan_device_command
 from .areas import build_area_inventory
 from .control_review import build_control_review_queue
@@ -41,11 +41,14 @@ from .dynamic_profile_readiness import (
     DynamicExecutableProfileReadinessSet, assess_dynamic_executable_profile_readiness,
 )
 from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
+from .dynamic_execution_links import build_dynamic_execution_link_ledger_view
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
-    build_safe_control_session, safe_control_profile, safe_control_profile_catalog,
+    build_safe_control_session, linked_safe_control_profile_ids, safe_control_profile,
+    safe_control_profile_catalog,
 )
+from .auth import authorize
 from .registry import DeviceRegistry
 
 Discoverer = Callable[[list[str], float, str], Awaitable[dict[str, object]]]
@@ -54,6 +57,7 @@ InactiveProfileLoader = Callable[[int], list[dict[str, Any]]]
 ActivationDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 PromotionRecordLoader = Callable[[int], list[dict[str, Any]]]
 DynamicExecutableProfileLoader = Callable[[int], list[dict[str, Any]]]
+DynamicExecutionLinkLoader = Callable[[bool, int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -86,6 +90,7 @@ def create_mcp_server(
     activation_decision_loader: ActivationDecisionLoader | None = None,
     promotion_record_loader: PromotionRecordLoader | None = None,
     dynamic_executable_profile_loader: DynamicExecutableProfileLoader | None = None,
+    dynamic_execution_link_loader: DynamicExecutionLinkLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
@@ -93,6 +98,8 @@ def create_mcp_server(
     activation_loader = activation_decision_loader or (lambda latest_only, limit: [])
     promotion_record_loader_fn = promotion_record_loader or (lambda limit: [])
     dynamic_profile_loader_fn = dynamic_executable_profile_loader or (lambda limit: [])
+    dynamic_link_loader_fn = dynamic_execution_link_loader or (lambda latest_only, limit: [])
+    dynamic_link_loader_fn = dynamic_execution_link_loader or (lambda latest_only, limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -438,11 +445,29 @@ def create_mcp_server(
         policy = current_control_policy()
         broker = current_operator_control_policy()
         lease = current_operator_control_lease()
+        control_auth = authorize("control", None)
         scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
+        adapters = {item.adapter_id for item in readiness.profiles}
         return build_dynamic_execution_link_contracts(
             readiness, physical_control_enabled=policy.enabled,
             control_scopes_empty=scopes_empty, operator_broker_enabled=broker.enabled,
             operator_lease_active=lease.active,
+            explicit_operator_authorization_supported=True,
+            audited_lookup_link_available=True, audited_unlink_available=True,
+            control_credential_configured=control_auth.configured,
+            provider_executor_enabled_by_adapter={
+                adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
+            },
+            linked_profile_ids=linked_safe_control_profile_ids(),
+        ).model_dump(mode="json")
+
+    @server.tool(description="List the append-only audited dynamic execution-link ledger. Read-only; MCP cannot link or unlink profiles and cannot grant or execute control.")
+    async def dynamic_executable_profile_execution_links(
+        latest_only: bool = True, limit: int = 1000,
+    ) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        return build_dynamic_execution_link_ledger_view(
+            dynamic_link_loader_fn(bool(latest_only), bounded)
         ).model_dump(mode="json")
 
     @server.tool(description="List append-only human activation-approval decisions for inactive reviewed profiles. Read-only; decisions do not promote or activate profiles and grant no control authority.")

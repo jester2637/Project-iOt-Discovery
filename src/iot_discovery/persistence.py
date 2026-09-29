@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class SQLiteStore:
@@ -168,6 +168,16 @@ class SQLiteStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_dynamic_executable_profile_device
                     ON dynamic_executable_profiles(device_id, adapter_id, operation);
+                CREATE TABLE IF NOT EXISTS dynamic_execution_link_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recorded_at TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK(action IN ('linked', 'unlinked')),
+                    evidence_fingerprint TEXT NOT NULL,
+                    event_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_dynamic_execution_link_profile
+                    ON dynamic_execution_link_events(profile_id, id DESC);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -555,6 +565,52 @@ class SQLiteStore:
                 (limit,),
             ).fetchall()
         return [json.loads(row["profile_json"]) for row in rows]
+
+    def save_dynamic_execution_link_event(self, event: dict[str, Any]) -> int:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO dynamic_execution_link_events(
+                    recorded_at, profile_id, action, evidence_fingerprint, event_json
+                ) VALUES(?, ?, ?, ?, ?)
+                """,
+                (
+                    event["recorded_at"], event["profile_id"], event["action"],
+                    event["evidence_fingerprint"],
+                    json.dumps(event, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def dynamic_execution_link_events(
+        self, *, latest_only: bool = False, limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            if latest_only:
+                rows = connection.execute(
+                    """
+                    SELECT e.id, e.event_json
+                    FROM dynamic_execution_link_events e
+                    JOIN (
+                        SELECT profile_id, MAX(id) AS max_id
+                        FROM dynamic_execution_link_events GROUP BY profile_id
+                    ) latest ON latest.max_id = e.id
+                    ORDER BY e.id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT id, event_json FROM dynamic_execution_link_events ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        rendered = []
+        for row in rows:
+            item = json.loads(row["event_json"])
+            item["event_id"] = int(row["id"])
+            rendered.append(item)
+        return rendered
 
     def save_live_state_fields(
         self,

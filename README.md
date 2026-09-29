@@ -78,7 +78,8 @@ Key endpoints include:
 - `GET /inactive-control-profile-runtime-baseline-bindings` (transient fresh normalized-state binding for candidate required-state keys)
 - `GET /dynamic-executable-profiles` (audited dynamic executable-profile registry; entries remain non-armable and outside the execution lookup)
 - `GET /dynamic-executable-profile-readiness` (read-only evidence/structure/fresh-baseline revalidation; execution remains unlinked)
-- `GET /dynamic-executable-profile-execution-link-prerequisites` (read-only contract for future execution-lookup linkage; no link mutation)
+- `GET /dynamic-executable-profile-execution-link-prerequisites` (read-only safety contract for dynamic execution-lookup linkage)
+- `GET /dynamic-executable-profile-execution-links` (read-only append-only link/unlink audit ledger)
 - `GET /areas` (read-only user-assigned room/zone inventory)
 - `POST /devices/{device_id}/probe-adapters` (read-only network probe)
 - `GET /devices/{device_id}/adapters/upnp-av/state` (read-only SOAP queries)
@@ -90,7 +91,9 @@ Key endpoints include:
 - `POST /operator/inactive-control-profiles` (paired operator session + CSRF; registers immutable inactive metadata only)
 - POST /operator/inactive-control-profile-activation-decisions (paired operator session + CSRF; activation approval/rejection metadata only)
 - `POST /operator/inactive-control-profile-promotion-records` (paired operator session + CSRF; records current promotion evidence only, never executable registration)
-- `POST /operator/dynamic-executable-profiles` (paired operator session + CSRF; registers a current baseline-bound `SafeControlProfile` object without linking it to execution)
+- `POST /operator/dynamic-executable-profiles` (paired operator session + CSRF; registers a current baseline-bound `SafeControlProfile`)
+- `POST /operator/dynamic-executable-profiles/{profile_id}/execution-link` (paired operator + CSRF; audited lookup linkage only when readiness and every safety gate pass)
+- `POST /operator/dynamic-executable-profiles/{profile_id}/execution-unlink` (paired operator + CSRF; audited immediate lookup revocation)
 - `POST /devices/{device_id}/control-grant` (Bearer + policy scoped; returns short-lived single-use grant)
 - `POST /devices/{device_id}/execute` (`X-Control-Grant` required; no direct Bearer execution)
 - `GET /observations` and per-device observation history
@@ -355,7 +358,7 @@ Schema v11 adds `dynamic_executable_profiles`, an audited append-only registry f
 
 `GET /dynamic-executable-profile-readiness` and MCP `dynamic_executable_profile_readiness` continuously revalidate each dynamic profile against the current registration contract, activation/promotion evidence, candidate structure, and fresh normalized runtime baseline. Any evidence, structure, freshness, source, or baseline-value drift fails closed. This remains read-only: execution lookup stays unlinked, physical control remains disabled, and no arm/activate/grant/prepare/execute action is introduced.
 
-`GET /dynamic-executable-profile-execution-link-prerequisites` and MCP `dynamic_executable_profile_execution_link_prerequisites` describe the remaining requirements before any dynamic profile could be linked into the safe-control execution lookup. The contract requires current dynamic readiness and verifies that global physical control, explicit scopes, operator broker, and control lease remain closed; it also identifies explicit link authorization plus audited link/unlink mechanics as deliberately unimplemented. The contract never links, arms, activates, grants, prepares, executes, or mutates a device.
+`GET /dynamic-executable-profile-execution-link-prerequisites` and MCP `dynamic_executable_profile_execution_link_prerequisites` expose the current safety contract for dynamic lookup linkage. Schema v12 adds an append-only `dynamic_execution_link_events` ledger plus paired-operator/CSRF link and unlink actions. Linkage requires current dynamic readiness while global control, explicit scopes, operator broker, control lease, control credential, and the selected provider write gate are all closed. The in-memory lookup bridge is restored after restart only when the latest ledger event is linked, the immutable profile snapshot still matches, current readiness passes, and every safety gate remains closed. Unlink remains available even when readiness becomes stale. MCP can inspect prerequisites and the ledger but cannot mutate linkage. Lookup linkage does not grant device-control authority.
 
 ### Execution boundary
 

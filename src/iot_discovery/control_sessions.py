@@ -87,15 +87,39 @@ _PROFILES: Mapping[str, SafeControlProfile] = MappingProxyType({
 })
 
 
+_LINKED_PROFILES: dict[str, SafeControlProfile] = {}
+
+
+def link_safe_control_profile(profile: SafeControlProfile) -> None:
+    if profile.profile_id in _PROFILES:
+        raise ValueError(f"Dynamic profile ID collides with a static safe-control profile: {profile.profile_id}")
+    if profile.profile_id in _LINKED_PROFILES:
+        raise ValueError(f"Safe-control profile is already linked: {profile.profile_id}")
+    _LINKED_PROFILES[profile.profile_id] = profile.model_copy(deep=True)
+
+
+def unlink_safe_control_profile(profile_id: str) -> bool:
+    return _LINKED_PROFILES.pop(profile_id, None) is not None
+
+
+def clear_linked_safe_control_profiles() -> None:
+    _LINKED_PROFILES.clear()
+
+
+def linked_safe_control_profile_ids() -> set[str]:
+    return set(_LINKED_PROFILES)
+
+
 def safe_control_profile(profile_id: str) -> SafeControlProfile:
-    try:
-        return _PROFILES[profile_id].model_copy(deep=True)
-    except KeyError as exc:
-        raise KeyError(f"Unknown safe-control profile: {profile_id}") from exc
+    profile = _PROFILES.get(profile_id) or _LINKED_PROFILES.get(profile_id)
+    if profile is None:
+        raise KeyError(f"Unknown safe-control profile: {profile_id}")
+    return profile.model_copy(deep=True)
 
 
 def safe_control_profile_catalog() -> list[dict[str, object]]:
-    return [profile.model_dump(mode="json") for profile in _PROFILES.values()]
+    profiles = list(_PROFILES.values()) + list(_LINKED_PROFILES.values())
+    return [profile.model_dump(mode="json") for profile in profiles]
 
 
 def state_parameters(operation: str, value: Any) -> dict[str, Any]:
