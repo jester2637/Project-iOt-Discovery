@@ -40,9 +40,14 @@ from .dynamic_executable_profiles import build_dynamic_executable_profile_regist
 from .dynamic_profile_readiness import (
     DynamicExecutableProfileReadinessSet, assess_dynamic_executable_profile_readiness,
 )
-from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
+from .dynamic_execution_link_contract import (
+    DynamicExecutionLinkContractSet, build_dynamic_execution_link_contracts,
+)
 from .dynamic_execution_links import build_dynamic_execution_link_ledger_view, latest_link_state
-from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
+from .dynamic_link_reconciliation import (
+    DynamicLinkReconciliationSet, assess_dynamic_link_reconciliation,
+)
+from .dynamic_execution_lifecycle import build_dynamic_execution_lifecycle
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -490,6 +495,21 @@ def create_mcp_server(
             provider_executor_enabled_by_adapter={
                 adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
             },
+        ).model_dump(mode="json")
+
+    @server.tool(description="Return consolidated read-only lifecycle status for dynamic executable profiles: registration, readiness, link eligibility, quarantine/reconciliation state, and remaining authority blockers. No mutation or control authority is granted.")
+    async def dynamic_executable_profile_execution_lifecycle() -> dict[str, Any]:
+        readiness = DynamicExecutableProfileReadinessSet.model_validate(
+            await dynamic_executable_profile_readiness()
+        )
+        contracts = DynamicExecutionLinkContractSet.model_validate(
+            await dynamic_executable_profile_execution_link_prerequisites()
+        )
+        reconciliation = DynamicLinkReconciliationSet.model_validate(
+            await dynamic_executable_profile_execution_link_reconciliation()
+        )
+        return build_dynamic_execution_lifecycle(
+            dynamic_profile_loader_fn(5000), readiness, contracts, reconciliation
         ).model_dump(mode="json")
 
     @server.tool(description="List the append-only audited dynamic execution-link ledger. Read-only; MCP cannot link or unlink profiles and cannot grant or execute control.")

@@ -69,6 +69,7 @@ from .dynamic_execution_links import (
     latest_link_state,
 )
 from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
+from .dynamic_execution_lifecycle import build_dynamic_execution_lifecycle
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1309,6 +1310,19 @@ async def _current_dynamic_link_reconciliation():
     return readiness, assessment, safety, ledger_state
 
 
+async def _current_dynamic_execution_lifecycle():
+    readiness, reconciliation, safety, _ledger = await _current_dynamic_link_reconciliation()
+    contracts = build_dynamic_execution_link_contracts(
+        readiness, **safety,
+        explicit_operator_authorization_supported=True,
+        audited_lookup_link_available=True, audited_unlink_available=True,
+        linked_profile_ids=linked_safe_control_profile_ids(),
+    )
+    return build_dynamic_execution_lifecycle(
+        STORE.dynamic_executable_profiles(limit=5000), readiness, contracts, reconciliation
+    )
+
+
 async def _rehydrate_dynamic_execution_lookup() -> list[str]:
     clear_linked_safe_control_profiles()
     readiness = await _current_dynamic_executable_profile_readiness()
@@ -1450,6 +1464,11 @@ async def _dynamic_execution_link_reconciliation_loop() -> None:
 async def dynamic_executable_profile_execution_link_reconciliation() -> dict[str, object]:
     _readiness, assessment, _safety, _ledger = await _current_dynamic_link_reconciliation()
     return assessment.model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-execution-lifecycle")
+async def dynamic_executable_profile_execution_lifecycle() -> dict[str, object]:
+    return (await _current_dynamic_execution_lifecycle()).model_dump(mode="json")
 
 
 @app.get("/dynamic-executable-profile-execution-link-prerequisites")
