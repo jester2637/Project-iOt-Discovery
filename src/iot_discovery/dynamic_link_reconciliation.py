@@ -99,7 +99,8 @@ def assess_dynamic_link_reconciliation(
 
     return DynamicLinkReconciliationSet(
         linked_runtime_count=len(runtime_linked_profile_ids),
-        linked_ledger_count=len(ledger_linked_profile_ids),        healthy_count=sum(
+        linked_ledger_count=len(ledger_linked_profile_ids),
+        healthy_count=sum(
             item.runtime_linked and item.ledger_linked
             and not item.should_revoke_runtime and not item.should_close_ledger
             for item in items
