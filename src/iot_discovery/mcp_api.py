@@ -47,7 +47,8 @@ from .dynamic_execution_links import build_dynamic_execution_link_ledger_view, l
 from .dynamic_link_reconciliation import (
     DynamicLinkReconciliationSet, assess_dynamic_link_reconciliation,
 )
-from .dynamic_execution_lifecycle import build_dynamic_execution_lifecycle
+from .dynamic_execution_lifecycle import DynamicExecutionLifecycleSet, build_dynamic_execution_lifecycle
+from .dynamic_physical_control_prerequisites import build_dynamic_physical_control_transition_contracts
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -510,6 +511,32 @@ def create_mcp_server(
         )
         return build_dynamic_execution_lifecycle(
             dynamic_profile_loader_fn(5000), readiness, contracts, reconciliation
+        ).model_dump(mode="json")
+
+    @server.tool(description="Return read-only prerequisites for any future physical-control transition of a quarantined linked dynamic profile. This tool cannot authorize, arm, activate, grant, enable, or execute control.")
+    async def dynamic_executable_profile_physical_control_prerequisites() -> dict[str, Any]:
+        lifecycle = DynamicExecutionLifecycleSet.model_validate(
+            await dynamic_executable_profile_execution_lifecycle()
+        )
+        policy = current_control_policy()
+        broker = current_operator_control_policy()
+        lease = current_operator_control_lease()
+        control_auth = authorize("control", None)
+        scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
+        adapters = {item.adapter_id for item in lifecycle.profiles}
+        return build_dynamic_physical_control_transition_contracts(
+            lifecycle,
+            physical_control_enabled=policy.enabled,
+            control_scopes_empty=scopes_empty,
+            operator_broker_enabled=broker.enabled,
+            operator_lease_active=lease.active,
+            control_credential_configured=control_auth.configured,
+            provider_executor_enabled_by_adapter={
+                adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
+            },
+            explicit_transition_authorization_supported=False,
+            audited_quarantine_release_available=False,
+            audited_activation_state_available=False,
         ).model_dump(mode="json")
 
     @server.tool(description="List the append-only audited dynamic execution-link ledger. Read-only; MCP cannot link or unlink profiles and cannot grant or execute control.")

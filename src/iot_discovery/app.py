@@ -70,6 +70,7 @@ from .dynamic_execution_links import (
 )
 from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
 from .dynamic_execution_lifecycle import build_dynamic_execution_lifecycle
+from .dynamic_physical_control_prerequisites import build_dynamic_physical_control_transition_contracts
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -1323,6 +1324,18 @@ async def _current_dynamic_execution_lifecycle():
     )
 
 
+async def _current_dynamic_physical_control_transition_prerequisites():
+    lifecycle = await _current_dynamic_execution_lifecycle()
+    readiness = await _current_dynamic_executable_profile_readiness()
+    safety = _dynamic_execution_safety(readiness)
+    return build_dynamic_physical_control_transition_contracts(
+        lifecycle, **safety,
+        explicit_transition_authorization_supported=False,
+        audited_quarantine_release_available=False,
+        audited_activation_state_available=False,
+    )
+
+
 async def _rehydrate_dynamic_execution_lookup() -> list[str]:
     clear_linked_safe_control_profiles()
     readiness = await _current_dynamic_executable_profile_readiness()
@@ -1469,6 +1482,11 @@ async def dynamic_executable_profile_execution_link_reconciliation() -> dict[str
 @app.get("/dynamic-executable-profile-execution-lifecycle")
 async def dynamic_executable_profile_execution_lifecycle() -> dict[str, object]:
     return (await _current_dynamic_execution_lifecycle()).model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-physical-control-prerequisites")
+async def dynamic_executable_profile_physical_control_prerequisites() -> dict[str, object]:
+    return (await _current_dynamic_physical_control_transition_prerequisites()).model_dump(mode="json")
 
 
 @app.get("/dynamic-executable-profile-execution-link-prerequisites")
