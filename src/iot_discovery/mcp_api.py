@@ -41,7 +41,8 @@ from .dynamic_profile_readiness import (
     DynamicExecutableProfileReadinessSet, assess_dynamic_executable_profile_readiness,
 )
 from .dynamic_execution_link_contract import build_dynamic_execution_link_contracts
-from .dynamic_execution_links import build_dynamic_execution_link_ledger_view
+from .dynamic_execution_links import build_dynamic_execution_link_ledger_view, latest_link_state
+from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -459,6 +460,36 @@ def create_mcp_server(
                 adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
             },
             linked_profile_ids=linked_safe_control_profile_ids(),
+        ).model_dump(mode="json")
+
+    @server.tool(description="Assess runtime-vs-ledger consistency and safety for dynamic execution links. Read-only; the MCP tool cannot create, revoke, grant, or execute control.")
+    async def dynamic_executable_profile_execution_link_reconciliation() -> dict[str, Any]:
+        readiness = DynamicExecutableProfileReadinessSet.model_validate(
+            await dynamic_executable_profile_readiness()
+        )
+        policy = current_control_policy()
+        broker = current_operator_control_policy()
+        lease = current_operator_control_lease()
+        control_auth = authorize("control", None)
+        scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
+        latest = latest_link_state(dynamic_link_loader_fn(True, 5000))
+        ledger_linked = {
+            profile_id for profile_id, event in latest.items()
+            if event.action == "linked"
+        }
+        adapters = {item.adapter_id for item in readiness.profiles}
+        return assess_dynamic_link_reconciliation(
+            readiness,
+            runtime_linked_profile_ids=linked_safe_control_profile_ids(),
+            ledger_linked_profile_ids=ledger_linked,
+            physical_control_enabled=policy.enabled,
+            control_scopes_empty=scopes_empty,
+            operator_broker_enabled=broker.enabled,
+            operator_lease_active=lease.active,
+            control_credential_configured=control_auth.configured,
+            provider_executor_enabled_by_adapter={
+                adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
+            },
         ).model_dump(mode="json")
 
     @server.tool(description="List the append-only audited dynamic execution-link ledger. Read-only; MCP cannot link or unlink profiles and cannot grant or execute control.")
