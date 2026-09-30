@@ -123,6 +123,19 @@ def activation_evidence_fingerprint(
     return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
 
 
+def _prior_bound_to_current(
+    prior_event: DynamicActivationEvent | None,
+    link_event: DynamicExecutionLinkEvent,
+    transition_state: CurrentDynamicPhysicalControlTransitionState,
+) -> bool:
+    return bool(
+        prior_event is not None
+        and prior_event.link_event_id == link_event.event_id
+        and prior_event.link_evidence_fingerprint == link_event.evidence_fingerprint
+        and prior_event.transition_event_id == transition_state.event_id
+    )
+
+
 def build_dynamic_activation_event(
     profile: SafeControlProfile,
     link_event: DynamicExecutionLinkEvent,
@@ -174,25 +187,25 @@ def build_dynamic_activation_event(
         ):
             raise ValueError("Activation metadata requires every physical-control safety gate to remain closed.")
 
-    prior_arm = bool(prior_event and prior_event.arm_recorded)
-    prior_activation = bool(prior_event and prior_event.activation_recorded)
-    if action == "arm_recorded" and prior_arm:
+    prior_bound = _prior_bound_to_current(prior_event, link_event, transition_state)
+    prior_arm_raw = bool(prior_event and prior_event.arm_recorded)
+    prior_activation_raw = bool(prior_event and prior_event.activation_recorded)
+    prior_arm_current = bool(prior_bound and prior_arm_raw)
+    prior_activation_current = bool(prior_bound and prior_activation_raw)
+
+    if action == "arm_recorded" and prior_arm_current:
         raise ValueError("Arm metadata is already current.")
     if action == "activation_recorded":
-        if not prior_arm:
+        if not prior_arm_current:
             raise ValueError("Activation metadata requires current arm metadata.")
-        if prior_activation:
+        if prior_activation_current:
             raise ValueError("Activation metadata is already current.")
-        if prior_event is None or prior_event.link_event_id != link_event.event_id:
-            raise ValueError("Arm metadata is stale for the current execution link.")
-        if prior_event.transition_event_id != transition_state.event_id:
-            raise ValueError("Arm metadata is stale for the current physical-transition evidence.")
-    if action == "activation_cleared" and not prior_activation:
-        raise ValueError("No current activation metadata exists to clear.")
+    if action == "activation_cleared" and not prior_activation_raw:
+        raise ValueError("No activation metadata exists to clear.")
     if action == "arm_cleared":
-        if not prior_arm:
-            raise ValueError("No current arm metadata exists to clear.")
-        if prior_activation:
+        if not prior_arm_raw:
+            raise ValueError("No arm metadata exists to clear.")
+        if prior_activation_raw:
             raise ValueError("Activation metadata must be cleared before arm metadata can be cleared.")
 
     arm_recorded = action in {"arm_recorded", "activation_recorded", "activation_cleared"}
@@ -263,6 +276,7 @@ def current_activation_states(
             and transition.current_link_binding
             and transition.transition_authorized
             and transition.quarantine_release_recorded
+            and transition.runtime_quarantine_enforced
             and current_transition_id == event.transition_event_id
         )
         current = bool(link_binding and transition_binding)
