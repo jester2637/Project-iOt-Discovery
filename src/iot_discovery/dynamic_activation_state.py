@@ -28,13 +28,18 @@ class DynamicActivationEvent(BaseModel):
     link_evidence_fingerprint: str
     transition_event_id: int
     evidence_fingerprint: str
+    physical_control_enabled: bool = False
+    control_scopes_empty: bool = True
+    operator_broker_enabled: bool = False
+    operator_lease_active: bool = False
+    control_credential_configured: bool = False
+    provider_executor_enabled: bool = False
     actor: Literal["operator"] = "operator"
     note: str | None = None
     profile: SafeControlProfile
     arm_recorded: bool = False
     activation_recorded: bool = False
     runtime_quarantine_enforced: bool = True
-    physical_control_enabled: bool = False
     physical_control_transition_performed: bool = False
     control_authority_granted: bool = False
     device_mutation_performed: bool = False
@@ -68,10 +73,36 @@ class DynamicActivationLedgerView(BaseModel):
     control_authority_granted: bool = False
 
 
+def _closed_safety(
+    *,
+    physical_control_enabled: bool,
+    control_scopes_empty: bool,
+    operator_broker_enabled: bool,
+    operator_lease_active: bool,
+    control_credential_configured: bool,
+    provider_executor_enabled: bool,
+) -> bool:
+    return not (
+        physical_control_enabled
+        or not control_scopes_empty
+        or operator_broker_enabled
+        or operator_lease_active
+        or control_credential_configured
+        or provider_executor_enabled
+    )
+
+
 def activation_evidence_fingerprint(
     profile: SafeControlProfile,
     link_event: DynamicExecutionLinkEvent,
     transition_state: CurrentDynamicPhysicalControlTransitionState,
+    *,
+    physical_control_enabled: bool,
+    control_scopes_empty: bool,
+    operator_broker_enabled: bool,
+    operator_lease_active: bool,
+    control_credential_configured: bool,
+    provider_executor_enabled: bool,
 ) -> str:
     canonical = {
         "profile": profile.model_dump(mode="json"),
@@ -81,6 +112,12 @@ def activation_evidence_fingerprint(
         "transition_authorized": transition_state.transition_authorized,
         "quarantine_release_recorded": transition_state.quarantine_release_recorded,
         "runtime_quarantine_enforced": transition_state.runtime_quarantine_enforced,
+        "physical_control_enabled": physical_control_enabled,
+        "control_scopes_empty": control_scopes_empty,
+        "operator_broker_enabled": operator_broker_enabled,
+        "operator_lease_active": operator_lease_active,
+        "control_credential_configured": control_credential_configured,
+        "provider_executor_enabled": provider_executor_enabled,
     }
     rendered = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
@@ -93,48 +130,84 @@ def build_dynamic_activation_event(
     *,
     action: ActivationAction,
     recorded_at: str,
-    prior_state: CurrentDynamicActivationState | None = None,
+    physical_control_enabled: bool,
+    control_scopes_empty: bool,
+    operator_broker_enabled: bool,
+    operator_lease_active: bool,
+    control_credential_configured: bool,
+    provider_executor_enabled: bool,
+    prior_event: DynamicActivationEvent | None = None,
     note: str | None = None,
 ) -> DynamicActivationEvent:
     if link_event.event_id is None:
         raise ValueError("Activation metadata requires a persisted execution-link event.")
     if link_event.profile_id != profile.profile_id:
         raise ValueError("Execution-link event belongs to a different profile.")
-    if link_event.action != "linked":
-        raise ValueError("Activation metadata requires a current linked execution event.")
     if transition_state.profile_id != profile.profile_id:
         raise ValueError("Physical-transition state belongs to a different profile.")
     if transition_state.event_id is None:
         raise ValueError("Activation metadata requires persisted physical-transition evidence.")
-    if not transition_state.current_link_binding:
-        raise ValueError("Physical-transition evidence is stale for the current execution link.")
-    if transition_state.current_link_event_id != link_event.event_id:
-        raise ValueError("Physical-transition evidence does not bind the current execution-link event.")
-    if not transition_state.transition_authorized:
-        raise ValueError("Current physical-transition authorization is required before activation metadata.")
-    if not transition_state.quarantine_release_recorded:
-        raise ValueError("Current audited quarantine-release metadata is required before activation metadata.")
-    if not transition_state.runtime_quarantine_enforced:
-        raise ValueError("Runtime quarantine must remain enforced during activation metadata recording.")
+    if prior_event is not None and prior_event.profile_id != profile.profile_id:
+        raise ValueError("Prior activation metadata belongs to a different profile.")
 
-    prior_arm = bool(prior_state and prior_state.arm_recorded)
-    prior_activation = bool(prior_state and prior_state.activation_recorded)
+    forward = action in {"arm_recorded", "activation_recorded"}
+    if forward:
+        if link_event.action != "linked":
+            raise ValueError("Activation metadata requires a current linked execution event.")
+        if not transition_state.current_link_binding:
+            raise ValueError("Physical-transition evidence is stale for the current execution link.")
+        if transition_state.current_link_event_id != link_event.event_id:
+            raise ValueError("Physical-transition evidence does not bind the current execution-link event.")
+        if not transition_state.transition_authorized:
+            raise ValueError("Current physical-transition authorization is required before activation metadata.")
+        if not transition_state.quarantine_release_recorded:
+            raise ValueError("Current audited quarantine-release metadata is required before activation metadata.")
+        if not transition_state.runtime_quarantine_enforced:
+            raise ValueError("Runtime quarantine must remain enforced during activation metadata recording.")
+        if not _closed_safety(
+            physical_control_enabled=physical_control_enabled,
+            control_scopes_empty=control_scopes_empty,
+            operator_broker_enabled=operator_broker_enabled,
+            operator_lease_active=operator_lease_active,
+            control_credential_configured=control_credential_configured,
+            provider_executor_enabled=provider_executor_enabled,
+        ):
+            raise ValueError("Activation metadata requires every physical-control safety gate to remain closed.")
+
+    prior_arm = bool(prior_event and prior_event.arm_recorded)
+    prior_activation = bool(prior_event and prior_event.activation_recorded)
     if action == "arm_recorded" and prior_arm:
         raise ValueError("Arm metadata is already current.")
-    if action == "activation_recorded" and not prior_arm:
-        raise ValueError("Activation metadata requires current arm metadata.")
-    if action == "activation_recorded" and prior_activation:
-        raise ValueError("Activation metadata is already current.")
+    if action == "activation_recorded":
+        if not prior_arm:
+            raise ValueError("Activation metadata requires current arm metadata.")
+        if prior_activation:
+            raise ValueError("Activation metadata is already current.")
+        if prior_event is None or prior_event.link_event_id != link_event.event_id:
+            raise ValueError("Arm metadata is stale for the current execution link.")
+        if prior_event.transition_event_id != transition_state.event_id:
+            raise ValueError("Arm metadata is stale for the current physical-transition evidence.")
     if action == "activation_cleared" and not prior_activation:
         raise ValueError("No current activation metadata exists to clear.")
-    if action == "arm_cleared" and not prior_arm:
-        raise ValueError("No current arm metadata exists to clear.")
-    if action == "arm_cleared" and prior_activation:
-        raise ValueError("Activation metadata must be cleared before arm metadata can be cleared.")
+    if action == "arm_cleared":
+        if not prior_arm:
+            raise ValueError("No current arm metadata exists to clear.")
+        if prior_activation:
+            raise ValueError("Activation metadata must be cleared before arm metadata can be cleared.")
 
     arm_recorded = action in {"arm_recorded", "activation_recorded", "activation_cleared"}
     activation_recorded = action == "activation_recorded"
-    fingerprint = activation_evidence_fingerprint(profile, link_event, transition_state)
+    fingerprint = activation_evidence_fingerprint(
+        profile,
+        link_event,
+        transition_state,
+        physical_control_enabled=physical_control_enabled,
+        control_scopes_empty=control_scopes_empty,
+        operator_broker_enabled=operator_broker_enabled,
+        operator_lease_active=operator_lease_active,
+        control_credential_configured=control_credential_configured,
+        provider_executor_enabled=provider_executor_enabled,
+    )
     return DynamicActivationEvent(
         recorded_at=recorded_at,
         profile_id=profile.profile_id,
@@ -143,6 +216,12 @@ def build_dynamic_activation_event(
         link_evidence_fingerprint=link_event.evidence_fingerprint,
         transition_event_id=int(transition_state.event_id),
         evidence_fingerprint=fingerprint,
+        physical_control_enabled=physical_control_enabled,
+        control_scopes_empty=control_scopes_empty,
+        operator_broker_enabled=operator_broker_enabled,
+        operator_lease_active=operator_lease_active,
+        control_credential_configured=control_credential_configured,
+        provider_executor_enabled=provider_executor_enabled,
         note=note,
         profile=profile.model_copy(deep=True),
         arm_recorded=arm_recorded,
