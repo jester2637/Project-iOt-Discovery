@@ -197,6 +197,14 @@ def build_dynamic_activation_event(
         raise ValueError("Arm metadata is already current.")
     if action == "activation_recorded":
         if not prior_arm_current:
+            if prior_arm_raw and prior_event is not None:
+                if (
+                    prior_event.link_event_id != link_event.event_id
+                    or prior_event.link_evidence_fingerprint != link_event.evidence_fingerprint
+                ):
+                    raise ValueError("Arm metadata is stale for the current execution link.")
+                if prior_event.transition_event_id != transition_state.event_id:
+                    raise ValueError("Arm metadata is stale for the current physical-transition evidence.")
             raise ValueError("Activation metadata requires current arm metadata.")
         if prior_activation_current:
             raise ValueError("Activation metadata is already current.")
