@@ -71,6 +71,11 @@ from .dynamic_execution_links import (
 from .dynamic_link_reconciliation import assess_dynamic_link_reconciliation
 from .dynamic_execution_lifecycle import build_dynamic_execution_lifecycle
 from .dynamic_physical_control_prerequisites import build_dynamic_physical_control_transition_contracts
+from .dynamic_physical_control_authorization import (
+    build_dynamic_physical_control_transition_event,
+    build_dynamic_physical_control_transition_ledger_view,
+    current_transition_states, latest_transition_state,
+)
 from .activation_decisions import activation_decision_evidence, activation_decision_fingerprint
 from .observation_retention import RetentionPolicy, daily_summaries, retention_loop, storage_status
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
@@ -190,6 +195,14 @@ class InertPromotionRecordRequest(BaseModel):
 
 class DynamicExecutableProfileRegistrationRequest(BaseModel):
     registration_contract_id: str = Field(min_length=1, max_length=128)
+
+
+class DynamicPhysicalControlTransitionRequest(BaseModel):
+    action: Literal[
+        "transition_authorized", "transition_authorization_revoked",
+        "quarantine_released", "quarantine_restored",
+    ]
+    note: str | None = Field(default=None, max_length=500)
 
 
 
@@ -683,6 +696,9 @@ async def lifespan(_: FastAPI):
         lambda limit: STORE.inert_promotion_records(limit=limit),
         lambda limit: STORE.dynamic_executable_profiles(limit=limit),
         lambda latest_only, limit: STORE.dynamic_execution_link_events(
+            latest_only=latest_only, limit=limit
+        ),
+        lambda latest_only, limit: STORE.dynamic_physical_transition_events(
             latest_only=latest_only, limit=limit
         ),
     )
@@ -1324,15 +1340,30 @@ async def _current_dynamic_execution_lifecycle():
     )
 
 
+def _current_dynamic_physical_transition_states():
+    link_rows = STORE.dynamic_execution_link_events(latest_only=True, limit=5000)
+    current_links = latest_link_state(link_rows)
+    transition_rows = STORE.dynamic_physical_transition_events(latest_only=True, limit=5000)
+    states = current_transition_states(transition_rows, current_links)
+    return states, current_links
+
+
 async def _current_dynamic_physical_control_transition_prerequisites():
     lifecycle = await _current_dynamic_execution_lifecycle()
     readiness = await _current_dynamic_executable_profile_readiness()
     safety = _dynamic_execution_safety(readiness)
+    states, _current_links = _current_dynamic_physical_transition_states()
     return build_dynamic_physical_control_transition_contracts(
         lifecycle, **safety,
-        explicit_transition_authorization_supported=False,
-        audited_quarantine_release_available=False,
+        explicit_transition_authorization_supported=True,
+        audited_quarantine_release_available=True,
         audited_activation_state_available=False,
+        transition_authorized_by_profile={
+            profile_id: state.transition_authorized for profile_id, state in states.items()
+        },
+        quarantine_release_by_profile={
+            profile_id: state.quarantine_release_recorded for profile_id, state in states.items()
+        },
     )
 
 
@@ -1489,6 +1520,30 @@ async def dynamic_executable_profile_physical_control_prerequisites() -> dict[st
     return (await _current_dynamic_physical_control_transition_prerequisites()).model_dump(mode="json")
 
 
+@app.get("/dynamic-executable-profile-physical-control-transition-events")
+async def dynamic_executable_profile_physical_control_transition_events(
+    latest_only: bool = Query(default=True),
+    limit: int = Query(default=1000, ge=1, le=5000),
+) -> dict[str, object]:
+    rows = STORE.dynamic_physical_transition_events(latest_only=latest_only, limit=limit)
+    return build_dynamic_physical_control_transition_ledger_view(rows).model_dump(mode="json")
+
+
+@app.get("/dynamic-executable-profile-physical-control-transition-state")
+async def dynamic_executable_profile_physical_control_transition_state() -> dict[str, object]:
+    states, _current_links = _current_dynamic_physical_transition_states()
+    rendered = sorted(
+        (state.model_dump(mode="json") for state in states.values()),
+        key=lambda item: item["profile_id"],
+    )
+    return {
+        "state_count": len(rendered), "states": rendered,
+        "runtime_quarantine_enforced": True,
+        "physical_control_transition_performed": False,
+        "control_authority_granted": False,
+    }
+
+
 @app.get("/dynamic-executable-profile-execution-link-prerequisites")
 async def dynamic_executable_profile_execution_link_prerequisites() -> dict[str, object]:
     _readiness, contracts, _safety = await _current_dynamic_execution_link_contracts()
@@ -1642,6 +1697,93 @@ async def operator_unlink_dynamic_executable_profile(
     return {
         "event": event, "execution_lookup_linked": False,
         "physical_control_enabled": False, "control_authority_granted": False,
+        "device_mutation_performed": False,
+    }
+
+
+@app.post("/operator/dynamic-executable-profiles/{profile_id}/physical-control-transition")
+async def operator_dynamic_physical_control_transition(
+    profile_id: str, request_body: DynamicPhysicalControlTransitionRequest, request: Request,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    _require_operator_session(request, csrf_token)
+    action = request_body.action
+    contracts = await _current_dynamic_physical_control_transition_prerequisites()
+    contract = next((item for item in contracts.contracts if item.profile_id == profile_id), None)
+    readiness = await _current_dynamic_executable_profile_readiness()
+    safety = _dynamic_execution_safety(readiness)
+    all_link_rows = STORE.dynamic_execution_link_events(latest_only=False, limit=5000)
+    current_links = latest_link_state(all_link_rows)
+    transition_rows = STORE.dynamic_physical_transition_events(latest_only=False, limit=5000)
+    latest_transitions = latest_transition_state(transition_rows)
+    current_states = current_transition_states(transition_rows, current_links)
+    prior_state = current_states.get(profile_id)
+    latest_transition = latest_transitions.get(profile_id)
+    forward = action in {"transition_authorized", "quarantine_released"}
+
+    if forward:
+        if contract is None:
+            raise HTTPException(status_code=404, detail="Dynamic executable profile is not registered.")
+        current_link = current_links.get(profile_id)
+        if current_link is None or current_link.action != "linked" or current_link.event_id is None:
+            raise HTTPException(status_code=409, detail="Dynamic executable profile is not currently linked.")
+        if not contract.linked_quarantined:
+            raise HTTPException(status_code=409, detail="Dynamic executable profile is not healthy and linked-quarantined.")
+        raw_record = next((item for item in STORE.dynamic_executable_profiles(limit=5000) if item.get("profile_id") == profile_id), None)
+        if raw_record is None:
+            raise HTTPException(status_code=404, detail="Dynamic executable profile record is missing.")
+        profile = SafeControlProfile.model_validate(raw_record["profile"])
+        link_event = current_link
+        if action == "transition_authorized" and prior_state and prior_state.transition_authorized:
+            raise HTTPException(status_code=409, detail="Transition authorization is already current for this execution link.")
+        if action == "quarantine_released":
+            if prior_state is None or not prior_state.transition_authorized:
+                raise HTTPException(status_code=409, detail="Current transition authorization is required before quarantine release.")
+            if prior_state.quarantine_release_recorded:
+                raise HTTPException(status_code=409, detail="Quarantine release is already recorded for this execution link.")
+    else:
+        if latest_transition is None:
+            raise HTTPException(status_code=409, detail="No transition authorization metadata exists for this profile.")
+        if action == "transition_authorization_revoked" and not latest_transition.transition_authorized:
+            raise HTTPException(status_code=409, detail="Transition authorization is already revoked.")
+        if action == "quarantine_restored" and not latest_transition.quarantine_release_recorded:
+            raise HTTPException(status_code=409, detail="Quarantine release is not currently recorded.")
+        raw_link = STORE.dynamic_execution_link_event(int(latest_transition.link_event_id))
+        if raw_link is None:
+            raise HTTPException(status_code=409, detail="Bound execution-link evidence is unavailable for audit closure.")
+        from .dynamic_execution_links import DynamicExecutionLinkEvent
+        link_event = DynamicExecutionLinkEvent.model_validate(raw_link)
+        profile = latest_transition.profile.model_copy(deep=True)
+
+    provider_enabled = bool(safety["provider_executor_enabled_by_adapter"].get(profile.adapter_id, False))
+    event_contract = contract if forward else None
+    try:
+        event = build_dynamic_physical_control_transition_event(
+            profile, event_contract, link_event, action=action, recorded_at=utcnow().isoformat(),
+            physical_control_enabled=bool(safety["physical_control_enabled"]),
+            control_scopes_empty=bool(safety["control_scopes_empty"]),
+            operator_broker_enabled=bool(safety["operator_broker_enabled"]),
+            operator_lease_active=bool(safety["operator_lease_active"]),
+            control_credential_configured=bool(safety["control_credential_configured"]),
+            provider_executor_enabled=provider_enabled, prior_state=prior_state, note=request_body.note,
+        ).model_dump(mode="json")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    event_id = STORE.save_dynamic_physical_transition_event(event)
+    event["event_id"] = event_id
+    states, _links = _current_dynamic_physical_transition_states()
+    current_state = states.get(profile_id)
+    await events.publish("control.dynamic_physical_transition_metadata_recorded", {
+        "profile_id": profile_id, "event_id": event_id, "action": action,
+        "link_event_id": event["link_event_id"],
+    })
+    return {
+        "event": event,
+        "current_state": current_state.model_dump(mode="json") if current_state else None,
+        "runtime_quarantine_enforced": True,
+        "physical_control_transition_performed": False,
+        "physical_control_enabled": bool(safety["physical_control_enabled"]),
+        "control_authority_granted": False,
         "device_mutation_performed": False,
     }
 

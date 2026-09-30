@@ -8,7 +8,7 @@ from typing import Any
 from .models import DeviceRecord, Observation, utcnow
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 class SQLiteStore:
@@ -178,6 +178,24 @@ class SQLiteStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_dynamic_execution_link_profile
                     ON dynamic_execution_link_events(profile_id, id DESC);
+                CREATE TABLE IF NOT EXISTS dynamic_physical_transition_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recorded_at TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK(action IN (
+                        'transition_authorized', 'transition_authorization_revoked',
+                        'quarantine_released', 'quarantine_restored'
+                    )),
+                    link_event_id INTEGER NOT NULL,
+                    link_evidence_fingerprint TEXT NOT NULL,
+                    evidence_fingerprint TEXT NOT NULL,
+                    event_json TEXT NOT NULL,
+                    FOREIGN KEY(link_event_id) REFERENCES dynamic_execution_link_events(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_dynamic_physical_transition_profile
+                    ON dynamic_physical_transition_events(profile_id, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_dynamic_physical_transition_link
+                    ON dynamic_physical_transition_events(link_event_id, id DESC);
                 CREATE TABLE IF NOT EXISTS device_overrides (
                     device_id TEXT PRIMARY KEY,
                     name TEXT,
@@ -603,6 +621,66 @@ class SQLiteStore:
             else:
                 rows = connection.execute(
                     "SELECT id, event_json FROM dynamic_execution_link_events ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        rendered = []
+        for row in rows:
+            item = json.loads(row["event_json"])
+            item["event_id"] = int(row["id"])
+            rendered.append(item)
+        return rendered
+
+    def dynamic_execution_link_event(self, event_id: int) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id, event_json FROM dynamic_execution_link_events WHERE id = ?",
+                (int(event_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        item = json.loads(row["event_json"])
+        item["event_id"] = int(row["id"])
+        return item
+
+    def save_dynamic_physical_transition_event(self, event: dict[str, Any]) -> int:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO dynamic_physical_transition_events(
+                    recorded_at, profile_id, action, link_event_id,
+                    link_evidence_fingerprint, evidence_fingerprint, event_json
+                ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event["recorded_at"], event["profile_id"], event["action"],
+                    int(event["link_event_id"]), event["link_evidence_fingerprint"],
+                    event["evidence_fingerprint"],
+                    json.dumps(event, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def dynamic_physical_transition_events(
+        self, *, latest_only: bool = False, limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            if latest_only:
+                rows = connection.execute(
+                    """
+                    SELECT e.id, e.event_json
+                    FROM dynamic_physical_transition_events e
+                    JOIN (
+                        SELECT profile_id, MAX(id) AS max_id
+                        FROM dynamic_physical_transition_events GROUP BY profile_id
+                    ) latest ON latest.max_id = e.id
+                    ORDER BY e.id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT id, event_json FROM dynamic_physical_transition_events ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
         rendered = []

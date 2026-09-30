@@ -26,6 +26,9 @@ class DynamicPhysicalControlTransitionContract(BaseModel):
     prerequisites: list[PhysicalControlTransitionPrerequisite] = Field(default_factory=list)
     read_only_contract: bool = True
     explicit_authorization_required: bool = True
+    transition_authorized: bool = False
+    quarantine_release_recorded: bool = False
+    runtime_quarantine_enforced: bool = True
     physical_control_transition_supported: bool = False
     transition_ready: bool = False
     armable: bool = False
@@ -55,8 +58,12 @@ def build_dynamic_physical_control_transition_contracts(
     explicit_transition_authorization_supported: bool = False,
     audited_quarantine_release_available: bool = False,
     audited_activation_state_available: bool = False,
+    transition_authorized_by_profile: dict[str, bool] | None = None,
+    quarantine_release_by_profile: dict[str, bool] | None = None,
 ) -> DynamicPhysicalControlTransitionContractSet:
     provider_executor_enabled_by_adapter = provider_executor_enabled_by_adapter or {}
+    transition_authorized_by_profile = transition_authorized_by_profile or {}
+    quarantine_release_by_profile = quarantine_release_by_profile or {}
     contracts: list[DynamicPhysicalControlTransitionContract] = []
     for item in lifecycle.profiles:
         linked_quarantined = item.lifecycle_stage == "linked_quarantined"
@@ -74,23 +81,37 @@ def build_dynamic_physical_control_transition_contracts(
             ),
             PhysicalControlTransitionPrerequisite(
                 key="transition.explicit_user_authorization",
-                description="A separate explicit user authorization must exist before implementing any physical-control transition.",
+                description="A separate explicit user authorization must exist for the exact current execution-link event.",
                 implemented=explicit_transition_authorization_supported,
-                satisfied=False,
+                satisfied=bool(
+                    explicit_transition_authorization_supported
+                    and transition_authorized_by_profile.get(item.profile_id, False)
+                ),
                 reason=(
-                    "An explicit transition-authorization mechanism exists but has not been invoked."
-                    if explicit_transition_authorization_supported
-                    else "No physical-control transition authorization mechanism is implemented."
+                    "Explicit transition authorization is current for this execution link."
+                    if transition_authorized_by_profile.get(item.profile_id, False)
+                    else (
+                        "An explicit transition-authorization mechanism exists but no current authorization is recorded."
+                        if explicit_transition_authorization_supported
+                        else "No physical-control transition authorization mechanism is implemented."
+                    )
                 ),
             ),            PhysicalControlTransitionPrerequisite(
                 key="transition.audited_quarantine_release",
-                description="A fail-closed audited transition must release a linked profile from quarantine without silently granting authority.",
+                description="A fail-closed audited release record must exist for the exact current execution link without changing runtime quarantine.",
                 implemented=audited_quarantine_release_available,
-                satisfied=False,
+                satisfied=bool(
+                    audited_quarantine_release_available
+                    and quarantine_release_by_profile.get(item.profile_id, False)
+                ),
                 reason=(
-                    "An audited quarantine-release mechanism exists but is not authorized for use."
-                    if audited_quarantine_release_available
-                    else "No audited quarantine-release mechanism is implemented."
+                    "An audited quarantine-release record is current; runtime quarantine remains enforced."
+                    if quarantine_release_by_profile.get(item.profile_id, False)
+                    else (
+                        "An audited quarantine-release mechanism exists but no current release is recorded."
+                        if audited_quarantine_release_available
+                        else "No audited quarantine-release mechanism is implemented."
+                    )
                 ),
             ),
             PhysicalControlTransitionPrerequisite(
@@ -147,6 +168,8 @@ def build_dynamic_physical_control_transition_contracts(
             operation=item.operation,
             lifecycle_stage=item.lifecycle_stage,
             linked_quarantined=linked_quarantined,
+            transition_authorized=transition_authorized_by_profile.get(item.profile_id, False),
+            quarantine_release_recorded=quarantine_release_by_profile.get(item.profile_id, False),
             prerequisite_count=len(prerequisites),
             satisfied_count=sum(entry.satisfied for entry in prerequisites),
             blockers=blockers,

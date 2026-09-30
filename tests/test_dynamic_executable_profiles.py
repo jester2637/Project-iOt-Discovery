@@ -153,7 +153,7 @@ def test_schema_v11_persists_dynamic_profile_append_only(tmp_path):
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
-    assert version == SCHEMA_VERSION == 12
+    assert version == SCHEMA_VERSION == 13
     assert "dynamic_executable_profiles" in tables
 
 

@@ -49,6 +49,9 @@ from .dynamic_link_reconciliation import (
 )
 from .dynamic_execution_lifecycle import DynamicExecutionLifecycleSet, build_dynamic_execution_lifecycle
 from .dynamic_physical_control_prerequisites import build_dynamic_physical_control_transition_contracts
+from .dynamic_physical_control_authorization import (
+    build_dynamic_physical_control_transition_ledger_view, current_transition_states,
+)
 from .control_catalog import build_device_control_catalog, build_fleet_control_inventory
 from .control_readiness import assess_control_readiness
 from .control_sessions import (
@@ -65,6 +68,7 @@ ActivationDecisionLoader = Callable[[bool, int], list[dict[str, Any]]]
 PromotionRecordLoader = Callable[[int], list[dict[str, Any]]]
 DynamicExecutableProfileLoader = Callable[[int], list[dict[str, Any]]]
 DynamicExecutionLinkLoader = Callable[[bool, int], list[dict[str, Any]]]
+DynamicPhysicalTransitionLoader = Callable[[bool, int], list[dict[str, Any]]]
 
 
 def _device_summary(device: Any) -> dict[str, Any]:
@@ -98,6 +102,7 @@ def create_mcp_server(
     promotion_record_loader: PromotionRecordLoader | None = None,
     dynamic_executable_profile_loader: DynamicExecutableProfileLoader | None = None,
     dynamic_execution_link_loader: DynamicExecutionLinkLoader | None = None,
+    dynamic_physical_transition_loader: DynamicPhysicalTransitionLoader | None = None,
 ) -> MCPServer:
     state_store = live_state or LiveStateStore()
     decision_loader = review_decision_loader or (lambda latest_only, limit: [])
@@ -106,7 +111,7 @@ def create_mcp_server(
     promotion_record_loader_fn = promotion_record_loader or (lambda limit: [])
     dynamic_profile_loader_fn = dynamic_executable_profile_loader or (lambda limit: [])
     dynamic_link_loader_fn = dynamic_execution_link_loader or (lambda latest_only, limit: [])
-    dynamic_link_loader_fn = dynamic_execution_link_loader or (lambda latest_only, limit: [])
+    dynamic_transition_loader_fn = dynamic_physical_transition_loader or (lambda latest_only, limit: [])
     server = MCPServer(
         name="project-iot-discovery",
         title="Project iOt Discovery",
@@ -524,6 +529,10 @@ def create_mcp_server(
         control_auth = authorize("control", None)
         scopes_empty = not (policy.allowed_devices or policy.allowed_adapters or policy.allowed_operations)
         adapters = {item.adapter_id for item in lifecycle.profiles}
+        current_links = latest_link_state(dynamic_link_loader_fn(True, 5000))
+        states = current_transition_states(
+            dynamic_transition_loader_fn(True, 5000), current_links
+        )
         return build_dynamic_physical_control_transition_contracts(
             lifecycle,
             physical_control_enabled=policy.enabled,
@@ -534,10 +543,42 @@ def create_mcp_server(
             provider_executor_enabled_by_adapter={
                 adapter_id: control_executor_enabled(adapter_id) for adapter_id in adapters
             },
-            explicit_transition_authorization_supported=False,
-            audited_quarantine_release_available=False,
+            explicit_transition_authorization_supported=True,
+            audited_quarantine_release_available=True,
             audited_activation_state_available=False,
+            transition_authorized_by_profile={
+                profile_id: state.transition_authorized for profile_id, state in states.items()
+            },
+            quarantine_release_by_profile={
+                profile_id: state.quarantine_release_recorded for profile_id, state in states.items()
+            },
         ).model_dump(mode="json")
+
+    @server.tool(description="List append-only dynamic physical-transition authorization and quarantine-release metadata. Read-only; runtime quarantine stays enforced and MCP cannot mutate the ledger.")
+    async def dynamic_executable_profile_physical_control_transition_events(
+        latest_only: bool = True, limit: int = 1000,
+    ) -> dict[str, Any]:
+        bounded = max(1, min(int(limit), 5000))
+        return build_dynamic_physical_control_transition_ledger_view(
+            dynamic_transition_loader_fn(bool(latest_only), bounded)
+        ).model_dump(mode="json")
+
+    @server.tool(description="Return current link-bound physical-transition metadata state. Read-only; stale link bindings fail closed and grant no authority.")
+    async def dynamic_executable_profile_physical_control_transition_state() -> dict[str, Any]:
+        current_links = latest_link_state(dynamic_link_loader_fn(True, 5000))
+        states = current_transition_states(
+            dynamic_transition_loader_fn(True, 5000), current_links
+        )
+        rendered = sorted(
+            (state.model_dump(mode="json") for state in states.values()),
+            key=lambda item: item["profile_id"],
+        )
+        return {
+            "state_count": len(rendered), "states": rendered,
+            "runtime_quarantine_enforced": True,
+            "physical_control_transition_performed": False,
+            "control_authority_granted": False,
+        }
 
     @server.tool(description="List the append-only audited dynamic execution-link ledger. Read-only; MCP cannot link or unlink profiles and cannot grant or execute control.")
     async def dynamic_executable_profile_execution_links(
