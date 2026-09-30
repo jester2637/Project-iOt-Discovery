@@ -64,7 +64,11 @@ def uvicorn_kwargs(config: ApplianceServerConfig) -> dict[str, object]:
 
 def main() -> None:
     config = appliance_server_config()
-    uvicorn.run("iot_discovery.app:app", **uvicorn_kwargs(config))
+    from . import app as app_module
+    from .dynamic_activation_runtime import install_dynamic_activation_runtime
+
+    install_dynamic_activation_runtime(app_module)
+    uvicorn.run(app_module.app, **uvicorn_kwargs(config))
 
 
 if __name__ == "__main__":
