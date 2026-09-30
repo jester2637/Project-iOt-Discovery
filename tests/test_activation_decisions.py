@@ -99,7 +99,7 @@ def test_schema_v9_activation_decision_ledger_is_append_only(tmp_path):
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
-    assert version == SCHEMA_VERSION == 12
+    assert version == SCHEMA_VERSION == 13
     assert "inactive_profile_activation_decisions" in tables
 
 
