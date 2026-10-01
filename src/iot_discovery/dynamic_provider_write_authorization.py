@@ -280,8 +280,13 @@ def build_dynamic_provider_write_authorization_event(
     if action == "provider_authorization_prepared":
         if not authorization.authorization_prepared:
             raise ValueError("Provider-write authorization is not prepared.")
-        if prior_event is not None and prior_event.authorization_prepared:
-            raise ValueError("Provider-write authorization is already prepared for this profile.")
+        if prior_event is not None:
+            if prior_event.execution_admission_event_id == admission_event.event_id:
+                if prior_event.authorization_prepared:
+                    raise ValueError("Provider-write authorization is already prepared for this profile.")
+                raise ValueError("This v20 admission receipt has already completed its v21 authorization lifecycle.")
+            if prior_event.authorization_prepared:
+                raise ValueError("A different provider-write authorization remains prepared for this profile.")
     else:
         if prior_event is None or not prior_event.authorization_prepared:
             raise ValueError("No prepared provider-write authorization exists to clear.")
