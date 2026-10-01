@@ -104,6 +104,12 @@ def closed_authority_safety(
     )
 
 
+def _canonical_profile(profile: SafeControlProfile) -> dict[str, Any]:
+    rendered = profile.model_dump(mode="json")
+    rendered["required_capabilities"] = sorted(profile.required_capabilities)
+    return rendered
+
+
 def registration_evidence_fingerprint(record: DynamicExecutableProfileRecord) -> str:
     canonical = {
         "profile_id": record.profile_id,
@@ -113,7 +119,7 @@ def registration_evidence_fingerprint(record: DynamicExecutableProfileRecord) ->
         "registered_at": record.registered_at,
         "activation_decision_id": record.activation_decision_id,
         "activation_evidence_fingerprint": record.activation_evidence_fingerprint,
-        "profile": record.profile.model_dump(mode="json"),
+        "profile": _canonical_profile(record.profile),
         "recovery_shape": record.recovery_shape,
     }
     rendered = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
@@ -187,7 +193,7 @@ def build_dynamic_authority_eligibility_event(
         raise ValueError("Authority eligibility requires persisted activation evidence.")
     if activation_event.profile_id != record.profile_id:
         raise ValueError("Activation evidence belongs to a different dynamic profile.")
-    if activation_event.profile.model_dump(mode="json") != record.profile.model_dump(mode="json"):
+    if _canonical_profile(activation_event.profile) != _canonical_profile(record.profile):
         raise ValueError("Activation evidence profile no longer matches the registered dynamic profile.")
     if prior_event is not None and prior_event.profile_id != record.profile_id:
         raise ValueError("Prior authority-eligibility metadata belongs to a different profile.")
