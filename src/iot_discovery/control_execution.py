@@ -7,8 +7,7 @@ from importlib import import_module
 from types import MappingProxyType
 from typing import Any
 
-from .control_authorization import ControlAuthorization, require_control_authorization
-from .control_policy import assert_write_allowed
+from .executor_authorization import ExecutorAuthorization, require_executor_authorization
 from .models import DeviceRecord
 
 
@@ -73,17 +72,17 @@ async def execute_control_command(
     operation: str,
     parameters: dict[str, Any] | None = None,
     *,
-    authorization: ControlAuthorization,
+    authorization: ExecutorAuthorization,
     timeout: float = 3.0,
 ) -> Any:
-    if authorization.device_id != device.id:
-        raise PermissionError("Control authorization is bound to a different device.")
-    if authorization.adapter_id != adapter_id:
-        raise PermissionError("Control authorization is bound to a different adapter.")
-    if authorization.operation != operation:
-        raise PermissionError("Control authorization is bound to a different operation.")
-    require_control_authorization(authorization)
-    assert_write_allowed(adapter_id, operation, device.id)
+    normalized_parameters = dict(parameters or {})
+    require_executor_authorization(
+        authorization,
+        device,
+        adapter_id,
+        operation,
+        normalized_parameters,
+    )
 
     spec = _EXECUTORS.get(adapter_id)
     if spec is None:
@@ -99,7 +98,7 @@ async def execute_control_command(
     return await executor(
         device,
         operation,
-        parameters or {},
+        normalized_parameters,
         authorization=authorization,
         timeout=timeout,
     )
