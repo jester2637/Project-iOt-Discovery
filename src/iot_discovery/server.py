@@ -68,10 +68,12 @@ def main() -> None:
     from .dynamic_activation_runtime import install_dynamic_activation_runtime
     from .dynamic_authority_runtime import install_dynamic_authority_runtime
     from .dynamic_grant_bridge_runtime import install_dynamic_grant_bridge_runtime
+    from .dynamic_quarantine_handoff_runtime import install_dynamic_quarantine_handoff_runtime
 
     install_dynamic_activation_runtime(app_module)
     install_dynamic_authority_runtime(app_module)
     install_dynamic_grant_bridge_runtime(app_module)
+    install_dynamic_quarantine_handoff_runtime(app_module)
     uvicorn.run(app_module.app, **uvicorn_kwargs(config))
 
 
