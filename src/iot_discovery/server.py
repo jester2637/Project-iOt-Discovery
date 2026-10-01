@@ -72,6 +72,9 @@ def main() -> None:
     from .dynamic_scoped_session_runtime import install_dynamic_scoped_session_runtime
     from .dynamic_scoped_grant_runtime import install_dynamic_scoped_grant_runtime
     from .dynamic_execution_admission_runtime import install_dynamic_execution_admission_runtime
+    from .dynamic_provider_write_authorization_runtime import (
+        install_dynamic_provider_write_authorization_runtime,
+    )
 
     install_dynamic_activation_runtime(app_module)
     install_dynamic_authority_runtime(app_module)
@@ -80,6 +83,7 @@ def main() -> None:
     install_dynamic_scoped_session_runtime(app_module)
     install_dynamic_scoped_grant_runtime(app_module)
     install_dynamic_execution_admission_runtime(app_module)
+    install_dynamic_provider_write_authorization_runtime(app_module)
     uvicorn.run(app_module.app, **uvicorn_kwargs(config))
 
 
