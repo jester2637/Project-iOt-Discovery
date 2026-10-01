@@ -184,9 +184,6 @@ def build_dynamic_grant_bridge_event(
     if ttl_seconds < 5 or ttl_seconds > 300:
         raise ValueError("Grant-bridge TTL must be between 5 and 300 seconds.")
     recorded_time = _parse_iso(recorded_at)
-    expiry_time = _parse_iso(expires_at)
-    if expiry_time <= recorded_time:
-        raise ValueError("Grant-bridge expiry must be later than its recorded time.")
 
     profile = authority_event.profile.model_copy(deep=True)
     intent = grant_intent_digest(
@@ -197,6 +194,9 @@ def build_dynamic_grant_bridge_event(
     )
 
     if action == "bridge_prepared":
+        expiry_time = _parse_iso(expires_at)
+        if expiry_time <= recorded_time:
+            raise ValueError("Grant-bridge expiry must be later than its recorded time.")
         if authority_event.action != "eligibility_recorded" or not authority_event.eligibility_recorded:
             raise ValueError("Grant-bridge preparation requires recorded authority eligibility.")
         if not authority_event.runtime_quarantine_enforced:
@@ -235,9 +235,7 @@ def build_dynamic_grant_bridge_event(
     else:
         if prior_event is None or not prior_event.bridge_prepared:
             raise ValueError("No prepared grant-bridge metadata exists to clear.")
-        # Audit closure must stay bound to the original authority and intent evidence.
-        authority_event_id = prior_event.authority_eligibility_event_id
-        if authority_event_id != authority_event.event_id:
+        if prior_event.authority_eligibility_event_id != authority_event.event_id:
             raise ValueError("Grant-bridge clear must use its originally bound authority evidence.")
         profile = prior_event.profile.model_copy(deep=True)
         intent = prior_event.intent_digest
