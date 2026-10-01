@@ -1,24 +1,37 @@
 from __future__ import annotations
 
-from typing import TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from .control_authorization import ControlAuthorization, require_control_authorization
 from .control_policy import assert_write_allowed
-from .dynamic_provider_write_authorization import DynamicProviderWriteAuthorization
 from .models import DeviceRecord
 
+if TYPE_CHECKING:
+    from .dynamic_provider_write_authorization import DynamicProviderWriteAuthorization
 
-ExecutorAuthorization: TypeAlias = ControlAuthorization | DynamicProviderWriteAuthorization
+    ExecutorAuthorization: TypeAlias = ControlAuthorization | DynamicProviderWriteAuthorization
+else:
+    # Keep the dynamic authorization import out of module initialization. Importing it
+    # eagerly loops through dynamic evidence -> control sessions -> commands ->
+    # control_execution, which is the module that imports this guard.
+    ExecutorAuthorization: TypeAlias = Any
 
 
 class DynamicExecutorAuthorizationNotReady(PermissionError):
     """Raised when a preparation-only dynamic authorization reaches execution."""
 
 
+def _dynamic_authorization_type():
+    # Lazy by design to avoid a control_execution import cycle during module loading.
+    from .dynamic_provider_write_authorization import DynamicProviderWriteAuthorization
+
+    return DynamicProviderWriteAuthorization
+
+
 def executor_authorization_mode(authorization: ExecutorAuthorization) -> str:
     if isinstance(authorization, ControlAuthorization):
         return "legacy"
-    if isinstance(authorization, DynamicProviderWriteAuthorization):
+    if isinstance(authorization, _dynamic_authorization_type()):
         return "dynamic"
     raise TypeError("Unsupported executor authorization type.")
 
@@ -29,6 +42,8 @@ def _require_exact_binding(
     adapter_id: str,
     operation: str,
     parameters: dict[str, object],
+    *,
+    dynamic: bool,
 ) -> None:
     if authorization.device_id != device.id:
         raise PermissionError("Control authorization is bound to a different device.")
@@ -36,11 +51,10 @@ def _require_exact_binding(
         raise PermissionError("Control authorization is bound to a different adapter.")
     if authorization.operation != operation:
         raise PermissionError("Control authorization is bound to a different operation.")
-    if isinstance(authorization, DynamicProviderWriteAuthorization):
-        if authorization.parameters != parameters:
-            raise PermissionError(
-                "Dynamic provider-write authorization is bound to different parameters."
-            )
+    if dynamic and authorization.parameters != parameters:
+        raise PermissionError(
+            "Dynamic provider-write authorization is bound to different parameters."
+        )
 
 
 def require_executor_authorization(
@@ -58,6 +72,7 @@ def require_executor_authorization(
     execution authority.
     """
 
+    mode = executor_authorization_mode(authorization)
     normalized_parameters = dict(parameters or {})
     _require_exact_binding(
         authorization,
@@ -65,9 +80,10 @@ def require_executor_authorization(
         adapter_id,
         operation,
         normalized_parameters,
+        dynamic=(mode == "dynamic"),
     )
 
-    if isinstance(authorization, ControlAuthorization):
+    if mode == "legacy":
         require_control_authorization(authorization)
         assert_write_allowed(adapter_id, operation, device.id)
         return "legacy"
