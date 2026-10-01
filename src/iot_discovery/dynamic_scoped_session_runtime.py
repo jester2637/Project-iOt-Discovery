@@ -274,6 +274,25 @@ def _admission_for(
     ).model_dump(mode="json")
 
 
+def _session_seal_blockers(readiness: Any) -> list[str]:
+    blockers: list[str] = []
+    if not readiness.identity_ready:
+        blockers.append("Device identity/address evidence is insufficient for scoped session sealing.")
+    if readiness.expected_ip_matches is False:
+        blockers.append("Expected profile IP does not match current device identity.")
+    if readiness.expected_mac_matches is False:
+        blockers.append("Expected profile MAC does not match current device identity.")
+    if not readiness.state_key:
+        blockers.append("Target operation has no normalized state key for a sealed baseline.")
+    if not readiness.state_fresh:
+        blockers.append("Target operation requires a fresh normalized baseline state.")
+    if readiness.change_needed is not True:
+        blockers.append("Target command must represent a real change from the fresh baseline.")
+    if not readiness.executor_implemented:
+        blockers.append("No implemented executor exists for the scoped-session adapter.")
+    return blockers
+
+
 async def _build_fresh_session(app_module: Any, handoff_event: DynamicQuarantineHandoffEvent):
     profile = handoff_event.profile.model_copy(deep=True)
     target = next((
@@ -296,6 +315,9 @@ async def _build_fresh_session(app_module: Any, handoff_event: DynamicQuarantine
             expected_ip=profile.expected_ip,
             expected_mac=profile.expected_mac,
         )
+        seal_blockers = _session_seal_blockers(readiness)
+        if seal_blockers:
+            raise ValueError(" ".join(seal_blockers))
         session = app_module.build_safe_control_session(
             profile,
             target,
@@ -310,12 +332,6 @@ async def _build_fresh_session(app_module: Any, handoff_event: DynamicQuarantine
             detail=f"Fresh scoped-session baseline could not be sealed: {type(exc).__name__}: {exc}",
         ) from exc
 
-    if not readiness.activation_ready:
-        raise HTTPException(
-            status_code=409,
-            detail="Fresh scoped-session readiness is not activation-ready: "
-            + "; ".join(readiness.blockers),
-        )
     return session, readiness
 
 
@@ -504,7 +520,8 @@ def _install_rest_routes(app_module: Any) -> None:
             "current_state": (
                 current_state.model_dump(mode="json") if current_state else None
             ),
-            "activation_ready": (
+            "session_seal_ready": bool(readiness is not None),
+            "legacy_global_activation_ready": (
                 bool(readiness.activation_ready) if readiness is not None else None
             ),
             "metadata_only": True,
