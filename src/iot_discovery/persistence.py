@@ -11,6 +11,40 @@ from .models import DeviceRecord, Observation, utcnow
 SCHEMA_VERSION = 13
 
 
+def advance_schema_version(connection: sqlite3.Connection, target_version: int) -> int:
+    """Advance schema metadata monotonically; never lower an existing version."""
+    target = int(target_version)
+    if target < 1:
+        raise ValueError("Schema version must be a positive integer.")
+
+    row = connection.execute(
+        "SELECT value FROM schema_meta WHERE key='schema_version'"
+    ).fetchone()
+    current = 0
+    if row is not None:
+        raw = row[0]
+        try:
+            current = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Invalid schema_version metadata: {raw!r}"
+            ) from exc
+        if current < 0:
+            raise RuntimeError(
+                f"Invalid schema_version metadata: {raw!r}"
+            )
+
+    effective = max(current, target)
+    connection.execute(
+        """
+        INSERT INTO schema_meta(key, value) VALUES('schema_version', ?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value
+        """,
+        (str(effective),),
+    )
+    return effective
+
+
 class SQLiteStore:
     """Small durable store for device state and discovery evidence."""
 
@@ -226,10 +260,7 @@ class SQLiteStore:
             }
             if "area" not in override_columns:
                 connection.execute("ALTER TABLE device_overrides ADD COLUMN area TEXT")
-            connection.execute(
-                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
+            advance_schema_version(connection, SCHEMA_VERSION)
 
     @staticmethod
     def _identity_rows(device: DeviceRecord) -> list[tuple[str, str]]:
