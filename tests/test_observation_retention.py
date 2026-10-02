@@ -131,6 +131,12 @@ def test_cleanup_uses_index_and_history_has_matching_index(tmp_path):
     with closing(store._connect()) as connection:
         plans = connection.execute("EXPLAIN QUERY PLAN SELECT id FROM observations WHERE julianday(observed_at)<julianday(?) ORDER BY julianday(observed_at), id LIMIT 1000", (NOW.isoformat(),)).fetchall()
         assert any("idx_observations_retention_time" in row[3] for row in plans)
+        plans = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT count(*) FROM observations "
+            "WHERE julianday(observed_at)<julianday(?)",
+            (NOW.isoformat(),),
+        ).fetchall()
+        assert any("idx_observations_retention_time" in row[3] for row in plans)
         plans = connection.execute("EXPLAIN QUERY PLAN SELECT * FROM observations WHERE device_id=? ORDER BY id DESC LIMIT 100", ("d1",)).fetchall()
         assert any("idx_observations_device_id" in row[3] for row in plans)
         assert not any("TEMP B-TREE" in row[3] for row in plans)
