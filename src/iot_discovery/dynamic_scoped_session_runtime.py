@@ -93,10 +93,9 @@ def ensure_dynamic_scoped_session_schema(path: str | Path) -> None:
                 ON dynamic_scoped_session_events(session_fingerprint, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_SCOPED_SESSION_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_SCOPED_SESSION_SCHEMA_VERSION)
 
 
 def save_dynamic_scoped_session_event(path: str | Path, event: dict[str, Any]) -> int:
