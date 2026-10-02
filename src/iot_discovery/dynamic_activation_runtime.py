@@ -72,10 +72,9 @@ def ensure_dynamic_activation_schema(path: str | Path) -> None:
                 ON dynamic_activation_events(transition_event_id, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_ACTIVATION_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_ACTIVATION_SCHEMA_VERSION)
 
 
 def save_dynamic_activation_event(path: str | Path, event: dict[str, Any]) -> int:
