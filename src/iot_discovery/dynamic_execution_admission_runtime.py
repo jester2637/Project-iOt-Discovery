@@ -97,10 +97,9 @@ def ensure_dynamic_execution_admission_schema(path: str | Path) -> None:
                 ON dynamic_execution_admission_events(token_digest, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_EXECUTION_ADMISSION_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_EXECUTION_ADMISSION_SCHEMA_VERSION)
 
 
 def save_dynamic_execution_admission_event(path: str | Path, event: dict[str, Any]) -> int:
