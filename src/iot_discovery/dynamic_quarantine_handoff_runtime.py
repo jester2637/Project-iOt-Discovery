@@ -91,10 +91,9 @@ def ensure_dynamic_quarantine_handoff_schema(path: str | Path) -> None:
                 ON dynamic_quarantine_handoff_events(scope_digest, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_QUARANTINE_HANDOFF_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_QUARANTINE_HANDOFF_SCHEMA_VERSION)
 
 
 def save_dynamic_quarantine_handoff_event(
