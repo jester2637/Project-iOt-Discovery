@@ -75,10 +75,9 @@ def ensure_dynamic_authority_schema(path: str | Path) -> None:
                 ON dynamic_authority_eligibility_events(registration_contract_id, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_AUTHORITY_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_AUTHORITY_SCHEMA_VERSION)
 
 
 def save_dynamic_authority_eligibility_event(

@@ -116,10 +116,9 @@ def ensure_dynamic_provider_write_authorization_schema(path: str | Path) -> None
                 ON dynamic_provider_write_authorization_events(adapter_id, id DESC);
             """
         )
-        connection.execute(
-            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
-            (str(DYNAMIC_PROVIDER_WRITE_AUTHORIZATION_SCHEMA_VERSION),),
-        )
+        from .persistence import advance_schema_version
+
+        advance_schema_version(connection, DYNAMIC_PROVIDER_WRITE_AUTHORIZATION_SCHEMA_VERSION)
 
 
 def save_dynamic_provider_write_authorization_event(
