@@ -8,7 +8,7 @@ from .camera_inventory import CameraInventoryItem, build_camera_inventory
 from .models import DeviceRecord
 
 
-AccessKind = Literal["local_standard", "vendor_cloud", "discovery_only", "unknown"]
+AccessKind = Literal["local_standard", "vendor_local", "vendor_cloud", "discovery_only", "unknown"]
 AccessRole = Literal["live_stream", "capability_discovery", "metadata", "unknown"]
 
 
@@ -99,7 +99,7 @@ def _local_paths(camera: CameraInventoryItem) -> list[CameraAccessPath]:
     if "axis" in protocols:
         paths.append(
             CameraAccessPath(
-                access_kind="local_standard",
+                access_kind="vendor_local",
                 protocol="axis",
                 role="capability_discovery",
                 provider="axis",
@@ -157,7 +157,10 @@ def build_camera_access_inventory(
             paths.append(vendor_path)
 
         has_local = any(path.access_kind == "local_standard" for path in paths)
-        has_vendor = any(path.access_kind == "vendor_cloud" for path in paths)
+        has_vendor = any(
+            path.access_kind in {"vendor_local", "vendor_cloud"}
+            for path in paths
+        )
 
         if not paths:
             paths.append(
