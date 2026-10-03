@@ -183,7 +183,8 @@ async def _soap_post(
     action: str,
     body: bytes,
 ) -> bytes:
-    response = await client.post(
+    async with client.stream(
+        "POST",
         url,
         content=body,
         headers={
@@ -193,20 +194,23 @@ async def _soap_post(
             ),
             "User-Agent": "Project-iOt-Discovery",
         },
-    )
+    ) as response:
+        if response.status_code == 401:
+            raise _AuthenticationFailed("ONVIF HTTP digest authentication failed.")
 
-    if response.status_code == 401:
-        raise _AuthenticationFailed("ONVIF HTTP digest authentication failed.")
+        if 300 <= response.status_code < 400:
+            raise _UnsafeEndpoint("ONVIF redirect responses are not followed.")
 
-    if 300 <= response.status_code < 400:
-        raise _UnsafeEndpoint("ONVIF redirect responses are not followed.")
+        response.raise_for_status()
 
-    response.raise_for_status()
-
-    content = response.content
-    if len(content) > _MAX_SOAP_BYTES:
-        raise ValueError("ONVIF SOAP response exceeds verification limit.")
-    return content
+        content = bytearray()
+        async for chunk in response.aiter_bytes():
+            content.extend(chunk)
+            if len(content) > _MAX_SOAP_BYTES:
+                raise ValueError(
+                    "ONVIF SOAP response exceeds verification limit."
+                )
+        return bytes(content)
 
 
 def _parse_xml(payload: bytes) -> ET.Element:
