@@ -110,6 +110,22 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
     elif service == "_dosvc._tcp.local.":
         device_type = "computer"
         capabilities.add("windows.delivery_optimization")
+    elif service in {
+        "_rtsp._tcp.local.",
+        "_onvif._tcp.local.",
+        "_axis-video._tcp.local.",
+    }:
+        device_type = "network_camera"
+        capabilities.add("camera.video")
+        if service == "_rtsp._tcp.local.":
+            capabilities.add("camera.stream.rtsp")
+        if service == "_onvif._tcp.local.":
+            capabilities.add("camera.onvif")
+        if service == "_axis-video._tcp.local.":
+            capabilities.add("camera.axis")
+        identity = _first(properties, "uuid", "serial", "serialnumber")
+        if identity:
+            service_ids.add(f"camera:{identity.lower()}")
 
     return {
         "names": names,
