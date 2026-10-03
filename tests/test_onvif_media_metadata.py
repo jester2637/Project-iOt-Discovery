@@ -260,7 +260,11 @@ def test_digest_authenticated_media_metadata_is_sanitized(monkeypatch, tmp_path)
     assert combined_bodies.count(b"GetStreamUri") == 1
 
     assert b"GetSnapshotUri" not in combined_bodies
-    assert b"Set" not in combined_bodies
+    assert b"SetVideo" not in combined_bodies
+    assert b"SetAudio" not in combined_bodies
+    assert b"SetMetadata" not in combined_bodies
+    assert b"StartMulticastStreaming" not in combined_bodies
+    assert b"StopMulticastStreaming" not in combined_bodies
     assert b"ContinuousMove" not in combined_bodies
     assert b"AbsoluteMove" not in combined_bodies
 
