@@ -50,6 +50,7 @@ class CameraAccessInventory(BaseModel):
     cameras: list[CameraAccessCapability] = Field(default_factory=list)
     read_only: bool = True
     active_probe_implemented: bool = False
+    protocol_verification_implemented: bool = False
     credentials_used: bool = False
     stream_fetch_implemented: bool = False
     control_supported: bool = False
@@ -209,4 +210,5 @@ def build_camera_access_inventory(
         ),
         cameras=capabilities,
         active_probe_implemented=True,
+        protocol_verification_implemented=True,
     )
