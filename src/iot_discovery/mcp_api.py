@@ -29,6 +29,7 @@ from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
 from .camera_protocol_verification import verify_camera_protocols as run_camera_protocol_verification
+from .camera_credentials import current_camera_credential_status
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -200,6 +201,18 @@ def create_mcp_server(
                     timeout=timeout,
                 )
                 return result.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(
+        description=(
+            "Return per-camera credential readiness and deterministic systemd credential key. "
+            "Never returns username/password values and never reads credentials from environment variables."
+        )
+    )
+    async def camera_credential_status(device_id: str) -> dict[str, Any]:
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                return current_camera_credential_status(device).model_dump(mode="json")
         raise ValueError(f"Unknown device_id: {device_id}")
 
     @server.tool(description="List registered non-mutating discovery sources.")
