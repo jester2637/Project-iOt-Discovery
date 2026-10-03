@@ -44,6 +44,7 @@ from .control_execution import (
 from .commands import plan_device_command
 from .areas import build_area_inventory
 from .camera_inventory import build_camera_inventory
+from .camera_access import build_camera_access_inventory
 from .control_review import build_control_review_queue
 from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
@@ -805,6 +806,12 @@ async def devices() -> list[DeviceRecord]:
 async def cameras() -> dict[str, object]:
     devices = await registry.list_devices()
     return build_camera_inventory(devices).model_dump(mode="json")
+
+
+@app.get("/cameras/access-capabilities")
+async def camera_access_capabilities() -> dict[str, object]:
+    devices = await registry.list_devices()
+    return build_camera_access_inventory(devices).model_dump(mode="json")
 
 
 @app.get("/devices/{device_id}", response_model=DeviceRecord)
