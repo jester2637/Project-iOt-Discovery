@@ -208,4 +208,5 @@ def build_camera_access_inventory(
             for item in capabilities
         ),
         cameras=capabilities,
+        active_probe_implemented=True,
     )
