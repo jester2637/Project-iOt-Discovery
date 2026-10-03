@@ -188,6 +188,7 @@ def test_rest_camera_access_capabilities_is_read_only(monkeypatch):
     assert payload["read_only"] is True
     assert payload["active_probe_implemented"] is True
     assert payload["protocol_verification_implemented"] is True
+    assert payload["credential_broker_implemented"] is True
     assert payload["credentials_used"] is False
     assert payload["stream_fetch_implemented"] is False
     assert payload["control_supported"] is False
