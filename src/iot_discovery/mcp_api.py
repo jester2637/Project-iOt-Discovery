@@ -26,6 +26,7 @@ from .control_execution import control_executor_catalog, control_executor_enable
 from .commands import plan_device_command
 from .areas import build_area_inventory
 from .camera_inventory import build_camera_inventory
+from .camera_access import build_camera_access_inventory
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -143,6 +144,17 @@ def create_mcp_server(
     async def camera_inventory() -> dict[str, Any]:
         devices = await registry.list_devices()
         return build_camera_inventory(devices).model_dump(mode="json")
+
+    @server.tool(
+        description=(
+            "Return candidate camera live-feed access mechanisms derived from "
+            "existing discovery evidence and vendor profiles. Read-only; no "
+            "login, active probe, stream fetch, or control is performed."
+        )
+    )
+    async def camera_access_capabilities() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        return build_camera_access_inventory(devices).model_dump(mode="json")
 
     @server.tool(description="List registered non-mutating discovery sources.")
     async def discovery_sources() -> list[dict[str, object]]:
