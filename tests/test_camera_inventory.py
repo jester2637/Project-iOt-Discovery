@@ -75,6 +75,25 @@ def test_mdns_and_ssdp_camera_evidence_normalizes_to_one_device():
     assert item.service_hints[0].port == 554
 
 
+def test_blink_named_device_is_inventory_camera_without_stream_claim():
+    blink = DeviceRecord(
+        id="blink-mini",
+        names={"Blink Mini Office"},
+        vendor="Blink",
+        category="security",
+        category_confidence=0.95,
+    )
+
+    inventory = build_camera_inventory([blink])
+
+    assert inventory.count == 1
+    assert inventory.live_feed_candidate_count == 0
+    assert inventory.cameras[0].name == "Blink Mini Office"
+    assert inventory.cameras[0].protocol_hints == []
+    assert inventory.cameras[0].live_feed_candidate is False
+    assert inventory.cameras[0].live_feed_verified is False
+
+
 def test_non_camera_security_device_is_not_in_camera_inventory():
     sensor = DeviceRecord(
         id="security-sensor",
