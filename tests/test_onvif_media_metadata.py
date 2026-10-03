@@ -255,9 +255,9 @@ def test_digest_authenticated_media_metadata_is_sanitized(monkeypatch, tmp_path)
 
     combined_bodies = b"\n".join(body for _headers, body in authenticated)
 
-    assert combined_bodies.count(b"GetCapabilities") == 1
-    assert combined_bodies.count(b"GetProfiles") == 1
-    assert combined_bodies.count(b"GetStreamUri") == 1
+    assert combined_bodies.count(b"<tds:GetCapabilities>") == 1
+    assert combined_bodies.count(b"<trt:GetProfiles/>") == 1
+    assert combined_bodies.count(b"<trt:GetStreamUri>") == 1
 
     assert b"GetSnapshotUri" not in combined_bodies
     assert b"SetVideo" not in combined_bodies
