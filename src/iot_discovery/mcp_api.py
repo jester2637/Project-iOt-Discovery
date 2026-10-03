@@ -28,6 +28,7 @@ from .areas import build_area_inventory
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
+from .camera_protocol_verification import verify_camera_protocols as run_camera_protocol_verification
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -173,6 +174,28 @@ def create_mcp_server(
         for device in await registry.list_devices():
             if device.id == device_id:
                 result = await run_camera_access_verification(
+                    device,
+                    timeout=timeout,
+                )
+                return result.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(
+        description=(
+            "Verify RTSP or ONVIF protocol identity for registry-bound local camera endpoints. "
+            "RTSP uses OPTIONS only and ONVIF uses pre-auth GetSystemDateAndTime only. "
+            "No credentials, media description, stream setup, stream fetch, or control is performed."
+        )
+    )
+    async def verify_camera_protocols(
+        device_id: str,
+        timeout: float = 1.5,
+    ) -> dict[str, Any]:
+        if timeout < 0.2 or timeout > 5.0:
+            raise ValueError("timeout must be between 0.2 and 5.0 seconds")
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                result = await run_camera_protocol_verification(
                     device,
                     timeout=timeout,
                 )
