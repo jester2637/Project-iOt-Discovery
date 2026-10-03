@@ -8,7 +8,18 @@ from fastapi.testclient import TestClient
 
 from iot_discovery import app as app_module
 from iot_discovery.models import DeviceRecord, Observation, DiscoverySource
-from iot_discovery.observation_retention import RetentionPolicy, prune_batch, daily_summaries, storage_status, run_retention, record_cleanup_error
+from iot_discovery import observation_retention as retention_module
+from iot_discovery.observation_retention import (
+    RetentionPolicy,
+    cleanup_runs_required,
+    daily_summaries,
+    prune_batch,
+    record_cleanup_error,
+    retention_backlog,
+    retention_loop,
+    run_retention,
+    storage_status,
+)
 from iot_discovery.persistence import SQLiteStore
 
 NOW = datetime(2026, 9, 28, 12, tzinfo=timezone.utc)
@@ -120,12 +131,29 @@ def test_cleanup_uses_index_and_history_has_matching_index(tmp_path):
     with closing(store._connect()) as connection:
         plans = connection.execute("EXPLAIN QUERY PLAN SELECT id FROM observations WHERE julianday(observed_at)<julianday(?) ORDER BY julianday(observed_at), id LIMIT 1000", (NOW.isoformat(),)).fetchall()
         assert any("idx_observations_retention_time" in row[3] for row in plans)
+        plans = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT count(*) FROM observations "
+            "WHERE julianday(observed_at)<julianday(?)",
+            (NOW.isoformat(),),
+        ).fetchall()
+        assert any("idx_observations_retention_time" in row[3] for row in plans)
         plans = connection.execute("EXPLAIN QUERY PLAN SELECT * FROM observations WHERE device_id=? ORDER BY id DESC LIMIT 100", ("d1",)).fetchall()
         assert any("idx_observations_device_id" in row[3] for row in plans)
         assert not any("TEMP B-TREE" in row[3] for row in plans)
 
 
-@pytest.mark.parametrize("kwargs", [{"raw_days": 0}, {"raw_days": 31, "summary_days": 30}, {"batch_size": 10001}, {"batches_per_run": 0}, {"interval_seconds": 0}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"raw_days": 0},
+        {"raw_days": 31, "summary_days": 30},
+        {"batch_size": 10001},
+        {"batches_per_run": 0},
+        {"interval_seconds": 0},
+        {"catchup_interval_seconds": 1},
+        {"interval_seconds": 60, "catchup_interval_seconds": 61},
+    ],
+)
 def test_invalid_policy_rejected(kwargs):
     with pytest.raises(ValueError):
         RetentionPolicy(**kwargs)
@@ -174,3 +202,98 @@ def test_failure_visible_until_successful_retry(tmp_path):
     assert storage_status(store, RetentionPolicy())["last_cleanup_error"] == "OperationalError"
     prune_batch(store, RetentionPolicy(), now=NOW)
     assert storage_status(store, RetentionPolicy())["last_cleanup_error"] is None
+
+
+def test_policy_reads_cleanup_budget_and_catchup_env(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_OBSERVATION_RETENTION_BATCH_SIZE", "2500")
+    monkeypatch.setenv("IOT_DISCOVERY_OBSERVATION_RETENTION_BATCHES_PER_RUN", "8")
+    monkeypatch.setenv("IOT_DISCOVERY_OBSERVATION_RETENTION_INTERVAL_SECONDS", "1800")
+    monkeypatch.setenv(
+        "IOT_DISCOVERY_OBSERVATION_RETENTION_CATCHUP_INTERVAL_SECONDS",
+        "45",
+    )
+
+    policy = RetentionPolicy.from_env()
+
+    assert policy.batch_size == 2500
+    assert policy.batches_per_run == 8
+    assert policy.interval_seconds == 1800
+    assert policy.catchup_interval_seconds == 45
+
+
+def test_million_row_backlog_estimate_uses_bounded_run_budget():
+    policy = RetentionPolicy()
+
+    assert policy.batch_size * policy.batches_per_run == 20_000
+    assert cleanup_runs_required(1_000_000, 0, policy) == 50
+    assert cleanup_runs_required(0, 1_000_000, policy) == 50
+    assert cleanup_runs_required(1_000_000, 1, policy) == 50
+
+
+def test_backlog_telemetry_tracks_remaining_cleanup_runs(tmp_path):
+    store = SQLiteStore(tmp_path / "test.db")
+    for _ in range(7):
+        add(store, NOW - timedelta(days=40))
+
+    policy = RetentionPolicy(batch_size=2, batches_per_run=2)
+    before = retention_backlog(store, policy, now=NOW)
+
+    assert before["expired_observations"] == 7
+    assert before["cleanup_capacity_per_run"] == 4
+    assert before["estimated_cleanup_runs"] == 2
+    assert before["catchup_required"] is True
+
+    result = asyncio.run(run_retention(store, policy))
+    assert result["observations_pruned"] == 4
+
+    after = retention_backlog(store, policy, now=NOW)
+    assert after["expired_observations"] == 3
+    assert after["estimated_cleanup_runs"] == 1
+    assert after["catchup_required"] is True
+
+    status = storage_status(store, policy)
+    assert status["cleanup_capacity_per_run"] == 4
+    assert status["catchup_interval_seconds"] == 30
+    assert status["database_used_bytes"] <= status["database_bytes"]
+
+
+def test_retention_loop_uses_short_catchup_delay_when_backlog_remains(
+    tmp_path,
+    monkeypatch,
+):
+    store = SQLiteStore(tmp_path / "test.db")
+    policy = RetentionPolicy(catchup_interval_seconds=30)
+    sleeps = []
+    published = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise asyncio.CancelledError
+
+    async def fake_run_retention(_store, _policy):
+        return {"observations_pruned": 20_000, "summaries_pruned": 0}
+
+    def fake_backlog(_store, _policy):
+        return {
+            "expired_observations": 100_000,
+            "expired_summary_rows": 0,
+            "cleanup_capacity_per_run": 20_000,
+            "estimated_cleanup_runs": 5,
+            "catchup_required": True,
+        }
+
+    async def fake_publish(event_type, payload):
+        published.append((event_type, payload))
+
+    monkeypatch.setattr(retention_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(retention_module, "run_retention", fake_run_retention)
+    monkeypatch.setattr(retention_module, "retention_backlog", fake_backlog)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(retention_loop(store, policy, fake_publish))
+
+    assert sleeps == [60, 30]
+    assert published[0][0] == "storage.retention_completed"
+    assert published[0][1]["catchup_required"] is True
+    assert published[0][1]["next_run_seconds"] == 30
