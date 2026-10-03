@@ -50,3 +50,27 @@ def test_raop_protocol_version_is_not_vendor():
 def test_meshcop_vendor_name_is_service_specific():
     result = _fingerprint("_meshcop._udp.local.", {"vn": "SmartThings", "mn": "Hub"})
     assert result["vendor"] == "SmartThings"
+
+
+def test_rtsp_camera_fingerprint_marks_live_video_candidate():
+    result = _fingerprint("_rtsp._tcp.local.", {
+        "manufacturer": "Reolink",
+        "model": "RLC-810A",
+        "serial": "CAM123",
+    })
+    assert result["vendor"] == "Reolink"
+    assert result["model"] == "RLC-810A"
+    assert result["device_type"] == "network_camera"
+    assert "camera.video" in result["capabilities"]
+    assert "camera.stream.rtsp" in result["capabilities"]
+    assert result["service_ids"] == {"camera:cam123"}
+
+
+def test_onvif_camera_fingerprint_is_read_only_discovery_evidence():
+    result = _fingerprint("_onvif._tcp.local.", {
+        "manufacturer": "Axis",
+        "model": "M2035-LE",
+    })
+    assert result["device_type"] == "network_camera"
+    assert "camera.video" in result["capabilities"]
+    assert "camera.onvif" in result["capabilities"]
