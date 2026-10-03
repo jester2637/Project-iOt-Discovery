@@ -31,6 +31,9 @@ def classify_device(device: DeviceRecord) -> Classification:
         "thread_border_router": ("hub", 0.98),
         "homekit_accessory": ("smart_home", 0.82),
         "matter_node": ("smart_home", 0.84),
+        "network_camera": ("security", 0.99),
+        "camera": ("security", 0.98),
+        "video_doorbell": ("security", 0.99),
     }
     if device_type in type_rules:
         category, score = type_rules[device_type]
@@ -50,6 +53,8 @@ def classify_device(device: DeviceRecord) -> Classification:
             add("smart_home", 0.82, "capability:homekit")
         elif cap == "windows.delivery_optimization":
             add("computer", 0.93, "capability:windows.delivery_optimization")
+        elif cap.startswith("camera."):
+            add("security", 0.99, f"capability:{cap}")
 
     service_text = " ".join(service.service_type.lower() for service in device.services)
     service_rules = [
@@ -59,6 +64,7 @@ def classify_device(device: DeviceRecord) -> Classification:
         (("_matter.", "_matterd."), "smart_home", 0.84),
         (("_hap.",), "smart_home", 0.78),
         (("_workstation._tcp",), "computer", 0.94),
+        (("_rtsp._tcp", "_onvif._tcp", "_axis-video._tcp"), "security", 0.99),
     ]
     for needles, category, score in service_rules:
         for needle in needles:
@@ -78,7 +84,7 @@ def classify_device(device: DeviceRecord) -> Classification:
         (("iphone", " ipad", "pixel phone", "galaxy phone"), "mobile", 0.90),
         (("printer", "laserjet", "officejet", "deskjet"), "printer", 0.96),
         (("playstation", " ps5", " xbox"), "gaming", 0.98),
-        (("camera", "doorbell"), "security", 0.93),
+        (("camera", "doorbell", "blink", "reolink", "amcrest", "hikvision", "dahua", "arlo", "wyze cam"), "security", 0.95),
         (("thermostat", "ceiling fan", " fan ", "hvac"), "climate", 0.93),
         (("h617c", "h6008", " light", "bulb", "lamp", " led"), "lighting", 0.94),
         (("refrigerator", " fridge", " washer", " dryer", " oven", "dishwasher", "microwave"), "appliance", 0.95),
@@ -104,6 +110,8 @@ def classify_device(device: DeviceRecord) -> Classification:
         add("gaming", 0.90, "vendor:Sony Interactive Entertainment")
     if "resideo" in vendor and not scores:
         add("climate", 0.65, "vendor:Resideo")
+    if any(name in vendor for name in ("blink", "ring", "arlo", "reolink", "amcrest", "hikvision", "dahua", "wyze", "axis")):
+        add("security", 0.90, f"vendor:{device.vendor}")
 
     if not scores:
         return Classification("unknown", 0.0, ())

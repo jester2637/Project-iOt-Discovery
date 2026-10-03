@@ -78,6 +78,21 @@ def parse_packet(payload: bytes, peer_ip: str) -> Observation | None:
         capabilities.add("media.dial")
     if any(token in service_lower for token in ("mediarenderer", "avtransport", "renderingcontrol")):
         capabilities.add("media.upnp_renderer")
+    if any(
+        token in service_lower
+        for token in (
+            "networkcamera",
+            "digitalsecuritycamera",
+            "securitycamera",
+            "ipcamera",
+            "onvif",
+        )
+    ):
+        device_type = "network_camera"
+        capabilities.add("camera.video")
+        capabilities.add("camera.upnp")
+        if "onvif" in service_lower:
+            capabilities.add("camera.onvif")
 
     return Observation(
         source=DiscoverySource.SSDP,

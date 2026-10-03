@@ -43,6 +43,7 @@ from .control_execution import (
 )
 from .commands import plan_device_command
 from .areas import build_area_inventory
+from .camera_inventory import build_camera_inventory
 from .control_review import build_control_review_queue
 from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
@@ -798,6 +799,12 @@ async def health() -> dict[str, object]:
 @app.get("/devices", response_model=list[DeviceRecord])
 async def devices() -> list[DeviceRecord]:
     return await registry.list_devices()
+
+
+@app.get("/cameras")
+async def cameras() -> dict[str, object]:
+    devices = await registry.list_devices()
+    return build_camera_inventory(devices).model_dump(mode="json")
 
 
 @app.get("/devices/{device_id}", response_model=DeviceRecord)
