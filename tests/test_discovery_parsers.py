@@ -35,3 +35,19 @@ def test_ssdp_parser_extracts_identity_and_friendly_name():
 
 def test_ssdp_parser_rejects_non_response_packets():
     assert parse_packet(b"NOTIFY * HTTP/1.1\r\n\r\n", "192.168.1.2") is None
+
+
+def test_ssdp_parser_recognizes_network_camera_signature():
+    payload = (
+        "HTTP/1.1 200 OK\r\n"
+        "ST: urn:schemas-upnp-org:device:NetworkCamera:1\r\n"
+        "USN: uuid:camera-123::urn:schemas-upnp-org:device:NetworkCamera:1\r\n"
+        "LOCATION: http://192.168.1.80:80/device.xml\r\n"
+        "SERVER: Reolink UPnP/1.0\r\n\r\n"
+    ).encode()
+    observation = parse_packet(payload, "192.168.1.80")
+    assert observation is not None
+    assert observation.device_type == "network_camera"
+    assert "camera.video" in observation.capabilities
+    assert "camera.upnp" in observation.capabilities
+    assert observation.service_ids == {"uuid:camera-123"}
