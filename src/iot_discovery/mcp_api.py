@@ -25,6 +25,7 @@ from .state_providers import (
 from .control_execution import control_executor_catalog, control_executor_enabled
 from .commands import plan_device_command
 from .areas import build_area_inventory
+from .camera_inventory import build_camera_inventory
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -132,6 +133,16 @@ def create_mcp_server(
         unknown = counts.get("unknown", 0)
         total = sum(counts.values())
         return {"counts": counts, "classified": total - unknown, "unknown": unknown, "total": total}
+
+    @server.tool(
+        description=(
+            "Return normalized camera inventory and discovery protocol hints. "
+            "Read-only; no camera login, stream access, or control is performed."
+        )
+    )
+    async def camera_inventory() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        return build_camera_inventory(devices).model_dump(mode="json")
 
     @server.tool(description="List registered non-mutating discovery sources.")
     async def discovery_sources() -> list[dict[str, object]]:
