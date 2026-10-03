@@ -46,6 +46,7 @@ from .areas import build_area_inventory
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
+from .camera_protocol_verification import verify_camera_protocols as run_camera_protocol_verification
 from .control_review import build_control_review_queue
 from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
@@ -825,6 +826,22 @@ async def verify_camera_access_route(
             continue
         try:
             result = await run_camera_access_verification(item, timeout=timeout)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return result.model_dump(mode="json")
+    raise HTTPException(status_code=404, detail="Device not found")
+
+
+@app.post("/cameras/{device_id}/verify-protocols")
+async def verify_camera_protocols_route(
+    device_id: str,
+    timeout: float = Query(default=1.5, ge=0.2, le=5.0),
+) -> dict[str, object]:
+    for item in await registry.list_devices():
+        if item.id != device_id:
+            continue
+        try:
+            result = await run_camera_protocol_verification(item, timeout=timeout)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result.model_dump(mode="json")
