@@ -215,7 +215,7 @@ def test_bounded_execution_stops_after_target_buffers():
     assert result.stream_fetch_performed is True
     assert result.bounded_execution is True
     assert result.session_closed is True
-    assert result.credentials_cleared is True
+    assert result.session_credentials_cleared is True
     assert result.raw_media_exposed is False
     assert result.credentials_exposed is False
     assert result.control_supported is False
@@ -249,4 +249,4 @@ def test_bounded_execution_times_out_and_still_closes():
     assert result.playback_performed is True
     assert result.stream_fetch_performed is False
     assert result.session_closed is True
-    assert result.credentials_cleared is True
+    assert result.session_credentials_cleared is True
