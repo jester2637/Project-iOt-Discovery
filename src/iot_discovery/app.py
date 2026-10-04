@@ -1161,6 +1161,7 @@ async def security_policy() -> dict[str, object]:
     operator_policy = current_operator_session_policy()
     operator_broker = current_operator_control_policy()
     control_lease = current_operator_control_lease()
+    stream_policy = current_stream_execution_policy()
     return {
         "admin_token_configured": admin.configured,
         "control_token_configured": control.configured,
@@ -1189,6 +1190,17 @@ async def security_policy() -> dict[str, object]:
         "operator_control_grants_exposed_to_browser": False,
         "operator_control_confirmation_required": True,
         "operator_control_confirmation_ttl_seconds": operator_confirmation_ttl_seconds(),
+        "camera_stream_execution_enabled": stream_policy.enabled,
+        "camera_stream_execution_allowed_device_count": len(stream_policy.allowed_devices),
+        "camera_stream_execution_allowed_profile_count": len(stream_policy.allowed_profiles),
+        "camera_stream_execution_permit_ttl_seconds": stream_policy.permit_ttl_seconds,
+        "camera_stream_execution_permit_max_ttl_seconds": stream_policy.maximum_permit_ttl_seconds,
+        "camera_stream_execution_requires_operator_session": stream_policy.operator_session_required,
+        "camera_stream_execution_requires_csrf": stream_policy.csrf_required,
+        "camera_stream_execution_permits_single_use": stream_policy.single_use_permits,
+        "camera_stream_execution_permits_memory_only": stream_policy.memory_only_permits,
+        "camera_stream_execution_restart_invalidates_permits": stream_policy.restart_invalidates_permits,
+        "camera_stream_execution_playback_surface_exposed": stream_policy.playback_surface_exposed,
     }
 
 
