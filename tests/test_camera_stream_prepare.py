@@ -224,7 +224,7 @@ def test_prepare_issues_bound_permit_without_playback(monkeypatch):
     assert payload["operator_session_bound"] is True
     assert payload["csrf_required"] is True
     assert payload["execution_surface_exposed"] is True
-    assert payload["playback_enabled"] is True
+    assert payload["playback_enabled"] is False
     assert payload["playback_performed"] is False
     assert payload["stream_fetch_performed"] is False
     assert payload["device_mutation_performed"] is False
@@ -234,12 +234,12 @@ def test_prepare_issues_bound_permit_without_playback(monkeypatch):
     assert policy["active_permits"] == 1
     assert policy["permit_tokens_exposed_in_status"] is False
     assert policy["execution_surface_exposed"] is True
-    assert policy["playback_enabled"] is True
+    assert policy["playback_enabled"] is False
     assert policy["playback_performed"] is False
     assert policy["stream_fetch_performed"] is False
 
 
-def test_stream_execution_surface_has_prepare_but_no_execute_or_play():
+def test_stream_execution_surface_has_prepare_and_bounded_execute_only():
     with TestClient(app) as client:
         schema = client.get("/openapi.json").json()
 
@@ -251,8 +251,12 @@ def test_stream_execution_surface_has_prepare_but_no_execute_or_play():
     )
     assert "/cameras/stream-execution-policy" in paths
 
+    assert (
+        "/operator/cameras/{device_id}/stream-execution/execute"
+        in paths
+    )
+
     for forbidden in (
-        "/operator/cameras/{device_id}/stream-execution/execute",
         "/operator/cameras/{device_id}/stream-execution/play",
         "/operator/cameras/{device_id}/stream-execution/start",
         "/cameras/{device_id}/stream-execution/execute",
