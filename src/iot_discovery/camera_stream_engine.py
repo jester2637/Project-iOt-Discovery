@@ -84,7 +84,7 @@ class CameraStreamSessionSpec:
             f"codec={self.codec!r}, "
             f"stream_path={self.stream_path!r}, "
             f"stream_port={self.stream_port!r}, "
-            "username=<redacted>, password=<redacted>, "
+            "credentials=<external>, "
             f"digest_auth_verified={self.digest_auth_verified!r}, "
             f"latency_ms={self.latency_ms!r})"
         )
