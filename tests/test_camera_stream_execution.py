@@ -250,3 +250,38 @@ def test_bounded_execution_times_out_and_still_closes():
     assert result.stream_fetch_performed is False
     assert result.session_closed is True
     assert result.session_credentials_cleared is True
+
+
+class _FailStartSession(_ProgressSession):
+    closed_after_failure = False
+
+    def start(self):
+        raise RuntimeError("synthetic start failure")
+
+    def close(self):
+        self.state = "closed"
+        self.closed = True
+        type(self).closed_after_failure = True
+
+
+def test_start_failure_still_closes_session():
+    _FailStartSession.closed_after_failure = False
+
+    try:
+        execute_bounded_camera_stream(
+            _spec(),
+            device_id="camera-1",
+            credentials=_credentials(),
+            target_media_buffers=3,
+            max_seconds=1.0,
+            session_factory=_FailStartSession,
+            sleep=lambda _seconds: None,
+        )
+    except RuntimeError as exc:
+        assert "synthetic start failure" in str(exc)
+    else:
+        raise AssertionError(
+            "Synthetic start failure did not propagate"
+        )
+
+    assert _FailStartSession.closed_after_failure is True
