@@ -63,6 +63,7 @@ def _iso_timestamp(epoch_seconds: float) -> str:
 
 class CameraStreamExecutionPolicy(BaseModel):
     enabled: bool = False
+    playback_enabled: bool = False
     allowed_devices: set[str] = Field(default_factory=set)
     allowed_profiles: set[str] = Field(default_factory=set)
     permit_ttl_seconds: int = 20
@@ -72,7 +73,10 @@ class CameraStreamExecutionPolicy(BaseModel):
     single_use_permits: bool = True
     memory_only_permits: bool = True
     restart_invalidates_permits: bool = True
-    playback_surface_exposed: bool = False
+    playback_surface_exposed: bool = True
+    bounded_execution_seconds: int = 3
+    target_media_buffers: int = 3
+    latency_ms: int = 150
     reason: str
 
 
@@ -80,6 +84,13 @@ def current_stream_execution_policy() -> CameraStreamExecutionPolicy:
     enabled = (
         os.environ.get(
             "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_ENABLED",
+            "0",
+        )
+        == "1"
+    )
+    playback_enabled = (
+        os.environ.get(
+            "IOT_DISCOVERY_CAMERA_STREAM_PLAYBACK_ENABLED",
             "0",
         )
         == "1"
@@ -95,6 +106,24 @@ def current_stream_execution_policy() -> CameraStreamExecutionPolicy:
         20,
         5,
         30,
+    )
+    bounded_seconds = _bounded_int(
+        "IOT_DISCOVERY_CAMERA_STREAM_BOUNDED_SECONDS",
+        3,
+        1,
+        10,
+    )
+    target_buffers = _bounded_int(
+        "IOT_DISCOVERY_CAMERA_STREAM_TARGET_BUFFERS",
+        3,
+        1,
+        30,
+    )
+    latency_ms = _bounded_int(
+        "IOT_DISCOVERY_CAMERA_STREAM_LATENCY_MS",
+        150,
+        50,
+        1000,
     )
 
     if not enabled:
@@ -115,9 +144,13 @@ def current_stream_execution_policy() -> CameraStreamExecutionPolicy:
 
     return CameraStreamExecutionPolicy(
         enabled=enabled,
+        playback_enabled=playback_enabled,
         allowed_devices=allowed_devices,
         allowed_profiles=allowed_profiles,
         permit_ttl_seconds=ttl,
+        bounded_execution_seconds=bounded_seconds,
+        target_media_buffers=target_buffers,
+        latency_ms=latency_ms,
         reason=reason,
     )
 
@@ -283,6 +316,21 @@ def require_stream_execution_policy(
     if reasons:
         raise PermissionError("; ".join(reasons))
 
+    return policy
+
+
+def require_stream_playback_policy(
+    device_id: str,
+    profile_token: str,
+) -> CameraStreamExecutionPolicy:
+    policy = require_stream_execution_policy(
+        device_id,
+        profile_token,
+    )
+    if not policy.playback_enabled:
+        raise PermissionError(
+            "Camera stream playback is disabled by default."
+        )
     return policy
 
 
