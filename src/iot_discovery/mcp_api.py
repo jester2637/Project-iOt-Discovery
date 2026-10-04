@@ -31,6 +31,7 @@ from .camera_access_verification import verify_camera_access as run_camera_acces
 from .camera_protocol_verification import verify_camera_protocols as run_camera_protocol_verification
 from .camera_credentials import current_camera_credential_status
 from .onvif_media_metadata import discover_onvif_media_metadata
+from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -232,6 +233,28 @@ def create_mcp_server(
         for device in await registry.list_devices():
             if device.id == device_id:
                 result = await discover_onvif_media_metadata(
+                    device,
+                    timeout=timeout,
+                )
+                return result.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(
+        description=(
+            "Retrieve authenticated read-only RTSP SDP metadata for ONVIF-discovered registry-bound streams. "
+            "Uses DESCRIBE only and Digest authentication only. "
+            "Never performs SETUP, PLAY, RTP/RTCP receive, frame fetch, or camera control."
+        )
+    )
+    async def camera_sdp_metadata(
+        device_id: str,
+        timeout: float = 3.0,
+    ) -> dict[str, Any]:
+        if timeout < 0.5 or timeout > 10.0:
+            raise ValueError("timeout must be between 0.5 and 10.0 seconds")
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                result = await discover_rtsp_sdp_metadata(
                     device,
                     timeout=timeout,
                 )
