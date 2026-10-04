@@ -52,6 +52,12 @@ from .onvif_media_metadata import discover_onvif_media_metadata
 from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
 from .camera_stream_readiness import camera_stream_readiness, current_gstreamer_backend_status
 from .camera_stream_engine import current_stream_engine_status
+from .camera_stream_authorization import (
+    CameraStreamPermitStore,
+    build_stream_execution_intent,
+    current_stream_execution_policy,
+    require_stream_execution_policy,
+)
 from .control_review import build_control_review_queue
 from .control_review_decisions import (
     candidate_review_evidence, candidate_review_fingerprint, decorate_control_review_queue,
@@ -130,6 +136,7 @@ live_state = LiveStateStore(STORE)
 control_grants = ControlGrantStore()
 operator_sessions = OperatorSessionManager()
 operator_confirmations = OperatorControlConfirmationStore()
+camera_stream_permits = CameraStreamPermitStore()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 upnp_read_lock = asyncio.Lock()
@@ -213,6 +220,12 @@ class DynamicPhysicalControlTransitionRequest(BaseModel):
     ]
     note: str | None = Field(default=None, max_length=500)
 
+
+
+class CameraStreamPrepareRequest(BaseModel):
+    profile_token: str = Field(min_length=1, max_length=256)
+    acknowledge_stream_execution_intent: bool = False
+    timeout: float = Field(default=3.0, ge=0.5, le=10.0)
 
 
 class ControlReviewDecisionRequest(BaseModel):
@@ -682,6 +695,7 @@ async def _lg_live_state_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
+    camera_stream_permits.clear()
     clear_linked_safe_control_profiles()
     try:
         await _rehydrate_dynamic_execution_lookup()
@@ -757,6 +771,7 @@ async def lifespan(_: FastAPI):
                 await events.publish("service.stopped", {"version": __version__})
     finally:
         operator_sessions.clear()
+        camera_stream_permits.clear()
         clear_linked_safe_control_profiles()
         mcp_proxy.app = None
 
@@ -899,6 +914,135 @@ async def camera_stream_backend() -> dict[str, object]:
 @app.get("/cameras/stream-engine")
 async def camera_stream_engine() -> dict[str, object]:
     return current_stream_engine_status().model_dump(mode="json")
+
+
+@app.get("/cameras/stream-execution-policy")
+async def camera_stream_execution_policy() -> dict[str, object]:
+    policy = current_stream_execution_policy()
+    return {
+        **policy.model_dump(mode="json"),
+        "active_permits": camera_stream_permits.active_count(),
+        "permit_tokens_exposed_in_status": False,
+        "execution_surface_exposed": False,
+        "playback_performed": False,
+        "stream_fetch_performed": False,
+    }
+
+
+@app.post("/operator/cameras/{device_id}/stream-execution/prepare")
+async def operator_prepare_camera_stream_execution(
+    device_id: str,
+    request_body: CameraStreamPrepareRequest,
+    request: Request,
+    response: Response,
+    csrf_token: str | None = Header(
+        default=None,
+        alias=OPERATOR_CSRF_HEADER,
+    ),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+
+    if not request_body.acknowledge_stream_execution_intent:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Explicit acknowledgment of camera stream execution intent "
+                "is required."
+            ),
+        )
+
+    operator_cookie = _require_operator_session(
+        request,
+        csrf_token,
+    )
+
+    try:
+        require_stream_execution_policy(
+            device_id,
+            request_body.profile_token,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=str(exc),
+        ) from exc
+
+    engine = current_stream_engine_status()
+    if not engine.backend_ready:
+        raise HTTPException(
+            status_code=503,
+            detail="Camera stream engine backend is not ready.",
+        )
+
+    target = next(
+        (
+            item
+            for item in await registry.list_devices()
+            if item.id == device_id
+        ),
+        None,
+    )
+    if target is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Device not found",
+        )
+
+    metadata = await discover_rtsp_sdp_metadata(
+        target,
+        timeout=request_body.timeout,
+    )
+    if metadata.status != "available":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Current RTSP metadata is not available for stream "
+                f"preparation: {metadata.status}"
+            ),
+        )
+
+    profile = next(
+        (
+            item
+            for item in metadata.profiles
+            if item.profile_token == request_body.profile_token
+            and item.status == "available"
+        ),
+        None,
+    )
+    if profile is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Requested RTSP profile is not currently available."
+            ),
+        )
+
+    try:
+        intent = build_stream_execution_intent(
+            target,
+            profile,
+        )
+        issued = camera_stream_permits.issue(
+            intent,
+            operator_cookie=operator_cookie,
+        )
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        **issued.model_dump(mode="json"),
+        "prepared": True,
+        "operator_session_bound": True,
+        "csrf_required": True,
+        "execution_surface_exposed": False,
+        "playback_performed": False,
+        "stream_fetch_performed": False,
+        "device_mutation_performed": False,
+    }
 
 
 @app.post("/cameras/{device_id}/stream-readiness")
