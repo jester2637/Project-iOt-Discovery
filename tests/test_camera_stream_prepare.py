@@ -223,7 +223,8 @@ def test_prepare_issues_bound_permit_without_playback(monkeypatch):
     assert payload["memory_only"] is True
     assert payload["operator_session_bound"] is True
     assert payload["csrf_required"] is True
-    assert payload["execution_surface_exposed"] is False
+    assert payload["execution_surface_exposed"] is True
+    assert payload["playback_enabled"] is True
     assert payload["playback_performed"] is False
     assert payload["stream_fetch_performed"] is False
     assert payload["device_mutation_performed"] is False
@@ -232,7 +233,8 @@ def test_prepare_issues_bound_permit_without_playback(monkeypatch):
 
     assert policy["active_permits"] == 1
     assert policy["permit_tokens_exposed_in_status"] is False
-    assert policy["execution_surface_exposed"] is False
+    assert policy["execution_surface_exposed"] is True
+    assert policy["playback_enabled"] is True
     assert policy["playback_performed"] is False
     assert policy["stream_fetch_performed"] is False
 
@@ -292,11 +294,16 @@ def test_security_policy_advertises_closed_stream_execution_gate(monkeypatch):
         "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_PROFILES",
         raising=False,
     )
+    monkeypatch.delenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_PLAYBACK_ENABLED",
+        raising=False,
+    )
 
     with TestClient(app) as client:
         payload = client.get("/security-policy").json()
 
     assert payload["camera_stream_execution_enabled"] is False
+    assert payload["camera_stream_playback_enabled"] is False
     assert payload["camera_stream_execution_allowed_device_count"] == 0
     assert payload["camera_stream_execution_allowed_profile_count"] == 0
     assert payload["camera_stream_execution_permit_ttl_seconds"] == 20
@@ -306,4 +313,4 @@ def test_security_policy_advertises_closed_stream_execution_gate(monkeypatch):
     assert payload["camera_stream_execution_permits_single_use"] is True
     assert payload["camera_stream_execution_permits_memory_only"] is True
     assert payload["camera_stream_execution_restart_invalidates_permits"] is True
-    assert payload["camera_stream_execution_playback_surface_exposed"] is False
+    assert payload["camera_stream_execution_playback_surface_exposed"] is True
