@@ -34,6 +34,7 @@ from .onvif_media_metadata import discover_onvif_media_metadata
 from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
 from .camera_stream_readiness import camera_stream_readiness as run_camera_stream_readiness, current_gstreamer_backend_status
 from .camera_stream_engine import current_stream_engine_status
+from .camera_stream_authorization import current_stream_execution_policy
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -280,6 +281,15 @@ def create_mcp_server(
     )
     async def camera_stream_engine() -> dict[str, Any]:
         return current_stream_engine_status().model_dump(mode="json")
+
+    @server.tool(
+        description=(
+            "Report the camera stream execution authorization policy. "
+            "Informational only; does not issue permits or start playback."
+        )
+    )
+    async def camera_stream_execution_policy() -> dict[str, Any]:
+        return current_stream_execution_policy().model_dump(mode="json")
 
     @server.tool(
         description=(
