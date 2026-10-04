@@ -7,6 +7,7 @@ import pytest
 from iot_discovery import camera_stream_engine as module
 from iot_discovery.camera_stream_engine import (
     CameraStreamSessionSpec,
+    GStreamerCameraSession,
     StreamProfileUnsupported,
     _configure_appsink,
     _configure_queue,
@@ -231,3 +232,111 @@ def test_real_camera_start_is_not_exposed_in_status_contract():
     assert "camera_playback_surface_exposed" in fields
     assert "camera_playback_performed" in fields
     assert "stream_fetch_performed" in fields
+
+
+def _guard_session():
+    session = object.__new__(GStreamerCameraSession)
+    session._lock = __import__("threading").Lock()
+    session._basic_auth_requests_blocked = 0
+    session._pause_requests_blocked = 0
+    session._stopping = False
+    session._GstRtsp = SimpleNamespace(
+        RTSPHeaderField=SimpleNamespace(
+            AUTHORIZATION="authorization"
+        ),
+        RTSPAuthMethod=SimpleNamespace(
+            BASIC="basic",
+            DIGEST="digest",
+        ),
+        RTSPResult=SimpleNamespace(
+            OK="ok",
+        ),
+        RTSPMethod=SimpleNamespace(
+            PAUSE="pause",
+            PLAY="play",
+        ),
+    )
+    return session
+
+
+def test_before_send_blocks_basic_authorization():
+    session = _guard_session()
+
+    message = SimpleNamespace(
+        parse_auth_credentials=lambda _field: [
+            SimpleNamespace(scheme="basic")
+        ],
+        parse_request=lambda: (
+            "ok",
+            "play",
+            "rtsp://example/live",
+            "1.0",
+        ),
+    )
+
+    allowed = session._on_before_send(None, message)
+
+    assert allowed is False
+    assert session._basic_auth_requests_blocked == 1
+    assert session._pause_requests_blocked == 0
+
+
+def test_before_send_allows_digest_authorization():
+    session = _guard_session()
+
+    message = SimpleNamespace(
+        parse_auth_credentials=lambda _field: [
+            SimpleNamespace(scheme="digest")
+        ],
+        parse_request=lambda: (
+            "ok",
+            "play",
+            "rtsp://example/live",
+            "1.0",
+        ),
+    )
+
+    allowed = session._on_before_send(None, message)
+
+    assert allowed is True
+    assert session._basic_auth_requests_blocked == 0
+
+
+def test_before_send_blocks_shutdown_pause():
+    session = _guard_session()
+    session._stopping = True
+
+    message = SimpleNamespace(
+        parse_auth_credentials=lambda _field: [],
+        parse_request=lambda: (
+            "ok",
+            "pause",
+            "rtsp://example/live",
+            "1.0",
+        ),
+    )
+
+    allowed = session._on_before_send(None, message)
+
+    assert allowed is False
+    assert session._pause_requests_blocked == 1
+
+
+def test_before_send_allows_non_pause_during_shutdown():
+    session = _guard_session()
+    session._stopping = True
+
+    message = SimpleNamespace(
+        parse_auth_credentials=lambda _field: [],
+        parse_request=lambda: (
+            "ok",
+            "play",
+            "rtsp://example/live",
+            "1.0",
+        ),
+    )
+
+    allowed = session._on_before_send(None, message)
+
+    assert allowed is True
+    assert session._pause_requests_blocked == 0
