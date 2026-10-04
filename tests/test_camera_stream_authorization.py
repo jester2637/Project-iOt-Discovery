@@ -9,6 +9,7 @@ from iot_discovery.camera_stream_authorization import (
     build_stream_execution_intent,
     current_stream_execution_policy,
     require_stream_execution_policy,
+    require_stream_playback_policy,
 )
 from iot_discovery.models import DeviceRecord
 from iot_discovery.rtsp_sdp_metadata import (
@@ -80,12 +81,17 @@ def test_policy_is_disabled_by_default(monkeypatch):
         "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_DEVICES",
         "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_PROFILES",
         "IOT_DISCOVERY_CAMERA_STREAM_PERMIT_TTL",
+        "IOT_DISCOVERY_CAMERA_STREAM_PLAYBACK_ENABLED",
+        "IOT_DISCOVERY_CAMERA_STREAM_BOUNDED_SECONDS",
+        "IOT_DISCOVERY_CAMERA_STREAM_TARGET_BUFFERS",
+        "IOT_DISCOVERY_CAMERA_STREAM_LATENCY_MS",
     ):
         monkeypatch.delenv(name, raising=False)
 
     policy = current_stream_execution_policy()
 
     assert policy.enabled is False
+    assert policy.playback_enabled is False
     assert policy.allowed_devices == set()
     assert policy.allowed_profiles == set()
     assert policy.permit_ttl_seconds == 20
@@ -95,7 +101,10 @@ def test_policy_is_disabled_by_default(monkeypatch):
     assert policy.single_use_permits is True
     assert policy.memory_only_permits is True
     assert policy.restart_invalidates_permits is True
-    assert policy.playback_surface_exposed is False
+    assert policy.playback_surface_exposed is True
+    assert policy.bounded_execution_seconds == 3
+    assert policy.target_media_buffers == 3
+    assert policy.latency_ms == 150
 
 
 def test_policy_requires_explicit_device_and_profile(monkeypatch):
@@ -119,6 +128,54 @@ def test_policy_requires_explicit_device_and_profile(monkeypatch):
             "camera-1",
             "secondary",
         )
+
+
+def test_playback_requires_independent_gate(monkeypatch):
+    _enable_policy(monkeypatch)
+
+    with pytest.raises(
+        PermissionError,
+        match="playback is disabled",
+    ):
+        require_stream_playback_policy(
+            "camera-1",
+            "main",
+        )
+
+    monkeypatch.setenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_PLAYBACK_ENABLED",
+        "1",
+    )
+
+    policy = require_stream_playback_policy(
+        "camera-1",
+        "main",
+    )
+
+    assert policy.enabled is True
+    assert policy.playback_enabled is True
+
+
+def test_bounded_playback_settings_are_server_capped(monkeypatch):
+    _enable_policy(monkeypatch)
+    monkeypatch.setenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_BOUNDED_SECONDS",
+        "999",
+    )
+    monkeypatch.setenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_TARGET_BUFFERS",
+        "999",
+    )
+    monkeypatch.setenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_LATENCY_MS",
+        "99999",
+    )
+
+    policy = current_stream_execution_policy()
+
+    assert policy.bounded_execution_seconds == 10
+    assert policy.target_media_buffers == 30
+    assert policy.latency_ms == 1000
 
 
 def test_intent_is_stable_and_bound_to_registry_profile_and_codec():

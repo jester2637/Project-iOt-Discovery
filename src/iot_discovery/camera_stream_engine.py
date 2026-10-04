@@ -74,8 +74,6 @@ class CameraStreamSessionSpec:
     stream_uri: str
     stream_path: str
     stream_port: int
-    username: str
-    password: str
     digest_auth_verified: bool
     latency_ms: int = 150
 
@@ -86,7 +84,7 @@ class CameraStreamSessionSpec:
             f"codec={self.codec!r}, "
             f"stream_path={self.stream_path!r}, "
             f"stream_port={self.stream_port!r}, "
-            "username=<redacted>, password=<redacted>, "
+            "credentials=<external>, "
             f"digest_auth_verified={self.digest_auth_verified!r}, "
             f"latency_ms={self.latency_ms!r})"
         )
@@ -327,7 +325,13 @@ def _configure_appsink(sink: Any, *, emit_signals: bool) -> None:
 
 
 class GStreamerCameraSession:
-    def __init__(self, spec: CameraStreamSessionSpec) -> None:
+    def __init__(
+        self,
+        spec: CameraStreamSessionSpec,
+        *,
+        username: str,
+        password: str,
+    ) -> None:
         codec = spec.codec.upper()
         if codec not in _VIDEO_CHAINS:
             raise StreamProfileUnsupported(
@@ -354,8 +358,13 @@ class GStreamerCameraSession:
         self._pipeline = None
         self._source = None
         self._sink = None
-        self._username: str | None = spec.username
-        self._password: str | None = spec.password
+        if not username or not password:
+            raise StreamProfileUnsupported(
+                "Camera stream session requires in-memory credentials."
+            )
+
+        self._username: str | None = username
+        self._password: str | None = password
         self._build()
 
     def __repr__(self) -> str:

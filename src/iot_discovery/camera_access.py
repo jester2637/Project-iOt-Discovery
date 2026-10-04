@@ -57,9 +57,10 @@ class CameraAccessInventory(BaseModel):
     stream_backend_readiness_implemented: bool = False
     stream_engine_implemented: bool = False
     stream_execution_gate_implemented: bool = False
+    bounded_stream_execution_implemented: bool = False
     camera_playback_surface_exposed: bool = False
     credentials_used: bool = False
-    stream_fetch_implemented: bool = False
+    stream_fetch_implemented: bool = True
     control_supported: bool = False
     device_mutation_performed: bool = False
 
@@ -224,5 +225,6 @@ def build_camera_access_inventory(
         stream_backend_readiness_implemented=True,
         stream_engine_implemented=True,
         stream_execution_gate_implemented=True,
-        camera_playback_surface_exposed=False,
+        bounded_stream_execution_implemented=True,
+        camera_playback_surface_exposed=True,
     )

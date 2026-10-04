@@ -47,7 +47,11 @@ from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
 from .camera_protocol_verification import verify_camera_protocols as run_camera_protocol_verification
-from .camera_credentials import current_camera_credential_status
+from .camera_credentials import (
+    CameraCredentialsNotConfigured,
+    camera_credentials,
+    current_camera_credential_status,
+)
 from .onvif_media_metadata import discover_onvif_media_metadata
 from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
 from .camera_stream_readiness import camera_stream_readiness, current_gstreamer_backend_status
@@ -58,6 +62,11 @@ from .camera_stream_authorization import (
     build_stream_execution_intent,
     current_stream_execution_policy,
     require_stream_execution_policy,
+    require_stream_playback_policy,
+)
+from .camera_stream_execution import (
+    build_camera_stream_session_spec,
+    execute_bounded_camera_stream,
 )
 from .control_review import build_control_review_queue
 from .control_review_decisions import (
@@ -138,6 +147,7 @@ control_grants = ControlGrantStore()
 operator_sessions = OperatorSessionManager()
 operator_confirmations = OperatorControlConfirmationStore()
 camera_stream_permits = CameraStreamPermitStore()
+camera_stream_execution_lock = asyncio.Lock()
 scan_lock = asyncio.Lock()
 kasa_read_lock = asyncio.Lock()
 upnp_read_lock = asyncio.Lock()
@@ -226,6 +236,12 @@ class DynamicPhysicalControlTransitionRequest(BaseModel):
 class CameraStreamPrepareRequest(BaseModel):
     profile_token: str = Field(min_length=1, max_length=256)
     acknowledge_stream_execution_intent: bool = False
+    timeout: float = Field(default=3.0, ge=0.5, le=10.0)
+
+
+class CameraStreamExecuteRequest(BaseModel):
+    profile_token: str = Field(min_length=1, max_length=256)
+    acknowledge_live_camera_playback: bool = False
     timeout: float = Field(default=3.0, ge=0.5, le=10.0)
 
 
@@ -924,7 +940,11 @@ async def camera_stream_execution_policy() -> dict[str, object]:
         **policy.model_dump(mode="json"),
         "active_permits": camera_stream_permits.active_count(),
         "permit_tokens_exposed_in_status": False,
-        "execution_surface_exposed": False,
+        "execution_surface_exposed": True,
+        "playback_enabled": policy.playback_enabled,
+        "bounded_execution_seconds": policy.bounded_execution_seconds,
+        "target_media_buffers": policy.target_media_buffers,
+        "latency_ms": policy.latency_ms,
         "playback_performed": False,
         "stream_fetch_performed": False,
     }
@@ -1040,9 +1060,192 @@ async def operator_prepare_camera_stream_execution(
         "permit_header": CAMERA_STREAM_PERMIT_HEADER,
         "operator_session_bound": True,
         "csrf_required": True,
-        "execution_surface_exposed": False,
+        "execution_surface_exposed": True,
+        "playback_enabled": current_stream_execution_policy().playback_enabled,
         "playback_performed": False,
         "stream_fetch_performed": False,
+        "device_mutation_performed": False,
+    }
+
+
+@app.post("/operator/cameras/{device_id}/stream-execution/execute")
+async def operator_execute_camera_stream(
+    device_id: str,
+    request_body: CameraStreamExecuteRequest,
+    request: Request,
+    response: Response,
+    csrf_token: str | None = Header(
+        default=None,
+        alias=OPERATOR_CSRF_HEADER,
+    ),
+    permit: str | None = Header(
+        default=None,
+        alias=CAMERA_STREAM_PERMIT_HEADER,
+    ),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+
+    if not request_body.acknowledge_live_camera_playback:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Explicit acknowledgment of live camera playback is required."
+            ),
+        )
+
+    operator_cookie = _require_operator_session(
+        request,
+        csrf_token,
+    )
+
+    try:
+        policy = require_stream_playback_policy(
+            device_id,
+            request_body.profile_token,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=str(exc),
+        ) from exc
+
+    if not permit:
+        raise HTTPException(
+            status_code=403,
+            detail="A prepared single-use camera stream permit is required.",
+        )
+
+    if camera_stream_execution_lock.locked():
+        raise HTTPException(
+            status_code=409,
+            detail="Another bounded camera stream execution is active.",
+        )
+
+    engine = current_stream_engine_status()
+    if not engine.backend_ready:
+        raise HTTPException(
+            status_code=503,
+            detail="Camera stream engine backend is not ready.",
+        )
+
+    async with camera_stream_execution_lock:
+        target = next(
+            (
+                item
+                for item in await registry.list_devices()
+                if item.id == device_id
+            ),
+            None,
+        )
+        if target is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Device not found",
+            )
+
+        metadata = await discover_rtsp_sdp_metadata(
+            target,
+            timeout=request_body.timeout,
+        )
+        if metadata.status != "available":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Current RTSP metadata is not available for bounded "
+                    f"execution: {metadata.status}"
+                ),
+            )
+
+        profile = next(
+            (
+                item
+                for item in metadata.profiles
+                if item.profile_token == request_body.profile_token
+                and item.status == "available"
+            ),
+            None,
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Requested RTSP profile is not currently available.",
+            )
+
+        try:
+            intent = build_stream_execution_intent(
+                target,
+                profile,
+            )
+            credentials = camera_credentials(target)
+            spec = build_camera_stream_session_spec(
+                target,
+                profile,
+                intent,
+                latency_ms=policy.latency_ms,
+            )
+        except CameraCredentialsNotConfigured as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Camera credentials are not configured.",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+            ) from exc
+
+        operator_cookie = _require_operator_session(
+            request,
+            csrf_token,
+        )
+        try:
+            policy = require_stream_playback_policy(
+                device_id,
+                request_body.profile_token,
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail=str(exc),
+            ) from exc
+
+        try:
+            consumed = camera_stream_permits.consume(
+                permit,
+                intent,
+                operator_cookie=operator_cookie,
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail=str(exc),
+            ) from exc
+
+        try:
+            result = await asyncio.to_thread(
+                execute_bounded_camera_stream,
+                spec,
+                device_id=device_id,
+                credentials=credentials,
+                target_media_buffers=policy.target_media_buffers,
+                max_seconds=float(policy.bounded_execution_seconds),
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Bounded camera stream execution failed.",
+            ) from exc
+        finally:
+            credentials = None
+
+    return {
+        **result.model_dump(mode="json"),
+        "authorization_consumed": consumed.single_use_consumed,
+        "operator_session_bound": True,
+        "csrf_required": True,
+        "permit_single_use": True,
+        "raw_media_exposed": False,
+        "credentials_exposed": False,
         "device_mutation_performed": False,
     }
 
@@ -1191,6 +1394,7 @@ async def security_policy() -> dict[str, object]:
         "operator_control_confirmation_required": True,
         "operator_control_confirmation_ttl_seconds": operator_confirmation_ttl_seconds(),
         "camera_stream_execution_enabled": stream_policy.enabled,
+        "camera_stream_playback_enabled": stream_policy.playback_enabled,
         "camera_stream_execution_allowed_device_count": len(stream_policy.allowed_devices),
         "camera_stream_execution_allowed_profile_count": len(stream_policy.allowed_profiles),
         "camera_stream_execution_permit_ttl_seconds": stream_policy.permit_ttl_seconds,
@@ -1201,6 +1405,9 @@ async def security_policy() -> dict[str, object]:
         "camera_stream_execution_permits_memory_only": stream_policy.memory_only_permits,
         "camera_stream_execution_restart_invalidates_permits": stream_policy.restart_invalidates_permits,
         "camera_stream_execution_playback_surface_exposed": stream_policy.playback_surface_exposed,
+        "camera_stream_execution_bounded_seconds": stream_policy.bounded_execution_seconds,
+        "camera_stream_execution_target_media_buffers": stream_policy.target_media_buffers,
+        "camera_stream_execution_latency_ms": stream_policy.latency_ms,
     }
 
 
