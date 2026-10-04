@@ -74,8 +74,6 @@ class CameraStreamSessionSpec:
     stream_uri: str
     stream_path: str
     stream_port: int
-    username: str
-    password: str
     digest_auth_verified: bool
     latency_ms: int = 150
 
