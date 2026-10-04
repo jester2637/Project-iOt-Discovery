@@ -37,8 +37,6 @@ def _spec(**overrides):
         "stream_uri": "rtsp://192.168.1.10:554/live/main",
         "stream_path": "/live/main",
         "stream_port": 554,
-        "username": "synthetic-user",
-        "password": "synthetic-secret",
         "digest_auth_verified": True,
         "latency_ms": 150,
     }
@@ -51,8 +49,7 @@ def test_session_spec_repr_redacts_credentials():
 
     assert "synthetic-user" not in representation
     assert "synthetic-secret" not in representation
-    assert "username=<redacted>" in representation
-    assert "password=<redacted>" in representation
+    assert "credentials=<external>" in representation
 
 
 def test_session_spec_accepts_sanitized_rtsp_profile():
@@ -110,13 +107,13 @@ def test_rtspsrc_configuration_uses_properties_not_cli():
         source,
         fake_rtsp,
         spec,
-        username=spec.username,
-        password=spec.password,
+        username="synthetic-user",
+        password="synthetic-secret",
     )
 
     assert source.values["location"] == spec.stream_uri
-    assert source.values["user-id"] == spec.username
-    assert source.values["user-pw"] == spec.password
+    assert source.values["user-id"] == "synthetic-user"
+    assert source.values["user-pw"] == "synthetic-secret"
     assert source.values["protocols"] == 4
     assert source.values["latency"] == 150
     assert source.values["drop-on-latency"] is True
@@ -362,5 +359,7 @@ def test_session_requires_digest_verified_profile(monkeypatch):
         match="Digest-verified",
     ):
         GStreamerCameraSession(
-            _spec(digest_auth_verified=False)
+            _spec(digest_auth_verified=False),
+            username="synthetic-user",
+            password="synthetic-secret",
         )
