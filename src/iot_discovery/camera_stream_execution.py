@@ -61,7 +61,6 @@ def build_camera_stream_session_spec(
     device: DeviceRecord,
     profile: RTSPProfileDescription,
     intent: CameraStreamExecutionIntent,
-    credentials: CameraCredentialMaterial,
     *,
     latency_ms: int,
 ) -> CameraStreamSessionSpec:
@@ -85,11 +84,6 @@ def build_camera_stream_session_spec(
         raise ValueError(
             "Camera execution requires a Digest-authenticated RTSP profile."
         )
-    if credentials.device_id != device.id:
-        raise ValueError(
-            "Camera credential material is bound to a different device."
-        )
-
     host = _single_execution_host(device)
     uri = (
         f"rtsp://{_rtsp_authority(host, intent.stream_port)}"
@@ -102,8 +96,6 @@ def build_camera_stream_session_spec(
         stream_uri=uri,
         stream_path=intent.stream_path,
         stream_port=intent.stream_port,
-        username=credentials.username,
-        password=credentials.password,
         digest_auth_verified=True,
         latency_ms=latency_ms,
     )
@@ -113,12 +105,12 @@ def execute_bounded_camera_stream(
     spec: CameraStreamSessionSpec,
     *,
     device_id: str,
+    credentials: CameraCredentialMaterial,
     target_media_buffers: int,
     max_seconds: float,
-    session_factory: Callable[
-        [CameraStreamSessionSpec],
-        GStreamerCameraSession,
-    ] = GStreamerCameraSession,
+    session_factory: Callable[..., GStreamerCameraSession] = (
+        GStreamerCameraSession
+    ),
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> BoundedCameraStreamExecutionResult:
@@ -131,7 +123,16 @@ def execute_bounded_camera_stream(
             "max_seconds must be between 0.5 and 10.0"
         )
 
-    session = session_factory(spec)
+    if credentials.device_id != device_id:
+        raise ValueError(
+            "Camera credential material is bound to a different device."
+        )
+
+    session = session_factory(
+        spec,
+        username=credentials.username,
+        password=credentials.password,
+    )
     started_at = clock()
     playback_performed = False
     final_snapshot = None
