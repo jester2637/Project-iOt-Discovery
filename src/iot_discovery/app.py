@@ -53,6 +53,7 @@ from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
 from .camera_stream_readiness import camera_stream_readiness, current_gstreamer_backend_status
 from .camera_stream_engine import current_stream_engine_status
 from .camera_stream_authorization import (
+    CAMERA_STREAM_PERMIT_HEADER,
     CameraStreamPermitStore,
     build_stream_execution_intent,
     current_stream_execution_policy,
@@ -1036,6 +1037,7 @@ async def operator_prepare_camera_stream_execution(
     return {
         **issued.model_dump(mode="json"),
         "prepared": True,
+        "permit_header": CAMERA_STREAM_PERMIT_HEADER,
         "operator_session_bound": True,
         "csrf_required": True,
         "execution_surface_exposed": False,
