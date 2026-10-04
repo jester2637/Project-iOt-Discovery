@@ -358,7 +358,7 @@ def test_prepare_execute_and_replay_are_bounded_and_single_use(monkeypatch):
     assert payload["stream_fetch_performed"] is True
     assert payload["bounded_execution"] is True
     assert payload["session_closed"] is True
-    assert payload["credentials_cleared"] is True
+    assert payload["session_credentials_cleared"] is True
     assert payload["raw_media_exposed"] is False
     assert payload["credentials_exposed"] is False
     assert payload["device_mutation_performed"] is False
