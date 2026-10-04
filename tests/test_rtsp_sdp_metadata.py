@@ -12,6 +12,7 @@ from iot_discovery import rtsp_sdp_metadata as module
 from iot_discovery.rtsp_sdp_metadata import (
     _bound_rtsp_uri,
     _describe_profile,
+    _digest_authorization,
     _parse_sdp,
     _UnsupportedSecureStream,
     _UnsafeRTSPEndpoint,
@@ -397,3 +398,39 @@ def test_aggregate_handoff_from_onvif_metadata_is_read_only(monkeypatch):
     assert result.device_mutation_performed is False
     assert len(result.profiles) == 1
     assert result.profiles[0].tracks[0].codec == "H264"
+
+
+def test_digest_md5_known_response_vector(monkeypatch):
+    credentials = CameraCredentialMaterial(
+        device_id="camera",
+        credential_key="camera_test",
+        username="Mufasa",
+        password="Circle Of Life",
+    )
+
+    monkeypatch.setattr(
+        module.secrets,
+        "token_hex",
+        lambda _size: "0a4f113b",
+    )
+
+    header = _digest_authorization(
+        credentials,
+        method="GET",
+        request_uri="/dir/index.html",
+        challenge={
+            "realm": "testrealm@host.com",
+            "nonce": "dcd98b7102dd2f0e8b11d0f600bfb0c093",
+            "algorithm": "MD5",
+            "qop": "auth",
+        },
+    )
+
+    assert 'username="Mufasa"' in header
+    assert 'realm="testrealm@host.com"' in header
+    assert 'uri="/dir/index.html"' in header
+    assert 'response="6629fae49393a05397450978507c4ef1"' in header
+    assert 'cnonce="0a4f113b"' in header
+    assert "nc=00000001" in header
+    assert "qop=auth" in header
+    assert "Circle Of Life" not in header
