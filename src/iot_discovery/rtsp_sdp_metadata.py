@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import re
 import secrets
 from typing import Literal
@@ -347,7 +348,7 @@ def _bound_rtsp_uri(
         raise _UnsafeRTSPEndpoint("RTSP metadata target has no host.")
 
     try:
-        normalized_host = str(__import__("ipaddress").ip_address(hostname))
+        normalized_host = str(ipaddress.ip_address(hostname))
     except ValueError as exc:
         raise _UnsafeRTSPEndpoint(
             "RTSP metadata target must use a registry-bound IP literal."
@@ -478,7 +479,7 @@ def _sanitize_control_reference(
         if not hostname:
             return None, query_names, False
         try:
-            normalized_host = str(__import__("ipaddress").ip_address(hostname))
+            normalized_host = str(ipaddress.ip_address(hostname))
         except ValueError:
             return None, query_names, False
         if normalized_host not in registry_ips:
@@ -519,9 +520,10 @@ def _parse_sdp(
     session_control: str | None = None
     session_query_names: list[str] = []
     tracks: list[SDPTrack] = []
+    track_rtpmap: list[dict[int, tuple[str, int | None, int | None]]] = []
+    track_fmtp: list[dict[int, list[str]]] = []
     current: SDPTrack | None = None
-    rtpmap: dict[int, tuple[str, int | None, int | None]] = {}
-    fmtp_names: dict[int, list[str]] = {}
+    current_index: int | None = None
 
     for line in lines:
         if line.startswith("s=") and session_name is None:
@@ -549,6 +551,9 @@ def _parse_sdp(
                 payload_types=payload_types,
             )
             tracks.append(current)
+            track_rtpmap.append({})
+            track_fmtp.append({})
+            current_index = len(tracks) - 1
             continue
 
         if line.startswith("a=control:"):
@@ -589,7 +594,12 @@ def _parse_sdp(
                     channels = int(parts[2])
                 except ValueError:
                     channels = None
-            rtpmap[pt] = (codec or "", clock, channels)
+            if current_index is not None:
+                track_rtpmap[current_index][pt] = (
+                    codec or "",
+                    clock,
+                    channels,
+                )
             continue
 
         if line.startswith("a=fmtp:"):
@@ -601,23 +611,29 @@ def _parse_sdp(
                 pt = int(pt_raw)
             except ValueError:
                 continue
-            fmtp_names[pt] = _parse_fmtp_parameter_names(params)
+            if current_index is not None:
+                track_fmtp[current_index][pt] = (
+                    _parse_fmtp_parameter_names(params)
+                )
 
-    for track in tracks:
+    for index, track in enumerate(tracks):
+        mapping = track_rtpmap[index]
         selected = next(
             (
                 payload
                 for payload in track.payload_types
-                if payload in rtpmap
+                if payload in mapping
             ),
             None,
         )
         if selected is not None:
-            codec, clock, channels = rtpmap[selected]
+            codec, clock, channels = mapping[selected]
             track.codec = codec or None
             track.clock_rate = clock
             track.channels = channels
-            track.fmtp_parameter_names = fmtp_names.get(selected, [])
+            track.fmtp_parameter_names = (
+                track_fmtp[index].get(selected, [])
+            )
 
     return (
         session_name,
