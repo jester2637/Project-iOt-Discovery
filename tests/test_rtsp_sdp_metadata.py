@@ -3,12 +3,21 @@ from __future__ import annotations
 import asyncio
 
 from iot_discovery.camera_credentials import CameraCredentialMaterial
+from iot_discovery.models import DeviceRecord
+from iot_discovery.onvif_media_metadata import (
+    ONVIFMediaMetadata,
+    ONVIFMediaProfile,
+)
+from iot_discovery import rtsp_sdp_metadata as module
 from iot_discovery.rtsp_sdp_metadata import (
     _bound_rtsp_uri,
     _describe_profile,
     _parse_sdp,
     _UnsupportedSecureStream,
     _UnsafeRTSPEndpoint,
+    RTSPProfileDescription,
+    SDPTrack,
+    discover_rtsp_sdp_metadata,
 )
 
 
@@ -288,3 +297,103 @@ def test_absolute_off_device_sdp_control_target_is_not_exposed():
 
     rendered = repr(tracks[0].model_dump(mode="json"))
     assert "secret" not in rendered
+
+
+def test_aggregate_handoff_from_onvif_metadata_is_read_only(monkeypatch):
+    device = DeviceRecord(
+        id="camera-aggregate",
+        names={"Aggregate Camera"},
+        ip_addresses={"192.168.1.10"},
+        device_type="network_camera",
+        category="security",
+        category_confidence=0.99,
+        capabilities={"camera.video", "camera.onvif"},
+    )
+
+    async def fake_onvif(_device, *, timeout):
+        assert _device.id == device.id
+        assert timeout == 2.0
+        return ONVIFMediaMetadata(
+            device_id=device.id,
+            name=device.display_name,
+            status="available",
+            credentials_used=True,
+            profiles=[
+                ONVIFMediaProfile(
+                    token="main",
+                    name="Main",
+                    stream_uri="rtsp://192.168.1.10:554/live/main",
+                    stream_scheme="rtsp",
+                    stream_port=554,
+                    stream_path="/live/main",
+                    stream_target_bound=True,
+                )
+            ],
+        )
+
+    async def fake_describe(**kwargs):
+        assert kwargs["profile_token"] == "main"
+        assert kwargs["stream_uri"] == "rtsp://192.168.1.10:554/live/main"
+        assert kwargs["registry_ips"] == {"192.168.1.10"}
+        return RTSPProfileDescription(
+            profile_token="main",
+            profile_name="Main",
+            status="available",
+            stream_path="/live/main",
+            stream_port=554,
+            session_name="Camera",
+            tracks=[
+                SDPTrack(
+                    media="video",
+                    codec="H264",
+                    clock_rate=90000,
+                    control_path="trackID=1",
+                )
+            ],
+            rtsp_credentials_used=True,
+            digest_auth_used=True,
+            username_transmitted_in_digest=True,
+        )
+
+    monkeypatch.setattr(
+        module,
+        "discover_onvif_media_metadata",
+        fake_onvif,
+    )
+    monkeypatch.setattr(
+        module,
+        "_describe_profile",
+        fake_describe,
+    )
+    monkeypatch.setattr(
+        module,
+        "camera_credentials",
+        lambda _device: CameraCredentialMaterial(
+            device_id=_device.id,
+            credential_key="camera_test",
+            username="user",
+            password="password",
+        ),
+    )
+
+    result = run(
+        discover_rtsp_sdp_metadata(
+            device,
+            timeout=2.0,
+        )
+    )
+
+    assert result.status == "available"
+    assert result.onvif_credentials_used is True
+    assert result.rtsp_credentials_used is True
+    assert result.raw_credential_values_exposed is False
+    assert result.raw_authorization_header_exposed is False
+    assert result.raw_sdp_exposed is False
+    assert result.rtsp_setup_performed is False
+    assert result.rtsp_play_performed is False
+    assert result.media_packets_received is False
+    assert result.stream_fetch_performed is False
+    assert result.control_supported is False
+    assert result.device_mutation_performed is False
+    assert len(result.profiles) == 1
+    assert result.profiles[0].tracks[0].codec == "H264"
