@@ -354,3 +354,13 @@ def test_start_contract_rejects_cleared_one_shot_session():
         match="one-shot",
     ):
         session.start()
+
+
+def test_session_requires_digest_verified_profile(monkeypatch):
+    with pytest.raises(
+        StreamProfileUnsupported,
+        match="Digest-verified",
+    ):
+        GStreamerCameraSession(
+            _spec(digest_auth_verified=False)
+        )
