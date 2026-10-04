@@ -55,6 +55,8 @@ class CameraAccessInventory(BaseModel):
     media_metadata_discovery_implemented: bool = False
     sdp_metadata_discovery_implemented: bool = False
     stream_backend_readiness_implemented: bool = False
+    stream_engine_implemented: bool = False
+    camera_playback_surface_exposed: bool = False
     credentials_used: bool = False
     stream_fetch_implemented: bool = False
     control_supported: bool = False
@@ -219,4 +221,6 @@ def build_camera_access_inventory(
         media_metadata_discovery_implemented=True,
         sdp_metadata_discovery_implemented=True,
         stream_backend_readiness_implemented=True,
+        stream_engine_implemented=True,
+        camera_playback_surface_exposed=False,
     )
