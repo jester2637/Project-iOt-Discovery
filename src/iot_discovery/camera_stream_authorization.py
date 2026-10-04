@@ -19,6 +19,9 @@ from .models import DeviceRecord
 from .rtsp_sdp_metadata import RTSPProfileDescription
 
 
+CAMERA_STREAM_PERMIT_HEADER = "X-IOT-Camera-Stream-Permit"
+
+
 _SUPPORTED_VIDEO_CODECS = {
     "H264": "H264",
     "H265": "H265",
@@ -166,6 +169,11 @@ def _registry_ip_fingerprint(device: DeviceRecord) -> str:
         except ValueError:
             continue
     normalized.sort()
+    if not normalized:
+        raise ValueError(
+            "Camera stream execution requires at least one registry-bound "
+            "local IP address."
+        )
     payload = json.dumps(
         normalized,
         sort_keys=True,
@@ -216,6 +224,11 @@ def build_stream_execution_intent(
         raise ValueError(
             "Camera stream execution intent requires a sanitized stream path "
             "and port."
+        )
+    if not profile.digest_auth_used:
+        raise ValueError(
+            "Camera stream execution intent requires a Digest-authenticated "
+            "RTSP profile."
         )
 
     video_codecs = {
