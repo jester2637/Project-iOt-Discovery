@@ -53,6 +53,7 @@ class CameraAccessInventory(BaseModel):
     protocol_verification_implemented: bool = False
     credential_broker_implemented: bool = False
     media_metadata_discovery_implemented: bool = False
+    sdp_metadata_discovery_implemented: bool = False
     credentials_used: bool = False
     stream_fetch_implemented: bool = False
     control_supported: bool = False
@@ -215,4 +216,5 @@ def build_camera_access_inventory(
         protocol_verification_implemented=True,
         credential_broker_implemented=True,
         media_metadata_discovery_implemented=True,
+        sdp_metadata_discovery_implemented=True,
     )
