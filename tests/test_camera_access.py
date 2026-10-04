@@ -193,6 +193,7 @@ def test_rest_camera_access_capabilities_is_read_only(monkeypatch):
     assert payload["sdp_metadata_discovery_implemented"] is True
     assert payload["stream_backend_readiness_implemented"] is True
     assert payload["stream_engine_implemented"] is True
+    assert payload["stream_execution_gate_implemented"] is True
     assert payload["camera_playback_surface_exposed"] is False
     assert payload["credentials_used"] is False
     assert payload["stream_fetch_implemented"] is False
