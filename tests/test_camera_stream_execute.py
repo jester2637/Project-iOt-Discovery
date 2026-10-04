@@ -154,12 +154,14 @@ def install_synthetic_dependencies(monkeypatch, executions):
         spec,
         *,
         device_id,
+        credentials,
         target_media_buffers,
         max_seconds,
     ):
         executions.append({
             "spec": spec,
             "device_id": device_id,
+            "credential_device_id": credentials.device_id,
             "target_media_buffers": target_media_buffers,
             "max_seconds": max_seconds,
         })
@@ -372,6 +374,7 @@ def test_prepare_execute_and_replay_are_bounded_and_single_use(monkeypatch):
     execution = executions[0]
 
     assert execution["device_id"] == "camera-1"
+    assert execution["credential_device_id"] == "camera-1"
     assert execution["target_media_buffers"] == 2
     assert execution["max_seconds"] == 2.0
     assert execution["spec"].latency_ms == 175
