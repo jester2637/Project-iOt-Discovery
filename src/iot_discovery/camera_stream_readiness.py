@@ -27,6 +27,10 @@ class GStreamerBackendStatus(BaseModel):
     python_gi_present: bool = False
     python_gst_importable: bool = False
     rtspsrc_available: bool = False
+    user_id_property_available: bool = False
+    user_pw_property_available: bool = False
+    protocols_property_available: bool = False
+    latency_property_available: bool = False
     safe_in_memory_credentials_supported: bool = False
     cli_backend_detected: bool = False
     cli_credentials_allowed: bool = False
@@ -129,9 +133,16 @@ def _gst_element_available(
     return result.returncode == 0
 
 
-def _python_gst_importable() -> tuple[bool, bool]:
+def _python_gst_capabilities() -> tuple[
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+]:
     if importlib.util.find_spec("gi") is None:
-        return False, False
+        return False, False, False, False, False, False
 
     try:
         import gi
@@ -140,18 +151,54 @@ def _python_gst_importable() -> tuple[bool, bool]:
         from gi.repository import Gst
 
         Gst.init(None)
-        return True, Gst.ElementFactory.find("rtspsrc") is not None
+        factory = Gst.ElementFactory.find("rtspsrc")
+        if factory is None:
+            return True, False, False, False, False, False
+
+        element = factory.create(None)
+        if element is None:
+            return True, True, False, False, False, False
+
+        properties = {
+            spec.name
+            for spec in element.list_properties()
+        }
+
+        return (
+            True,
+            True,
+            "user-id" in properties,
+            "user-pw" in properties,
+            "protocols" in properties,
+            "latency" in properties,
+        )
     except Exception:
-        return False, False
+        return False, False, False, False, False, False
 
 
 def current_gstreamer_backend_status() -> GStreamerBackendStatus:
     gst_inspect = shutil.which("gst-inspect-1.0")
     gst_launch = shutil.which("gst-launch-1.0")
     python_gi_present = importlib.util.find_spec("gi") is not None
-    python_importable, python_rtspsrc = _python_gst_importable()
+    (
+        python_importable,
+        python_rtspsrc,
+        user_id_property,
+        user_pw_property,
+        protocols_property,
+        latency_property,
+    ) = _python_gst_capabilities()
     cli_rtspsrc = _gst_element_available(gst_inspect, "rtspsrc")
     rtspsrc_available = python_rtspsrc or cli_rtspsrc
+
+    safe_in_memory = all([
+        python_importable,
+        python_rtspsrc,
+        user_id_property,
+        user_pw_property,
+        protocols_property,
+        latency_property,
+    ])
 
     return GStreamerBackendStatus(
         gst_inspect_path=gst_inspect,
@@ -160,9 +207,11 @@ def current_gstreamer_backend_status() -> GStreamerBackendStatus:
         python_gi_present=python_gi_present,
         python_gst_importable=python_importable,
         rtspsrc_available=rtspsrc_available,
-        safe_in_memory_credentials_supported=(
-            python_importable and python_rtspsrc
-        ),
+        user_id_property_available=user_id_property,
+        user_pw_property_available=user_pw_property,
+        protocols_property_available=protocols_property,
+        latency_property_available=latency_property,
+        safe_in_memory_credentials_supported=safe_in_memory,
         cli_backend_detected=bool(gst_launch and cli_rtspsrc),
     )
 
