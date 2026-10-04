@@ -32,6 +32,7 @@ from .camera_protocol_verification import verify_camera_protocols as run_camera_
 from .camera_credentials import current_camera_credential_status
 from .onvif_media_metadata import discover_onvif_media_metadata
 from .rtsp_sdp_metadata import discover_rtsp_sdp_metadata
+from .camera_stream_readiness import camera_stream_readiness as run_camera_stream_readiness, current_gstreamer_backend_status
 from .control_review import build_control_review_queue
 from .control_review_decisions import decorate_control_review_queue
 from .control_profile_proposals import build_reviewed_profile_proposals
@@ -255,6 +256,36 @@ def create_mcp_server(
         for device in await registry.list_devices():
             if device.id == device_id:
                 result = await discover_rtsp_sdp_metadata(
+                    device,
+                    timeout=timeout,
+                )
+                return result.model_dump(mode="json")
+        raise ValueError(f"Unknown device_id: {device_id}")
+
+    @server.tool(
+        description=(
+            "Report the local GStreamer RTSP backend and whether a safe in-memory credential path is available. "
+            "Does not contact cameras and never starts playback."
+        )
+    )
+    async def camera_stream_backend() -> dict[str, Any]:
+        return current_gstreamer_backend_status().model_dump(mode="json")
+
+    @server.tool(
+        description=(
+            "Evaluate whether a camera's v31 RTSP/SDP metadata can be executed by the local GStreamer backend. "
+            "This performs metadata discovery only; no SETUP, PLAY, RTP/RTCP receive, or media fetch is performed."
+        )
+    )
+    async def camera_stream_readiness(
+        device_id: str,
+        timeout: float = 3.0,
+    ) -> dict[str, Any]:
+        if timeout < 0.5 or timeout > 10.0:
+            raise ValueError("timeout must be between 0.5 and 10.0 seconds")
+        for device in await registry.list_devices():
+            if device.id == device_id:
+                result = await run_camera_stream_readiness(
                     device,
                     timeout=timeout,
                 )
