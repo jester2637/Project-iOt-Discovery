@@ -69,7 +69,6 @@ def test_build_session_spec_uses_single_registry_bound_host():
         device,
         profile,
         intent,
-        _credentials(),
         latency_ms=175,
     )
 
@@ -99,7 +98,6 @@ def test_build_session_spec_brackets_ipv6_host():
         device,
         profile,
         intent,
-        _credentials(),
         latency_ms=150,
     )
 
@@ -134,7 +132,9 @@ def test_build_session_spec_rejects_ambiguous_registry_ips():
 
 
 class _ProgressSession:
-    def __init__(self, spec):
+    def __init__(self, spec, *, username, password):
+        assert username == "synthetic-user"
+        assert password == "synthetic-secret"
         self.spec = spec
         self.state = "prepared"
         self.buffers = 0
@@ -192,7 +192,6 @@ def _spec():
         device,
         profile,
         intent,
-        _credentials(),
         latency_ms=150,
     )
 
@@ -201,6 +200,7 @@ def test_bounded_execution_stops_after_target_buffers():
     result = execute_bounded_camera_stream(
         _spec(),
         device_id="camera-1",
+        credentials=_credentials(),
         target_media_buffers=3,
         max_seconds=3.0,
         session_factory=_ProgressSession,
@@ -234,6 +234,7 @@ def test_bounded_execution_times_out_and_still_closes():
     result = execute_bounded_camera_stream(
         _spec(),
         device_id="camera-1",
+        credentials=_credentials(),
         target_media_buffers=3,
         max_seconds=1.0,
         session_factory=_NoMediaSession,
