@@ -406,3 +406,142 @@ def test_only_operator_bounded_execute_surface_is_exposed():
         "/operator/cameras/{device_id}/stream-execution/start",
     ):
         assert forbidden not in paths
+
+
+def test_execution_failure_burns_single_use_permit(monkeypatch):
+    configure_execution(monkeypatch, playback=True)
+    executions = []
+    install_synthetic_dependencies(
+        monkeypatch,
+        executions,
+    )
+
+    failures = []
+
+    def failing_execute(*args, **kwargs):
+        failures.append(True)
+        raise RuntimeError("synthetic execution failure")
+
+    monkeypatch.setattr(
+        app_module,
+        "execute_bounded_camera_stream",
+        failing_execute,
+    )
+
+    with TestClient(
+        app,
+        base_url="https://iot.test",
+    ) as client:
+        client.cookies.set(
+            "iot_operator_session",
+            "operator-cookie",
+        )
+
+        prepared = client.post(
+            "/operator/cameras/camera-1/stream-execution/prepare",
+            headers={"X-IOT-Operator-CSRF": "csrf"},
+            json={
+                "profile_token": "main",
+                "acknowledge_stream_execution_intent": True,
+                "timeout": 2.0,
+            },
+        )
+
+        assert prepared.status_code == 200
+        permit = prepared.json()["permit"]
+
+        failed = client.post(
+            "/operator/cameras/camera-1/stream-execution/execute",
+            headers={
+                "X-IOT-Operator-CSRF": "csrf",
+                "X-IOT-Camera-Stream-Permit": permit,
+            },
+            json={
+                "profile_token": "main",
+                "acknowledge_live_camera_playback": True,
+                "timeout": 2.0,
+            },
+        )
+
+        replay = client.post(
+            "/operator/cameras/camera-1/stream-execution/execute",
+            headers={
+                "X-IOT-Operator-CSRF": "csrf",
+                "X-IOT-Camera-Stream-Permit": permit,
+            },
+            json={
+                "profile_token": "main",
+                "acknowledge_live_camera_playback": True,
+                "timeout": 2.0,
+            },
+        )
+
+    assert failed.status_code == 502
+    assert "Bounded camera stream execution failed" in failed.text
+    assert len(failures) == 1
+
+    assert replay.status_code == 403
+    assert "invalid, expired, or already used" in replay.text
+    assert len(failures) == 1
+
+
+def test_playback_gate_is_revalidated_before_permit_consume(monkeypatch):
+    configure_execution(monkeypatch, playback=True)
+    executions = []
+    install_synthetic_dependencies(
+        monkeypatch,
+        executions,
+    )
+
+    with TestClient(
+        app,
+        base_url="https://iot.test",
+    ) as client:
+        client.cookies.set(
+            "iot_operator_session",
+            "operator-cookie",
+        )
+
+        prepared = client.post(
+            "/operator/cameras/camera-1/stream-execution/prepare",
+            headers={"X-IOT-Operator-CSRF": "csrf"},
+            json={
+                "profile_token": "main",
+                "acknowledge_stream_execution_intent": True,
+                "timeout": 2.0,
+            },
+        )
+
+        assert prepared.status_code == 200
+        permit = prepared.json()["permit"]
+
+        async def metadata_then_close_gate(device, *, timeout):
+            monkeypatch.setenv(
+                "IOT_DISCOVERY_CAMERA_STREAM_PLAYBACK_ENABLED",
+                "0",
+            )
+            return camera_metadata()
+
+        monkeypatch.setattr(
+            app_module,
+            "discover_rtsp_sdp_metadata",
+            metadata_then_close_gate,
+        )
+
+        denied = client.post(
+            "/operator/cameras/camera-1/stream-execution/execute",
+            headers={
+                "X-IOT-Operator-CSRF": "csrf",
+                "X-IOT-Camera-Stream-Permit": permit,
+            },
+            json={
+                "profile_token": "main",
+                "acknowledge_live_camera_playback": True,
+                "timeout": 2.0,
+            },
+        )
+
+        assert denied.status_code == 403
+        assert "playback is disabled" in denied.text
+        assert len(executions) == 0
+        assert app_module.camera_stream_permits.active_count() == 1
