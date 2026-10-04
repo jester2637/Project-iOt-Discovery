@@ -79,6 +79,8 @@ def test_build_session_spec_uses_single_registry_bound_host():
     assert spec.stream_port == 554
     assert spec.latency_ms == 175
     assert spec.digest_auth_verified is True
+    assert not hasattr(spec, "username")
+    assert not hasattr(spec, "password")
 
     rendered = repr(spec)
 
@@ -120,7 +122,6 @@ def test_build_session_spec_rejects_ambiguous_registry_ips():
             device,
             profile,
             intent,
-            _credentials(),
             latency_ms=150,
         )
     except ValueError as exc:
