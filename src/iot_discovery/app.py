@@ -1109,6 +1109,12 @@ async def operator_execute_camera_stream(
             detail=str(exc),
         ) from exc
 
+    if not permit:
+        raise HTTPException(
+            status_code=403,
+            detail="A prepared single-use camera stream permit is required.",
+        )
+
     if camera_stream_execution_lock.locked():
         raise HTTPException(
             status_code=409,
