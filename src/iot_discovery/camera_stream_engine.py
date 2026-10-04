@@ -200,12 +200,7 @@ def run_synthetic_stream_probe(
     source.set_property("num-buffers", buffer_count)
     source.set_property("is-live", False)
 
-    sink.set_property("emit-signals", False)
-    sink.set_property("max-buffers", 1)
-    if sink.find_property("drop") is not None:
-        sink.set_property("drop", True)
-    sink.set_property("sync", False)
-    sink.set_property("wait-on-eos", False)
+    _configure_appsink(sink, emit_signals=False)
 
     pipeline.add(source)
     pipeline.add(sink)
@@ -281,6 +276,54 @@ def _validate_session_spec(spec: CameraStreamSessionSpec) -> None:
         )
 
 
+def _configure_rtspsrc(
+    source: Any,
+    GstRtsp: Any,
+    spec: CameraStreamSessionSpec,
+    *,
+    username: str,
+    password: str,
+) -> None:
+    source.set_property("location", spec.stream_uri)
+    source.set_property("user-id", username)
+    source.set_property("user-pw", password)
+    source.set_property(
+        "protocols",
+        GstRtsp.RTSPLowerTrans.TCP,
+    )
+    source.set_property("latency", spec.latency_ms)
+
+    if source.find_property("drop-on-latency") is not None:
+        source.set_property("drop-on-latency", True)
+    if source.find_property("tcp-timeout") is not None:
+        source.set_property("tcp-timeout", 5_000_000)
+
+    source.set_property(
+        "user-agent",
+        "Project-iOt-Discovery",
+    )
+
+
+def _configure_queue(queue: Any) -> None:
+    queue.set_property("max-size-buffers", 2)
+    queue.set_property("max-size-bytes", 0)
+    queue.set_property("max-size-time", 0)
+
+    if queue.find_property("leaky") is not None:
+        queue.set_property("leaky", 2)
+
+
+def _configure_appsink(sink: Any, *, emit_signals: bool) -> None:
+    sink.set_property("emit-signals", emit_signals)
+    sink.set_property("max-buffers", 1)
+
+    if sink.find_property("drop") is not None:
+        sink.set_property("drop", True)
+
+    sink.set_property("sync", False)
+    sink.set_property("wait-on-eos", False)
+
+
 class GStreamerCameraSession:
     def __init__(self, spec: CameraStreamSessionSpec) -> None:
         codec = spec.codec.upper()
@@ -346,35 +389,18 @@ class GStreamerCameraSession:
         ]
         sink = self._make("appsink", "sink")
 
-        source.set_property("location", self._spec.stream_uri)
-        source.set_property("user-id", self._username)
-        source.set_property("user-pw", self._password)
-        source.set_property(
-            "protocols",
-            self._GstRtsp.RTSPLowerTrans.TCP,
-        )
-        source.set_property("latency", self._spec.latency_ms)
-        if source.find_property("drop-on-latency") is not None:
-            source.set_property("drop-on-latency", True)
-        if source.find_property("tcp-timeout") is not None:
-            source.set_property("tcp-timeout", 5_000_000)
-        source.set_property(
-            "user-agent",
-            "Project-iOt-Discovery",
-        )
+        assert self._username is not None
+        assert self._password is not None
 
-        queue.set_property("max-size-buffers", 2)
-        queue.set_property("max-size-bytes", 0)
-        queue.set_property("max-size-time", 0)
-        if queue.find_property("leaky") is not None:
-            queue.set_property("leaky", 2)
-
-        sink.set_property("emit-signals", True)
-        sink.set_property("max-buffers", 1)
-        if sink.find_property("drop") is not None:
-            sink.set_property("drop", True)
-        sink.set_property("sync", False)
-        sink.set_property("wait-on-eos", False)
+        _configure_rtspsrc(
+            source,
+            self._GstRtsp,
+            self._spec,
+            username=self._username,
+            password=self._password,
+        )
+        _configure_queue(queue)
+        _configure_appsink(sink, emit_signals=True)
 
         for element in [source, queue, *chain, sink]:
             pipeline.add(element)
