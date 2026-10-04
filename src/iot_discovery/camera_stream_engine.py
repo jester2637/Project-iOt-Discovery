@@ -325,7 +325,13 @@ def _configure_appsink(sink: Any, *, emit_signals: bool) -> None:
 
 
 class GStreamerCameraSession:
-    def __init__(self, spec: CameraStreamSessionSpec) -> None:
+    def __init__(
+        self,
+        spec: CameraStreamSessionSpec,
+        *,
+        username: str,
+        password: str,
+    ) -> None:
         codec = spec.codec.upper()
         if codec not in _VIDEO_CHAINS:
             raise StreamProfileUnsupported(
@@ -352,8 +358,13 @@ class GStreamerCameraSession:
         self._pipeline = None
         self._source = None
         self._sink = None
-        self._username: str | None = spec.username
-        self._password: str | None = spec.password
+        if not username or not password:
+            raise StreamProfileUnsupported(
+                "Camera stream session requires in-memory credentials."
+            )
+
+        self._username: str | None = username
+        self._password: str | None = password
         self._build()
 
     def __repr__(self) -> str:
