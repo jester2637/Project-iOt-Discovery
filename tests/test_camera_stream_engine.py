@@ -340,3 +340,17 @@ def test_before_send_allows_non_pause_during_shutdown():
 
     assert allowed is True
     assert session._pause_requests_blocked == 0
+
+
+def test_start_contract_rejects_cleared_one_shot_session():
+    session = object.__new__(GStreamerCameraSession)
+    session._pipeline = object()
+    session._state = "stopped"
+    session._username = None
+    session._password = None
+
+    with pytest.raises(
+        module.StreamEngineUnavailable,
+        match="one-shot",
+    ):
+        session.start()
