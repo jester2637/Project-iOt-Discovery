@@ -318,3 +318,6 @@ def test_security_policy_advertises_closed_stream_execution_gate(monkeypatch):
     assert payload["camera_stream_execution_permits_memory_only"] is True
     assert payload["camera_stream_execution_restart_invalidates_permits"] is True
     assert payload["camera_stream_execution_playback_surface_exposed"] is True
+    assert payload["camera_stream_execution_bounded_seconds"] == 3
+    assert payload["camera_stream_execution_target_media_buffers"] == 3
+    assert payload["camera_stream_execution_latency_ms"] == 150
