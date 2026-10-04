@@ -1181,7 +1181,6 @@ async def operator_execute_camera_stream(
                 target,
                 profile,
                 intent,
-                credentials,
                 latency_ms=policy.latency_ms,
             )
         except CameraCredentialsNotConfigured as exc:
@@ -1212,6 +1211,7 @@ async def operator_execute_camera_stream(
                 execute_bounded_camera_stream,
                 spec,
                 device_id=device_id,
+                credentials=credentials,
                 target_media_buffers=policy.target_media_buffers,
                 max_seconds=float(policy.bounded_execution_seconds),
             )
