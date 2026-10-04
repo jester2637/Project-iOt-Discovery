@@ -1194,6 +1194,21 @@ async def operator_execute_camera_stream(
                 detail=str(exc),
             ) from exc
 
+        operator_cookie = _require_operator_session(
+            request,
+            csrf_token,
+        )
+        try:
+            policy = require_stream_playback_policy(
+                device_id,
+                request_body.profile_token,
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail=str(exc),
+            ) from exc
+
         try:
             consumed = camera_stream_permits.consume(
                 permit,
@@ -1220,6 +1235,8 @@ async def operator_execute_camera_stream(
                 status_code=502,
                 detail="Bounded camera stream execution failed.",
             ) from exc
+        finally:
+            credentials = None
 
     return {
         **result.model_dump(mode="json"),
