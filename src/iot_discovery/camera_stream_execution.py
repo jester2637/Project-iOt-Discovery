@@ -32,7 +32,7 @@ class BoundedCameraStreamExecutionResult(BaseModel):
     stream_fetch_performed: bool
     bounded_execution: bool = True
     session_closed: bool = True
-    credentials_cleared: bool = True
+    session_credentials_cleared: bool = True
     raw_media_exposed: bool = False
     credentials_exposed: bool = False
     control_supported: bool = False
@@ -173,7 +173,9 @@ def execute_bounded_camera_stream(
         playback_performed=playback_performed,
         stream_fetch_performed=media_observed,
         session_closed=final_snapshot.state == "closed",
-        credentials_cleared=not final_snapshot.credentials_configured,
+        session_credentials_cleared=(
+            not final_snapshot.credentials_configured
+        ),
         basic_auth_requests_blocked=(
             final_snapshot.basic_auth_requests_blocked
         ),
