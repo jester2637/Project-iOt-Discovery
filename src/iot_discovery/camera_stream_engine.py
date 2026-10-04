@@ -55,6 +55,8 @@ class CameraSessionSnapshot(BaseModel):
     credentials_embedded_in_uri: bool = False
     credentials_exposed_in_process_args: bool = False
     raw_media_exposed: bool = False
+    basic_auth_requests_blocked: int = 0
+    pause_requests_blocked: int = 0
 
 
 class StreamEngineUnavailable(RuntimeError):
@@ -346,6 +348,9 @@ class GStreamerCameraSession:
         self._state = "prepared"
         self._media_buffers = 0
         self._media_bytes = 0
+        self._basic_auth_requests_blocked = 0
+        self._pause_requests_blocked = 0
+        self._stopping = False
         self._pipeline = None
         self._source = None
         self._sink = None
@@ -415,11 +420,41 @@ class GStreamerCameraSession:
             previous = element
 
         source.connect("pad-added", self._on_pad_added)
+        source.connect("before-send", self._on_before_send)
         sink.connect("new-sample", self._on_new_sample)
 
         self._pipeline = pipeline
         self._source = source
         self._sink = sink
+
+    def _on_before_send(self, _source: Any, message: Any) -> bool:
+        try:
+            credentials = message.parse_auth_credentials(
+                self._GstRtsp.RTSPHeaderField.AUTHORIZATION
+            ) or []
+        except Exception:
+            credentials = []
+
+        for credential in credentials:
+            if credential.scheme == self._GstRtsp.RTSPAuthMethod.BASIC:
+                with self._lock:
+                    self._basic_auth_requests_blocked += 1
+                return False
+
+        if self._stopping:
+            try:
+                result, method, _uri, _version = message.parse_request()
+                if (
+                    result == self._GstRtsp.RTSPResult.OK
+                    and method == self._GstRtsp.RTSPMethod.PAUSE
+                ):
+                    with self._lock:
+                        self._pause_requests_blocked += 1
+                    return False
+            except Exception:
+                pass
+
+        return True
 
     def _on_pad_added(self, _source: Any, pad: Any) -> None:
         caps = pad.get_current_caps() or pad.query_caps(None)
@@ -471,6 +506,7 @@ class GStreamerCameraSession:
             raise StreamEngineUnavailable("Camera pipeline is not prepared.")
         if self._state == "playing":
             return
+        self._stopping = False
         result = self._pipeline.set_state(self._Gst.State.PLAYING)
         if result == self._Gst.StateChangeReturn.FAILURE:
             self.stop()
@@ -480,6 +516,7 @@ class GStreamerCameraSession:
         self._state = "playing"
 
     def stop(self) -> None:
+        self._stopping = True
         if self._pipeline is not None:
             self._pipeline.set_state(self._Gst.State.NULL)
 
@@ -517,6 +554,8 @@ class GStreamerCameraSession:
             tcp_only=True,
             media_buffers_received=buffers,
             media_bytes_received=media_bytes,
+            basic_auth_requests_blocked=self._basic_auth_requests_blocked,
+            pause_requests_blocked=self._pause_requests_blocked,
             credentials_configured=bool(
                 self._username is not None
                 and self._password is not None
