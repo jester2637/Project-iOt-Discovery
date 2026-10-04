@@ -258,3 +258,52 @@ def test_stream_execution_surface_has_prepare_but_no_execute_or_play():
         "/cameras/{device_id}/stream-execution/start",
     ):
         assert forbidden not in paths
+
+
+def test_prepare_requires_authenticated_operator_session(monkeypatch):
+    configure_stream_policy(monkeypatch)
+
+    with TestClient(
+        app,
+        base_url="https://iot.test",
+    ) as client:
+        response = client.post(
+            "/operator/cameras/camera-1/stream-execution/prepare",
+            headers={"X-IOT-Operator-CSRF": "csrf"},
+            json={
+                "profile_token": "main",
+                "acknowledge_stream_execution_intent": True,
+            },
+        )
+
+    assert response.status_code == 403
+
+
+def test_security_policy_advertises_closed_stream_execution_gate(monkeypatch):
+    monkeypatch.delenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_ENABLED",
+        raising=False,
+    )
+    monkeypatch.delenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_DEVICES",
+        raising=False,
+    )
+    monkeypatch.delenv(
+        "IOT_DISCOVERY_CAMERA_STREAM_EXECUTION_PROFILES",
+        raising=False,
+    )
+
+    with TestClient(app) as client:
+        payload = client.get("/security-policy").json()
+
+    assert payload["camera_stream_execution_enabled"] is False
+    assert payload["camera_stream_execution_allowed_device_count"] == 0
+    assert payload["camera_stream_execution_allowed_profile_count"] == 0
+    assert payload["camera_stream_execution_permit_ttl_seconds"] == 20
+    assert payload["camera_stream_execution_permit_max_ttl_seconds"] == 30
+    assert payload["camera_stream_execution_requires_operator_session"] is True
+    assert payload["camera_stream_execution_requires_csrf"] is True
+    assert payload["camera_stream_execution_permits_single_use"] is True
+    assert payload["camera_stream_execution_permits_memory_only"] is True
+    assert payload["camera_stream_execution_restart_invalidates_permits"] is True
+    assert payload["camera_stream_execution_playback_surface_exposed"] is False
