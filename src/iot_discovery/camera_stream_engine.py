@@ -200,7 +200,7 @@ def run_synthetic_stream_probe(
         )
 
     source.set_property("num-buffers", buffer_count)
-    source.set_property("is-live", False)
+    source.set_property("is-live", True)
 
     _configure_appsink(sink, emit_signals=False)
 
