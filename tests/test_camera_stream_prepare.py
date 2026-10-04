@@ -213,6 +213,7 @@ def test_prepare_issues_bound_permit_without_playback(monkeypatch):
     payload = response.json()
 
     assert payload["prepared"] is True
+    assert payload["permit_header"] == "X-IOT-Camera-Stream-Permit"
     assert payload["device_id"] == "camera-1"
     assert payload["profile_token"] == "main"
     assert payload["codec"] == "H264"
