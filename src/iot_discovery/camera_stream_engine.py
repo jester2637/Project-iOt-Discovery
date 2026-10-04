@@ -506,6 +506,14 @@ class GStreamerCameraSession:
             raise StreamEngineUnavailable("Camera pipeline is not prepared.")
         if self._state == "playing":
             return
+        if self._state in {"stopped", "closed"}:
+            raise StreamEngineUnavailable(
+                "Camera stream sessions are one-shot after credentials are cleared."
+            )
+        if self._username is None or self._password is None:
+            raise StreamEngineUnavailable(
+                "Camera stream session credentials are no longer available."
+            )
         self._stopping = False
         result = self._pipeline.set_state(self._Gst.State.PLAYING)
         if result == self._Gst.StateChangeReturn.FAILURE:
