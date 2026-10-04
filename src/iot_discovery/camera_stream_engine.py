@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
@@ -246,6 +247,40 @@ def run_synthetic_stream_probe(
     )
 
 
+def _validate_session_spec(spec: CameraStreamSessionSpec) -> None:
+    parsed = urlsplit(spec.stream_uri)
+
+    if parsed.scheme.lower() != "rtsp":
+        raise StreamProfileUnsupported(
+            "v33 accepts only plain RTSP profiles already approved by v31."
+        )
+    if parsed.username or parsed.password:
+        raise StreamProfileUnsupported(
+            "Camera stream URI must not contain embedded credentials."
+        )
+    if not parsed.hostname:
+        raise StreamProfileUnsupported(
+            "Camera stream URI must contain a host."
+        )
+
+    port = parsed.port or 554
+    if port != spec.stream_port:
+        raise StreamProfileUnsupported(
+            "Camera stream URI port does not match the prepared profile."
+        )
+
+    path = parsed.path or "/"
+    if path != spec.stream_path:
+        raise StreamProfileUnsupported(
+            "Camera stream URI path does not match the prepared profile."
+        )
+
+    if parsed.query or parsed.fragment:
+        raise StreamProfileUnsupported(
+            "v33 requires a sanitized RTSP URI without query or fragment data."
+        )
+
+
 class GStreamerCameraSession:
     def __init__(self, spec: CameraStreamSessionSpec) -> None:
         codec = spec.codec.upper()
@@ -259,6 +294,8 @@ class GStreamerCameraSession:
             raise StreamProfileUnsupported(
                 "v33 requires a v31 Digest-verified RTSP profile."
             )
+
+        _validate_session_spec(spec)
 
         self._spec = spec
         self._Gst, self._GstRtsp = _load_gstreamer()
