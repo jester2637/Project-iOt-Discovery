@@ -158,6 +158,34 @@ def test_intent_is_stable_and_bound_to_registry_profile_and_codec():
     assert changed_codec.intent_fingerprint != first.intent_fingerprint
 
 
+def test_intent_requires_registry_bound_local_ip():
+    device = _device()
+    device.ip_addresses = set()
+
+    with pytest.raises(
+        ValueError,
+        match="registry-bound local IP",
+    ):
+        build_stream_execution_intent(
+            device,
+            _profile(),
+        )
+
+
+def test_intent_requires_digest_authenticated_profile():
+    profile = _profile()
+    profile.digest_auth_used = False
+
+    with pytest.raises(
+        ValueError,
+        match="Digest-authenticated",
+    ):
+        build_stream_execution_intent(
+            _device(),
+            profile,
+        )
+
+
 def test_codec_aliases_normalize_for_execution_intent():
     hevc = build_stream_execution_intent(
         _device(),
