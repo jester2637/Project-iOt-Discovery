@@ -42,6 +42,9 @@ class _GrantRecord:
     operation: str
     intent_digest: str
     expires_at: float
+    authority_source: str = "control_token"
+    token_configured: bool = True
+    operator_session_verified: bool = False
 
 
 class ControlGrantStore:
@@ -87,6 +90,9 @@ class ControlGrantStore:
             operation=operation,
             intent_digest=_intent_digest(device_id, adapter_id, operation, parameters),
             expires_at=expires_at,
+            authority_source=authorization.authority_source,
+            token_configured=authorization.token_configured,
+            operator_session_verified=authorization.operator_session_verified,
         )
         with self._lock:
             self._prune_locked(now)
@@ -139,18 +145,27 @@ class ControlGrantStore:
             and operation_allowed
         ):
             raise PermissionError("Control policy no longer authorizes this grant.")
+        # The consumed authorization keeps the authority the grant was issued under, so an
+        # operator-session grant can never be upgraded into a "valid control token" one.
+        from_operator_session = record.authority_source == "operator_session"
         return ControlAuthorization(
             device_id=device_id,
             adapter_id=adapter_id,
             operation=operation,
             allowed=True,
-            token_configured=True,
-            token_valid=True,
+            token_configured=record.token_configured,
+            token_valid=not from_operator_session,
             policy_enabled=True,
             device_allowed=True,
             adapter_allowed=True,
             operation_allowed=True,
-            reasons=["Single-use intent-bound control grant accepted."],
+            authority_source=record.authority_source,
+            operator_session_verified=record.operator_session_verified,
+            reasons=[
+                "Single-use intent-bound operator-session grant accepted."
+                if from_operator_session else
+                "Single-use intent-bound control grant accepted."
+            ],
         )
 
     def active_count(self) -> int:

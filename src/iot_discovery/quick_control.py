@@ -15,6 +15,7 @@ from .command_planners import match_command_planner
 from .control_authorization import ControlAuthorization
 from .control_policy import current_control_policy
 from .models import DeviceRecord
+from .operator_sessions import OperatorSessionStatus
 
 QUICK_OPERATIONS: tuple[str, ...] = (
     "power.set",
@@ -80,9 +81,22 @@ def describe_quick_controls(device: DeviceRecord) -> dict[str, Any] | None:
     return {"kind": kind, "controls": controls}
 
 
-def quick_control_authorization(device: DeviceRecord, adapter_id: str, operation: str) -> ControlAuthorization:
-    """Server-side authorization for one quick action; raises PermissionError with reasons."""
+def quick_control_authorization(
+    device: DeviceRecord,
+    adapter_id: str,
+    operation: str,
+    session: OperatorSessionStatus,
+) -> ControlAuthorization:
+    """Authorize one quick action on behalf of a verified operator session.
+
+    The authority is the operator session itself, recorded explicitly as such. No control
+    bearer token is presented, so ``token_valid`` stays False; the appliance's control
+    token must still be configured (a deployment prerequisite shared with the broker).
+    Raises PermissionError with every reason when any gate is closed.
+    """
     reasons = quick_control_blockers()
+    if not session.authenticated:
+        reasons.append(session.reason or "Operator session is not authenticated.")
     if operation not in QUICK_OPERATIONS:
         reasons.append(f"Operation is not available for quick control: {operation}")
     policy = current_control_policy()
@@ -100,11 +114,13 @@ def quick_control_authorization(device: DeviceRecord, adapter_id: str, operation
         adapter_id=adapter_id,
         operation=operation,
         allowed=True,
-        token_configured=True,
-        token_valid=True,
+        token_configured=authorize("control", None).configured,
+        token_valid=False,
         policy_enabled=True,
         device_allowed=True,
         adapter_allowed=True,
         operation_allowed=True,
-        reasons=["Server-side operator quick-control authorization accepted."],
+        authority_source="operator_session",
+        operator_session_verified=True,
+        reasons=["Verified operator session authorized this quick-control action."],
     )

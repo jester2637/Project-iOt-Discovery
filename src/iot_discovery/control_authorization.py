@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 from .auth import authorize
 from .control_policy import current_control_policy
+
+AuthoritySource = Literal["control_token", "operator_session"]
 
 
 class ControlAuthorization(BaseModel):
@@ -17,7 +21,31 @@ class ControlAuthorization(BaseModel):
     device_allowed: bool = False
     adapter_allowed: bool = False
     operation_allowed: bool = False
+    # Where the authority came from. "control_token" means a control bearer token was
+    # validated; "operator_session" means a paired, CSRF-checked operator session was
+    # verified and NO control token was presented. The two are never interchangeable.
+    authority_source: AuthoritySource = "control_token"
+    operator_session_verified: bool = False
     reasons: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _authority_is_consistent(self) -> "ControlAuthorization":
+        problem = authority_inconsistency(self)
+        if problem:
+            raise ValueError(problem)
+        return self
+
+
+def authority_inconsistency(decision: ControlAuthorization) -> str | None:
+    """Return why the claimed authority is self-contradictory, or None if coherent."""
+    if decision.authority_source == "operator_session":
+        if decision.token_valid:
+            return "An operator-session authorization cannot claim a valid control token."
+        if decision.allowed and not decision.operator_session_verified:
+            return "An allowed operator-session authorization requires a verified operator session."
+    elif decision.operator_session_verified:
+        return "A control-token authorization cannot claim an operator-session verification."
+    return None
 
 
 def evaluate_control_authorization(
@@ -69,5 +97,10 @@ def evaluate_control_authorization(
 
 
 def require_control_authorization(decision: ControlAuthorization) -> None:
+    # Re-check coherence at the point of use: validators do not run on model_copy(update=...)
+    # or attribute assignment, so a mutated authorization must still be refused here.
+    problem = authority_inconsistency(decision)
+    if problem:
+        raise PermissionError(problem)
     if not decision.allowed:
         raise PermissionError("; ".join(decision.reasons) or "Control authorization denied.")

@@ -2539,7 +2539,7 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
 
 
 
-def _require_operator_session(request: Request, csrf_token: str | None) -> str:
+def _verify_operator_session(request: Request, csrf_token: str | None):
     client_host = request.client.host if request.client else None
     cookie_value = request.cookies.get(OPERATOR_COOKIE_NAME)
     status = operator_sessions.verify(
@@ -2554,7 +2554,11 @@ def _require_operator_session(request: Request, csrf_token: str | None) -> str:
         raise HTTPException(status_code=403, detail=status.reason)
     if not cookie_value:
         raise HTTPException(status_code=403, detail="Operator session cookie is missing.")
-    return cookie_value
+    return cookie_value, status
+
+
+def _require_operator_session(request: Request, csrf_token: str | None) -> str:
+    return _verify_operator_session(request, csrf_token)[0]
 
 
 def _require_operator_control_session(request: Request, csrf_token: str | None) -> str:
@@ -2898,7 +2902,7 @@ async def operator_quick_control(
     csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
-    _require_operator_session(request, csrf_token)
+    _cookie, operator_status = _verify_operator_session(request, csrf_token)
     target = next((item for item in await registry.list_devices() if item.id == device_id), None)
     if target is None:
         raise HTTPException(status_code=404, detail="Device not found")
@@ -2910,7 +2914,7 @@ async def operator_quick_control(
         raise HTTPException(status_code=409, detail="No adapter supports this operation for the device.")
     parameters = plan.parameters
     try:
-        authorization = quick_control_authorization(target, plan.adapter_id, body.operation)
+        authorization = quick_control_authorization(target, plan.adapter_id, body.operation, operator_status)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

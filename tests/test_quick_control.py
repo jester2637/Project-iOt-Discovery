@@ -216,3 +216,141 @@ def test_dashboard_serves_mobile_quick_control_view():
     assert "/static/quick.js" in page and "viewport-fit=cover" in page
     assert "/operator/quick-control" in operator_js
     assert "X-Control-Grant" not in script and "Authorization" not in script
+
+
+# ---- authorization-source regression tests ---------------------------------
+
+import pytest
+from pydantic import ValidationError
+
+from iot_discovery.control_authorization import ControlAuthorization, require_control_authorization
+from iot_discovery.control_grants import ControlGrantStore
+from iot_discovery.executor_authorization import require_executor_authorization
+from iot_discovery.quick_control import quick_control_authorization
+
+
+def session(authenticated=True):
+    return OperatorSessionStatus(
+        authenticated=authenticated, expires_at="2099-01-01T00:00:00Z",
+        csrf_required=True, reason="ok" if authenticated else "Operator session required.",
+    )
+
+
+def test_quick_authorization_records_operator_session_not_a_control_token(monkeypatch):
+    enable(monkeypatch)
+    auth = quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+    assert auth.allowed is True
+    assert auth.authority_source == "operator_session"
+    assert auth.operator_session_verified is True
+    assert auth.token_valid is False
+
+
+def test_quick_authorization_requires_authenticated_operator_session(monkeypatch):
+    enable(monkeypatch)
+    with pytest.raises(PermissionError, match="Operator session required"):
+        quick_control_authorization(dimmer(), "kasa-local", "power.set", session(authenticated=False))
+
+
+def test_quick_authorization_keeps_every_existing_gate(monkeypatch):
+    enable(monkeypatch, devices=(TV_ID,))
+    with pytest.raises(PermissionError, match="Device is not explicitly enabled"):
+        quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+    enable(monkeypatch)
+    with pytest.raises(PermissionError, match="not available for quick control"):
+        quick_control_authorization(dimmer(), "kasa-local", "firmware.update", session())
+    monkeypatch.delenv("IOT_DISCOVERY_CONTROL_TOKEN")
+    with pytest.raises(PermissionError, match="token"):
+        quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+    enable(monkeypatch)
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_QUICK_CONTROL_ENABLED", "0")
+    with pytest.raises(PermissionError, match="disabled by default"):
+        quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+
+
+def test_operator_session_authority_cannot_claim_a_valid_control_token():
+    common = dict(device_id="d", adapter_id="a", operation="power.set", allowed=True)
+    with pytest.raises(ValidationError, match="cannot claim a valid control token"):
+        ControlAuthorization(
+            **common, token_configured=True, token_valid=True,
+            authority_source="operator_session", operator_session_verified=True,
+        )
+    with pytest.raises(ValidationError, match="requires a verified operator session"):
+        ControlAuthorization(**common, authority_source="operator_session", operator_session_verified=False)
+    with pytest.raises(ValidationError, match="cannot claim an operator-session"):
+        ControlAuthorization(**common, token_valid=True, operator_session_verified=True)
+
+
+def test_mutating_a_quick_authorization_into_a_token_one_is_refused_at_use(monkeypatch):
+    enable(monkeypatch)
+    auth = quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+    forged = auth.model_copy(update={"token_valid": True})  # validators do not run here
+    with pytest.raises(PermissionError, match="cannot claim a valid control token"):
+        require_control_authorization(forged)
+    with pytest.raises(PermissionError, match="cannot claim a valid control token"):
+        ControlGrantStore().issue(DIMMER_ID, "kasa-local", "power.set", {"on": True}, authorization=forged)
+    stripped = auth.model_copy(update={"operator_session_verified": False})
+    with pytest.raises(PermissionError, match="requires a verified operator session"):
+        require_control_authorization(stripped)
+
+
+def test_grant_round_trip_preserves_operator_session_authority(monkeypatch):
+    enable(monkeypatch)
+    store = ControlGrantStore()
+    params = {"on": True}
+    quick = quick_control_authorization(dimmer(), "kasa-local", "power.set", session())
+    grant = store.issue(DIMMER_ID, "kasa-local", "power.set", params, authorization=quick)
+    consumed = store.consume(grant["grant"], DIMMER_ID, "kasa-local", "power.set", params)
+    assert consumed.authority_source == "operator_session"
+    assert consumed.operator_session_verified is True
+    assert consumed.token_valid is False
+    # The executor admission guard still accepts it (allowed + allowlists), without a token.
+    assert require_executor_authorization(consumed, dimmer(), "kasa-local", "power.set", params) == "legacy"
+
+
+def test_legacy_control_token_grants_are_unchanged(monkeypatch):
+    enable(monkeypatch)
+    store = ControlGrantStore()
+    params = {"on": True}
+    legacy = ControlAuthorization(
+        device_id=DIMMER_ID, adapter_id="kasa-local", operation="power.set", allowed=True,
+        token_configured=True, token_valid=True, policy_enabled=True, device_allowed=True,
+        adapter_allowed=True, operation_allowed=True,
+    )
+    grant = store.issue(DIMMER_ID, "kasa-local", "power.set", params, authorization=legacy)
+    consumed = store.consume(grant["grant"], DIMMER_ID, "kasa-local", "power.set", params)
+    assert consumed.authority_source == "control_token"
+    assert consumed.token_valid is True
+    assert consumed.operator_session_verified is False
+
+
+def test_route_hands_executor_an_operator_session_authorization(monkeypatch):
+    enable(monkeypatch)
+    seen = []
+
+    async def execute(device, adapter_id, operation, parameters, *, authorization, **kwargs):
+        seen.append(authorization)
+        return SimpleNamespace(executed=True)
+
+    wire(monkeypatch, read_value={"power.on": True}, execute=execute)
+    with client() as c:
+        response = c.post(f"/operator/quick-control/{DIMMER_ID}", headers=HEADERS,
+                          json={"operation": "power.set", "parameters": {"on": True}})
+    assert response.status_code == 200
+    assert len(seen) == 1
+    assert seen[0].authority_source == "operator_session"
+    assert seen[0].operator_session_verified is True
+    assert seen[0].token_valid is False
+
+
+def test_unauthenticated_session_status_never_reaches_executor(monkeypatch):
+    enable(monkeypatch)
+
+    async def must_not_execute(*args, **kwargs):
+        raise AssertionError("executor must not run")
+
+    wire(monkeypatch, execute=must_not_execute)
+    monkeypatch.setattr(app_module.operator_sessions, "verify", lambda *a, **k: session(authenticated=False))
+    with client() as c:
+        response = c.post(f"/operator/quick-control/{DIMMER_ID}", headers=HEADERS,
+                          json={"operation": "power.set", "parameters": {"on": True}})
+    assert response.status_code == 403
