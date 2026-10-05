@@ -849,6 +849,41 @@ async def devices() -> list[DeviceRecord]:
     return await registry.list_devices()
 
 
+@app.get("/vendor-cloud/providers")
+async def vendor_cloud_providers() -> dict[str, object]:
+    from .vendor_cloud_providers import (
+        vendor_cloud_provider_catalog,
+    )
+
+    providers = vendor_cloud_provider_catalog()
+
+    return {
+        "providers": [
+            provider.model_dump(mode="json")
+            for provider in providers
+        ],
+        "provider_count": len(providers),
+        "read_only": True,
+        "authentication_performed": False,
+        "live_view_performed": False,
+        "execution_surface_exposed": False,
+        "control_supported": False,
+    }
+
+
+@app.get("/vendor-cloud/inventory")
+async def vendor_cloud_inventory() -> dict[str, object]:
+    from .vendor_cloud_providers import (
+        build_vendor_cloud_inventory,
+    )
+
+    devices = await registry.list_devices()
+
+    return build_vendor_cloud_inventory(
+        devices
+    ).model_dump(mode="json")
+
+
 @app.get("/cameras")
 async def cameras() -> dict[str, object]:
     devices = await registry.list_devices()
