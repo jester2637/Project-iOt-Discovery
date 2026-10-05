@@ -107,6 +107,16 @@ Key endpoints include:
 - `POST /discover`
 - `DELETE /devices` (admin bearer token required; disabled when no admin token is configured)
 
+## Mobile quick control
+
+The dashboard has a phone-first **Controls** tab with big switches, dimmer/volume sliders and TV transport buttons (Kasa lights and UPnP-AV renderers). It is off by default. To enable it:
+
+- pair an operator session (HTTPS or localhost) and set `IOT_DISCOVERY_OPERATOR_QUICK_CONTROL_ENABLED=1`
+- allow the devices, adapters and operations through the existing `IOT_DISCOVERY_CONTROL_*` scopes, plus a control token and `IOT_DISCOVERY_KASA_WRITE_ENABLED=1` for Kasa
+- only `power.set`, `light.set_brightness`, `media.set_volume`, `media.play`, `media.pause` and `media.stop` are accepted; every action is audited and Kasa writes are verified by reading the state back
+
+Quick control skips the prepare/confirm/lease steps of safe-control profiles, so only allowlist devices where an unconfirmed tap is acceptable. LG webOS TVs are read-only.
+
 Automatic scans default to every 60 seconds. Override with `IOT_DISCOVERY_SCAN_INTERVAL`, or disable background scanning with `IOT_DISCOVERY_AUTO_SCAN=0`.
 
 ## MCP

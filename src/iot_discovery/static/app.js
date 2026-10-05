@@ -3,6 +3,7 @@ const state = {
   candidates: [],
   filter: "all",
   search: "",
+  sort: {key: null, dir: 1},
   selected: null,
   liveState: {},
   socket: null,
@@ -595,7 +596,7 @@ function renderControlReviewSummary() {
   const summary = $("controlReviewSummary");
   const queue = state.controlReviewQueue;
   if (summary) summary.textContent = queue
-    ? `${queue.approved_count || 0} approved ? ${queue.rejected_count || 0} rejected ? ${queue.stale_review_count || 0} stale ? ${queue.unreviewed_count || 0} unreviewed ? ${queue.blocked_count} need evidence. No review decision enables device control.`
+    ? `${queue.approved_count || 0} approved · ${queue.rejected_count || 0} rejected · ${queue.stale_review_count || 0} stale · ${queue.unreviewed_count || 0} unreviewed · ${queue.blocked_count} need evidence. No review decision enables device control.`
     : "Review information unavailable.";
   const detail = $("controlReviewOutput");
   if (detail && state.selected) {
@@ -715,14 +716,57 @@ function matchesSearch(device) {
   return haystack.includes(state.search);
 }
 
+const sortAccessors = {
+  name: (d) => displayName(d).toLowerCase(),
+  vendor: (d) => [d.vendor, d.model].filter(Boolean).join(" ").toLowerCase(),
+  address: (d) => primaryAddress(d),
+  protocols: (d) => protocolLabels(d).length,
+  seen: (d) => Date.parse(d.last_seen || "") || 0,
+  confidence: (d) => d.confidence || 0,
+};
+
+function sortDevices(devices) {
+  const {key, dir} = state.sort;
+  const get = sortAccessors[key];
+  if (!get) return devices;
+  return [...devices].sort((a, b) => {
+    const x = get(a), y = get(b);
+    return (x < y ? -1 : x > y ? 1 : 0) * dir;
+  });
+}
+
+function syncSortHeaders() {
+  document.querySelectorAll(".sort-button").forEach((button) => {
+    const active = state.sort.key === button.dataset.sort;
+    button.parentElement.setAttribute("aria-sort", active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none");
+  });
+}
+
+function syncFilterButtons() {
+  document.querySelectorAll(".filter").forEach((button) => {
+    button.setAttribute("aria-pressed", button.classList.contains("active") ? "true" : "false");
+  });
+}
+
 function renderDevices() {
-  const visible = state.devices.filter((d) => matchesFilter(d) && matchesSearch(d));
+  const visible = sortDevices(state.devices.filter((d) => matchesFilter(d) && matchesSearch(d)));
   els.visible.textContent = visible.length;
   els.empty.classList.toggle("hidden", visible.length !== 0);
+  els.empty.textContent = state.devices.length === 0
+    ? "No devices discovered yet. Run a scan to populate the registry."
+    : "No devices match this view. Clear the search or pick another filter.";
   els.rows.innerHTML = visible.map(deviceRow).join("");
   els.rows.querySelectorAll("tr[data-id]").forEach((row) => {
     row.addEventListener("click", () => showDevice(row.dataset.id));
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        showDevice(row.dataset.id);
+      }
+    });
   });
+  syncSortHeaders();
+  syncFilterButtons();
 }
 
 function deviceRow(device) {
@@ -738,13 +782,13 @@ function deviceRow(device) {
   if (device.area) controlBadges.unshift(`<span class="chip area-chip">${escapeHtml(device.area)}</span>`);
   const currentControlState = controlStateSummary(device.id);
   const recency = recencyState(device);
-  return `<tr data-id="${escapeHtml(device.id)}">
+  return `<tr data-id="${escapeHtml(device.id)}" tabindex="0" role="button" aria-label="Open ${name}">
     <td><span class="device-name">${name}</span><span class="subtext">${escapeHtml(secondary)}</span>${controlBadges.length ? `<div class="chips row-control-chips">${controlBadges.join("")}</div>` : ""}${currentControlState ? `<span class="subtext control-state-summary">${escapeHtml(currentControlState)}</span>` : ""}</td>
     <td>${escapeHtml(vendorModel)}</td>
     <td>${address}</td>
     <td><div class="chips">${protocols || '<span class="chip">unknown</span>'}</div></td>
-    <td><span class="device-name">${escapeHtml(recency.label)}</span><span class="subtext">Seen ${escapeHtml(recency.age)}</span></td>
-    <td><div class="confidence"><div class="confidence-track"><i style="width:${confidence}%"></i></div><span>${confidence}%</span></div></td>
+    <td><span class="device-name"><i class="seen-dot ${escapeHtml(recency.label.toLowerCase())}" aria-hidden="true"></i>${escapeHtml(recency.label)}</span><span class="subtext">Seen ${escapeHtml(recency.age)}</span></td>
+    <td><div class="confidence"><div class="confidence-track"><i class="${confidence < 50 ? "low" : ""}" style="width:${confidence}%"></i></div><span>${confidence}%</span></div></td>
   </tr>`;
 }
 
@@ -1233,10 +1277,32 @@ document.querySelectorAll(".filter").forEach((button) => {
     document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     state.filter = button.dataset.filter;
+    syncFilterButtons();
     renderControlCenter();
     renderAreas();
     renderDevices();
   });
+});
+
+document.querySelectorAll(".sort-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    const key = button.dataset.sort;
+    state.sort = state.sort.key === key ? {key, dir: -state.sort.dir} : {key, dir: key === "seen" || key === "confidence" ? -1 : 1};
+    renderDevices();
+  });
+});
+
+document.addEventListener("keydown", (event) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    $("searchInput").focus();
+  } else if (event.key === "Escape" && document.activeElement === $("searchInput")) {
+    $("searchInput").value = "";
+    state.search = "";
+    $("searchInput").blur();
+    renderDevices();
+  }
 });
 
 els.scan.addEventListener("click", manualScan);
@@ -1249,6 +1315,7 @@ $("copyJson").addEventListener("click", async () => {
 });
 
 (async function init() {
+  els.rows.innerHTML = Array.from({length: 5}, () => `<tr class="skeleton-row">${"<td><span></span></td>".repeat(6)}</tr>`).join("");
   try {
     await refresh();
     const response = await fetch("/events?limit=15");
