@@ -259,6 +259,33 @@ async function setOperatorDeviceArea(deviceId, area) {
   return payload;
 }
 
+async function operatorQuickControlInventory() {
+  if (operatorUi.session?.authenticated !== true) throw new Error("Pair an operator session first.");
+  const response = await fetch("/operator/quick-control", {cache: "no-store"});
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 403) await refreshOperatorStatus();
+    throw new Error(payload.detail || "Quick controls unavailable.");
+  }
+  return payload;
+}
+
+async function operatorQuickControl(deviceId, operation, parameters) {
+  const csrf = requireOperatorSessionContext();
+  const response = await fetch(`/operator/quick-control/${encodeURIComponent(deviceId)}`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-IOT-Operator-CSRF": csrf},
+    body: JSON.stringify({operation, parameters: parameters || {}}),
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 403) await refreshOperatorStatus();
+    throw new Error(typeof payload.detail === "string" ? payload.detail : "Device command failed.");
+  }
+  return payload;
+}
+
 async function recordOperatorControlReviewDecision(candidate, decision, note = null) {
   const csrf = requireOperatorSessionContext();
   if (!candidate?.device_id || !candidate?.adapter_id || !candidate?.operation) {
@@ -298,6 +325,8 @@ window.iotOperator = Object.freeze({
   executeSafeControl: executePreparedOperatorSafeControl,
   setDeviceArea: setOperatorDeviceArea,
   recordControlReviewDecision: recordOperatorControlReviewDecision,
+  quickControlInventory: operatorQuickControlInventory,
+  quickControl: operatorQuickControl,
 });
 
 op("operatorButton")?.addEventListener("click", openOperatorDialog);

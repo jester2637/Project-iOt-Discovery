@@ -42,6 +42,9 @@ from .control_execution import (
     execute_control_command,
 )
 from .commands import plan_device_command
+from .quick_control import (
+    QUICK_STATE_KEYS, describe_quick_controls, quick_control_authorization, quick_control_blockers,
+)
 from .areas import build_area_inventory
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
@@ -195,6 +198,11 @@ class DeviceOverrideRequest(BaseModel):
     area: str | None = Field(default=None, max_length=80)
     capabilities: set[str] = Field(default_factory=set)
     note: str | None = None
+
+
+class QuickControlRequest(BaseModel):
+    operation: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class OperatorAreaRequest(BaseModel):
@@ -2531,7 +2539,7 @@ async def plan_control_session(profile_id: str) -> dict[str, object]:
 
 
 
-def _require_operator_session(request: Request, csrf_token: str | None) -> str:
+def _verify_operator_session(request: Request, csrf_token: str | None):
     client_host = request.client.host if request.client else None
     cookie_value = request.cookies.get(OPERATOR_COOKIE_NAME)
     status = operator_sessions.verify(
@@ -2546,7 +2554,11 @@ def _require_operator_session(request: Request, csrf_token: str | None) -> str:
         raise HTTPException(status_code=403, detail=status.reason)
     if not cookie_value:
         raise HTTPException(status_code=403, detail="Operator session cookie is missing.")
-    return cookie_value
+    return cookie_value, status
+
+
+def _require_operator_session(request: Request, csrf_token: str | None) -> str:
+    return _verify_operator_session(request, csrf_token)[0]
 
 
 def _require_operator_control_session(request: Request, csrf_token: str | None) -> str:
@@ -2842,6 +2854,114 @@ async def operator_execute_safe_control(
         "state_key": session.state_key,
         "value": session.target_value,
         "result": result_payload,
+    }
+
+
+_QUICK_CONTROL_LOCKS: dict[str, asyncio.Lock] = {}
+_QUICK_VERIFIED_STATE = {"power.set": "power.on", "light.set_brightness": "light.brightness"}
+
+
+@app.get("/operator/quick-control")
+async def operator_quick_control_inventory(request: Request, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    status = operator_sessions.verify(
+        request.cookies.get(OPERATOR_COOKIE_NAME),
+        scheme=request.url.scheme,
+        client_host=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if not status.authenticated:
+        raise HTTPException(status_code=403, detail=status.reason)
+    blockers = quick_control_blockers()
+    devices: list[dict[str, object]] = []
+    if not blockers:
+        for device in await registry.list_devices():
+            described = describe_quick_controls(device)
+            if described is None:
+                continue
+            snapshot = await live_state.get(device.id)
+            devices.append({
+                "device_id": device.id,
+                "name": device.display_name,
+                "area": device.area,
+                **described,
+                "state": {
+                    key: snapshot.fields[key].value
+                    for key in QUICK_STATE_KEYS if key in snapshot.fields
+                },
+            })
+    return {"enabled": not blockers, "reasons": blockers, "devices": devices}
+
+
+@app.post("/operator/quick-control/{device_id}")
+async def operator_quick_control(
+    device_id: str,
+    body: QuickControlRequest,
+    request: Request,
+    response: Response,
+    csrf_token: str | None = Header(default=None, alias=OPERATOR_CSRF_HEADER),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    _cookie, operator_status = _verify_operator_session(request, csrf_token)
+    target = next((item for item in await registry.list_devices() if item.id == device_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    try:
+        plan = plan_device_command(target, body.operation, body.parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not plan.adapter_id:
+        raise HTTPException(status_code=409, detail="No adapter supports this operation for the device.")
+    parameters = plan.parameters
+    try:
+        authorization = quick_control_authorization(target, plan.adapter_id, body.operation, operator_status)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    lock = _QUICK_CONTROL_LOCKS.setdefault(device_id, asyncio.Lock())
+    async with lock:
+        try:
+            grant = control_grants.issue(
+                target.id, plan.adapter_id, body.operation, parameters, authorization=authorization,
+            )
+            consumed = control_grants.consume(
+                grant["grant"], target.id, plan.adapter_id, body.operation, parameters,
+            )
+            result = await execute_control_command(
+                target, plan.adapter_id, body.operation, parameters, authorization=consumed,
+            )
+            verified = None
+            state_key = _QUICK_VERIFIED_STATE.get(body.operation)
+            provider_id = "kasa-local" if plan.adapter_id == "kasa-local" else None
+            if provider_id and state_key:
+                read, _snapshot = await _fresh_safe_control_state(target, provider_id)
+                actual = read.normalized_values.get(state_key)
+                expected = next(iter(parameters.values()))
+                verified = actual == expected
+                if not verified:
+                    raise RuntimeError(f"Post-write verification mismatch for {state_key}: got {actual!r}")
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            STORE.save_control_audit(
+                device_id=target.id, adapter_id=plan.adapter_id, operation=body.operation,
+                outcome="operator_quick_error",
+                detail={"error": f"{type(exc).__name__}: {exc}", "parameters": parameters},
+            )
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(status_code=502, detail=f"Device command failed ({type(exc).__name__}).") from exc
+    STORE.save_control_audit(
+        device_id=target.id, adapter_id=plan.adapter_id, operation=body.operation,
+        outcome="operator_quick_success",
+        detail={"parameters": parameters, "verified": verified},
+    )
+    return {
+        "device_id": target.id,
+        "operation": body.operation,
+        "parameters": parameters,
+        "executed": bool(getattr(result, "executed", True)),
+        "verified": verified,
     }
 
 

@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#081018">
   <title>Project iOt Discovery</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#devices">Skip to devices</a>
   <header class="topbar">
     <div>
       <p class="eyebrow">LOCAL DEVICE CONTROL PLANE</p>
@@ -22,22 +24,41 @@
   </header>
 
   <main>
-    <section class="metric-grid" aria-label="Discovery summary">
-      <article><p>Known devices</p><strong id="deviceCount">—</strong><small>persistent identities</small></article>
-      <article><p>LAN devices</p><strong id="ipCount">—</strong><small>IP-discovered</small></article>
-      <article><p>BLE devices</p><strong id="bleCount">—</strong><small>advertisers seen</small></article>
-      <article><p>Multi-source</p><strong id="multiCount">—</strong><small>correlated evidence</small></article>
-      <article><p>Classified</p><strong id="classifiedCount">—</strong><small>evidence-backed categories</small></article>
-      <article><p>Possible matches</p><strong id="candidateCount">—</strong><small>reviewable identity links</small></article>
-      <article><p>Observations</p><strong id="observationCount">—</strong><small>retained detailed evidence</small></article>
-      <article><p>Logical controls</p><strong id="logicalControlCount">&mdash;</strong><small>planner-backed devices</small></article>
-      <article><p>Reviewed control</p><strong id="reviewedControlCount">&mdash;</strong><small>safe-profile devices</small></article>
-      <article><p>Areas</p><strong id="areaCount">&mdash;</strong><small>assigned rooms / zones</small></article>
-      <article><p>Unassigned</p><strong id="unassignedAreaCount">&mdash;</strong><small>devices needing an area</small></article>
+    <nav class="view-tabs" role="tablist" aria-label="Dashboard view">
+      <button id="tabControls" class="view-tab" role="tab" aria-selected="false" aria-controls="controlsView" type="button">Controls</button>
+      <button id="tabDevices" class="view-tab" role="tab" aria-selected="true" aria-controls="devicesView" type="button">Devices</button>
+    </nav>
+
+    <section id="controlsView" class="controls-view hidden" role="tabpanel" aria-labelledby="tabControls">
+      <div class="section-heading controls-heading">
+        <div><p class="eyebrow">QUICK CONTROL</p><h2>Lights &amp; TVs</h2></div>
+        <small id="quickControlStatus" role="status" aria-live="polite"></small>
+      </div>
+      <div id="quickControls" class="qc-list"><p class="qc-empty">Loading controls…</p></div>
     </section>
 
-    <section class="control-center-panel" aria-label="Observation storage">
-      <div class="section-heading"><h2>Observation storage</h2></div>
+    <div id="devicesView" role="tabpanel" aria-labelledby="tabDevices">
+    <section class="metric-grid" aria-label="Discovery summary">
+      <article class="metric-primary"><p>Known devices</p><strong id="deviceCount">—</strong><small>persistent identities</small></article>
+      <article class="metric-primary"><p>LAN devices</p><strong id="ipCount">—</strong><small>IP-discovered</small></article>
+      <article class="metric-primary"><p>BLE devices</p><strong id="bleCount">—</strong><small>advertisers seen</small></article>
+      <article class="metric-primary"><p>Classified</p><strong id="classifiedCount">—</strong><small>evidence-backed categories</small></article>
+    </section>
+    <details class="metric-more">
+      <summary>More metrics <span class="metric-more-hint">correlation · controls · areas · observations</span></summary>
+      <section class="metric-grid metric-grid-secondary" aria-label="Additional metrics">
+        <article><p>Multi-source</p><strong id="multiCount">—</strong><small>correlated evidence</small></article>
+        <article><p>Possible matches</p><strong id="candidateCount">—</strong><small>reviewable identity links</small></article>
+        <article><p>Observations</p><strong id="observationCount">—</strong><small>retained detailed evidence</small></article>
+        <article><p>Logical controls</p><strong id="logicalControlCount">&mdash;</strong><small>planner-backed devices</small></article>
+        <article><p>Reviewed control</p><strong id="reviewedControlCount">&mdash;</strong><small>safe-profile devices</small></article>
+        <article><p>Areas</p><strong id="areaCount">&mdash;</strong><small>assigned rooms / zones</small></article>
+        <article><p>Unassigned</p><strong id="unassignedAreaCount">&mdash;</strong><small>devices needing an area</small></article>
+      </section>
+    </details>
+
+    <section class="storage-strip" aria-label="Observation storage">
+      <span class="storage-label">Storage</span>
       <p id="storageSummary">Loading storage status…</p>
       <p id="storageWarning" role="status"></p>
     </section>
@@ -62,23 +83,12 @@
       </div>
     </section>
 
-    <section class="toolbar">
+    <section class="toolbar" aria-label="Search and filters">
       <div class="search-wrap">
-        <input id="searchInput" type="search" placeholder="Search name, IP, vendor, model, protocol…" autocomplete="off">
+        <input id="searchInput" type="search" placeholder="Search name, IP, vendor, model, protocol…  ( / )" aria-label="Search devices" autocomplete="off">
       </div>
-      <div class="filters" role="group" aria-label="Device filters">
-        <button class="filter active" data-filter="all">All</button>
-        <button class="filter" data-filter="lan">LAN</button>
-        <button class="filter" data-filter="ble">BLE</button>
-        <button class="filter" data-filter="network">Network</button>
-        <button class="filter" data-filter="media">Media</button>
-        <button class="filter" data-filter="computer">Computers</button>
-        <button class="filter" data-filter="smart_home">Smart home</button>
-        <button class="filter" data-filter="logical_control">Logical controls</button>
-        <button class="filter" data-filter="reviewed_control">Reviewed control</button>
-        <button class="filter" data-filter="unknown">Unknown</button>
-      </div>
-      <span id="scanStatus" class="scan-status">Ready</span>
+      <div class="filters" role="toolbar" aria-label="Device filters"><div class="filter-group" role="group" aria-label="Source"><button class="filter active" data-filter="all" aria-pressed="true">All</button><button class="filter" data-filter="lan" aria-pressed="false">LAN</button><button class="filter" data-filter="ble" aria-pressed="false">BLE</button></div><div class="filter-group" role="group" aria-label="Category"><button class="filter" data-filter="network" aria-pressed="false">Network</button><button class="filter" data-filter="media" aria-pressed="false">Media</button><button class="filter" data-filter="computer" aria-pressed="false">Computers</button><button class="filter" data-filter="smart_home" aria-pressed="false">Smart home</button><button class="filter" data-filter="unknown" aria-pressed="false">Unknown</button></div><div class="filter-group" role="group" aria-label="Control"><button class="filter" data-filter="logical_control" aria-pressed="false">Logical controls</button><button class="filter" data-filter="reviewed_control" aria-pressed="false">Reviewed control</button></div></div>
+      <span id="scanStatus" class="scan-status" role="status" aria-live="polite">Ready</span>
     </section>
 
     <section class="control-review-card" aria-label="Control review">
@@ -88,14 +98,14 @@
     </section>
 
     <section class="content-grid">
-      <div class="device-panel">
+      <div class="device-panel" id="devices">
         <div class="section-heading">
           <div><p class="eyebrow">REGISTRY</p><h2>Discovered devices</h2></div>
           <span id="visibleCount" class="count-badge">0</span>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Device</th><th>Vendor / Model</th><th>Address</th><th>Protocols</th><th>Last seen</th><th>Confidence</th></tr></thead>
+            <thead><tr><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="name">Device<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="vendor">Vendor / Model<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="address">Address<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="protocols">Protocols<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="seen">Last seen<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="confidence">Confidence<i aria-hidden="true"></i></button></th></tr></thead>
             <tbody id="deviceRows"></tbody>
           </table>
         </div>
@@ -104,9 +114,10 @@
 
       <aside class="activity-panel">
         <div class="section-heading"><div><p class="eyebrow">LIVE</p><h2>Discovery activity</h2></div></div>
-        <div id="activity" class="activity-list"></div>
+        <div id="activity" class="activity-list" role="log" aria-live="off"></div>
       </aside>
     </section>
+    </div>
   </main>
 
   <dialog id="deviceDialog">
@@ -147,5 +158,6 @@
 
   <script src="/static/app.js" defer></script>
   <script src="/static/operator.js" defer></script>
+  <script src="/static/quick.js" defer></script>
 </body>
 </html>
