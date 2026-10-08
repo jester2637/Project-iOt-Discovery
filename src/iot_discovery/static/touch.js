@@ -429,6 +429,39 @@
   $("systemRefreshButton").addEventListener("click", () => refreshCore());
   $("controlsRefreshButton").addEventListener("click", refreshControls);
 
+  async function keyboardAction(action) {
+    try {
+      return await getJson(`/touch/keyboard/${action}`, {method: "POST"});
+    } catch (error) {
+      toast(`Keyboard: ${String(error?.message || error)}`, true);
+      return null;
+    }
+  }
+
+  $("keyboardButton").addEventListener("click", () => keyboardAction("toggle"));
+
+  let keyboardHideTimer = null;
+  document.addEventListener("focusin", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (!target.matches('input:not([type="range"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]')) return;
+    clearTimeout(keyboardHideTimer);
+    keyboardAction("show");
+  });
+
+  document.addEventListener("focusout", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (!target.matches('input:not([type="range"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]')) return;
+    clearTimeout(keyboardHideTimer);
+    keyboardHideTimer = setTimeout(() => {
+      const active = document.activeElement;
+      const stillEditing = active instanceof HTMLElement &&
+        active.matches('input:not([type="range"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]');
+      if (!stillEditing) keyboardAction("hide");
+    }, 180);
+  });
+
   const exitDialog = $("exitDashboardDialog");
   $("exitDashboardButton").addEventListener("click", () => exitDialog.showModal());
   $("closeExitDialog").addEventListener("click", () => exitDialog.close());

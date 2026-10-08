@@ -851,6 +851,42 @@ async def exit_touch_dashboard(request: Request) -> dict[str, str]:
     return {"status": "closing"}
 
 
+@app.post("/touch/keyboard/{action}", include_in_schema=False)
+async def touch_keyboard(request: Request, action: str) -> dict[str, object]:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Touchscreen keyboard is local-only")
+    if action not in {"show", "hide", "toggle"}:
+        raise HTTPException(status_code=400, detail="Keyboard action must be show, hide, or toggle")
+
+    env = os.environ.copy()
+    env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={env['XDG_RUNTIME_DIR']}/bus"
+
+    if action == "toggle":
+        query = await asyncio.create_subprocess_exec(
+            "busctl", "--user", "get-property",
+            "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "Visible",
+            env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await query.communicate()
+        visible = query.returncode == 0 and stdout.decode("utf-8", "ignore").strip().endswith("true")
+        visible = not visible
+    else:
+        visible = action == "show"
+
+    proc = await asyncio.create_subprocess_exec(
+        "busctl", "--user", "call",
+        "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "SetVisible", "b",
+        "true" if visible else "false",
+        env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise HTTPException(status_code=503, detail=stderr.decode("utf-8", "ignore").strip() or "Squeekboard unavailable")
+    return {"status": "ok", "visible": visible}
+
+
 @app.get("/api/info")
 async def api_info() -> dict[str, object]:
     return {"name": "Project iOt Discovery", "version": __version__, "docs": "/docs", "mcp": "/mcp/"}

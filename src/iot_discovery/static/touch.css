@@ -104,6 +104,16 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(73,214,198,.
   background: transparent;
   color: inherit;
 }
+.keyboard-button {
+  width: 42px;
+  min-height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  background: rgba(255,255,255,.04);
+  font-size: 1rem;
+}
 .exit-dashboard-button {
   min-height: 38px;
   padding: 0 12px;
