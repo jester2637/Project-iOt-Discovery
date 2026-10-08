@@ -154,7 +154,7 @@ async function pairOperator() {
     message.textContent = "HTTPS is required for LAN pairing.";
     return;
   }
-  if (token.length < 20) {
+  if (!/^[0-9]{6}$/.test(token)) {
     message.textContent = "Enter a valid 6-digit pairing PIN.";
     token = "";
     return;

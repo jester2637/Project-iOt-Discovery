@@ -209,6 +209,12 @@ def test_operator_routes_do_not_expose_control_grant_or_execution():
     assert "X-Control-Grant" not in pair_schema
     assert "IOT_DISCOVERY_CONTROL_TOKEN" not in pair_schema
 
+def test_operator_ui_requires_exact_six_digit_pin():
+    script = (Path(__file__).resolve().parents[1] / "src" / "iot_discovery" / "static" / "operator.js").read_text(encoding="utf-8")
+    assert "/^[0-9]{6}$/.test(token)" in script
+    assert "token.length < 20" not in script
+
+
 def test_pairing_helper_writes_only_digest(monkeypatch, tmp_path):
     pairing_file = tmp_path / "pair.json"
     env = os.environ.copy()
