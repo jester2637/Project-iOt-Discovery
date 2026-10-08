@@ -104,6 +104,16 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(73,214,198,.
   background: transparent;
   color: inherit;
 }
+.exit-dashboard-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid rgba(255,125,142,.24);
+  border-radius: 999px;
+  color: #ffc0c9;
+  background: rgba(255,125,142,.06);
+  font-size: .68rem;
+  font-weight: 780;
+}
 
 .touch-main { min-height: 0; position: relative; overflow: hidden; }
 .touch-view {
@@ -228,6 +238,11 @@ button.home-card:active { transform: scale(.985); background: rgba(73,214,198,.0
   background: linear-gradient(135deg, #49d6c6, #85e5d6);
 }
 .touch-button.secondary { background: rgba(255,255,255,.05); }
+.touch-button.danger {
+  border-color: rgba(255,125,142,.35);
+  color: white;
+  background: rgba(255,125,142,.18);
+}
 .touch-button.wide { width: 100%; margin-top: 10px; }
 .touch-button:disabled { opacity: .5; }
 
@@ -496,6 +511,8 @@ button.home-card:active { transform: scale(.985); background: rgba(73,214,198,.0
 }
 .operator-logout { margin-top: 8px; }
 .boundary-note { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: #6f8797; font-size: .61rem; line-height: 1.4; }
+.exit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.exit-dialog { width: min(520px, calc(100vw - 24px)); }
 
 .touch-toast {
   position: fixed;

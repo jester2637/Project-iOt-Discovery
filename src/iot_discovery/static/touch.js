@@ -429,6 +429,24 @@
   $("systemRefreshButton").addEventListener("click", () => refreshCore());
   $("controlsRefreshButton").addEventListener("click", refreshControls);
 
+  const exitDialog = $("exitDashboardDialog");
+  $("exitDashboardButton").addEventListener("click", () => exitDialog.showModal());
+  $("closeExitDialog").addEventListener("click", () => exitDialog.close());
+  $("cancelExitButton").addEventListener("click", () => exitDialog.close());
+  $("confirmExitButton").addEventListener("click", async () => {
+    const button = $("confirmExitButton");
+    button.disabled = true;
+    button.textContent = "Exiting…";
+    try {
+      await getJson("/touch/exit", {method: "POST"});
+      toast("Returning to desktop");
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "Exit to desktop";
+      toast(String(error?.message || error), true);
+    }
+  });
+
   window.addEventListener("iot-operator-status", () => {
     if (state.view === "controls") refreshControls();
   });

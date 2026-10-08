@@ -19,6 +19,7 @@
         <button id="operatorButton" class="operator-button" type="button" aria-haspopup="dialog" aria-controls="operatorDialog">
           <span id="operatorState" class="status-pill operator-disabled"><i></i><span>Operator unavailable</span></span>
         </button>
+        <button id="exitDashboardButton" class="exit-dashboard-button" type="button" aria-haspopup="dialog" aria-controls="exitDashboardDialog" aria-label="Exit dashboard">Exit</button>
       </div>
     </header>
 
@@ -139,6 +140,20 @@
         <button id="operatorLogoutButton" class="touch-button secondary" type="button">End operator session</button>
       </div>
       <p class="boundary-note">The touchscreen uses the same short-lived operator session and server-side control gates as the main dashboard.</p>
+    </div>
+  </dialog>
+
+  <dialog id="exitDashboardDialog" class="touch-dialog exit-dialog">
+    <div class="dialog-header">
+      <div><p class="eyebrow">RECOVERY</p><h2>Exit dashboard?</h2></div>
+      <button id="closeExitDialog" class="dialog-close" type="button" aria-label="Cancel">×</button>
+    </div>
+    <div class="dialog-body">
+      <p class="operator-message">This closes Chromium kiosk mode and returns to the Raspberry Pi desktop. Project iOt keeps running in the background.</p>
+      <div class="exit-actions">
+        <button id="cancelExitButton" class="touch-button secondary" type="button">Stay in dashboard</button>
+        <button id="confirmExitButton" class="touch-button danger" type="button">Exit to desktop</button>
+      </div>
     </div>
   </dialog>
 

@@ -821,6 +821,36 @@ async def touch_dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "touch.html")
 
 
+async def _close_local_touch_kiosk() -> None:
+    """Close only a Chromium process launched in Project iOt kiosk mode."""
+    await asyncio.sleep(0.35)
+    proc_root = Path("/proc")
+    own_uid = os.getuid()
+    for proc_dir in proc_root.iterdir():
+        if not proc_dir.name.isdigit():
+            continue
+        try:
+            if proc_dir.stat().st_uid != own_uid:
+                continue
+            cmdline = (proc_dir / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+            if "chromium" not in cmdline or "--kiosk" not in cmdline:
+                continue
+            if "127.0.0.1:8080/touch" not in cmdline and "localhost:8080/touch" not in cmdline:
+                continue
+            os.kill(int(proc_dir.name), 15)
+        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
+            continue
+
+
+@app.post("/touch/exit", include_in_schema=False)
+async def exit_touch_dashboard(request: Request) -> dict[str, str]:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Touchscreen exit is local-only")
+    asyncio.create_task(_close_local_touch_kiosk())
+    return {"status": "closing"}
+
+
 @app.get("/api/info")
 async def api_info() -> dict[str, object]:
     return {"name": "Project iOt Discovery", "version": __version__, "docs": "/docs", "mcp": "/mcp/"}
