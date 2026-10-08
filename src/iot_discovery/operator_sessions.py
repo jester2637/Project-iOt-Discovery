@@ -148,6 +148,7 @@ class OperatorSessionManager:
                 "expires_at": session_expires,
                 "binding": self._binding(client_host, user_agent),
                 "csrf_digest": token_digest(csrf_token),
+                "csrf_token": csrf_token,
             }
             return IssuedOperatorSession(
                 cookie_value=cookie_value,
@@ -195,6 +196,17 @@ class OperatorSessionManager:
                 expires_at=iso_timestamp(expires_at),
                 reason="Operator session accepted.",
             )
+
+    def csrf_for_session(self, cookie_value: str | None, *, scheme: str, client_host: str | None, user_agent: str | None) -> str | None:
+        status = self.verify(cookie_value, scheme=scheme, client_host=client_host, user_agent=user_agent)
+        if not status.authenticated or not cookie_value:
+            return None
+        with self._lock:
+            record = self._records.get(token_digest(cookie_value))
+            if record is None:
+                return None
+            value = record.get("csrf_token")
+            return str(value) if value else None
 
     def revoke(self, cookie_value: str | None) -> None:
         if not cookie_value:

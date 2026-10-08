@@ -176,6 +176,25 @@ def test_operator_pair_route_uses_secure_http_only_cookie_and_csrf(monkeypatch, 
         assert client.get("/operator/session").json()["authenticated"] is False
 
 
+def test_authenticated_session_status_recovers_csrf(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(path))
+    token = "482731"
+    write_ticket(path, token, time.time() + 120)
+    with TestClient(app, base_url="https://iot.test") as client:
+        paired = client.post("/operator/pair", json={"token": token})
+        assert paired.status_code == 200
+        issued_csrf = paired.json()["csrf_token"]
+        status = client.get("/operator/session")
+        assert status.status_code == 200
+        assert status.headers["cache-control"] == "no-store"
+        body = status.json()
+        assert body["authenticated"] is True
+        assert body["csrf_token"] == issued_csrf
+        assert body["csrf_header"] == "X-IOT-Operator-CSRF"
+
+
 def test_plain_http_lan_pairing_route_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
     path = tmp_path / "pair.json"

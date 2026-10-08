@@ -1558,7 +1558,18 @@ async def operator_session_status(request: Request, response: Response) -> dict[
         request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
         client_host=client_host, user_agent=request.headers.get("user-agent"),
     )
-    return status.model_dump(mode="json")
+    payload = status.model_dump(mode="json")
+    if status.authenticated:
+        recovered_csrf = operator_sessions.csrf_for_session(
+            request.cookies.get(OPERATOR_COOKIE_NAME),
+            scheme=request.url.scheme,
+            client_host=client_host,
+            user_agent=request.headers.get("user-agent"),
+        )
+        if recovered_csrf:
+            payload["csrf_token"] = recovered_csrf
+            payload["csrf_header"] = OPERATOR_CSRF_HEADER
+    return payload
 
 
 @app.post("/operator/logout")

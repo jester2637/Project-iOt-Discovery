@@ -103,7 +103,11 @@ async function refreshOperatorStatus() {
     operatorUi.session = sessionResponse.ok
       ? await sessionResponse.json()
       : {authenticated: false, reason: "Operator session unavailable."};
-    if (sessionResponse.ok && operatorUi.session?.authenticated !== true) storeOperatorCsrf(null);
+    if (sessionResponse.ok && operatorUi.session?.authenticated === true && operatorUi.session?.csrf_token) {
+      storeOperatorCsrf(operatorUi.session.csrf_token);
+    } else if (sessionResponse.ok && operatorUi.session?.authenticated !== true) {
+      storeOperatorCsrf(null);
+    }
   } catch (_) {
     operatorUi.supported = false;
     operatorUi.policy = null;
