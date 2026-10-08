@@ -816,6 +816,11 @@ async def dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/touch", include_in_schema=False)
+async def touch_dashboard() -> FileResponse:
+    return FileResponse(STATIC_DIR / "touch.html")
+
+
 @app.get("/api/info")
 async def api_info() -> dict[str, object]:
     return {"name": "Project iOt Discovery", "version": __version__, "docs": "/docs", "mcp": "/mcp/"}
