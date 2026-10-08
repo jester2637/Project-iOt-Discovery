@@ -833,7 +833,7 @@ async def _close_local_touch_kiosk() -> None:
             if proc_dir.stat().st_uid != own_uid:
                 continue
             cmdline = (proc_dir / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
-            if "chromium" not in cmdline or "--kiosk" not in cmdline:
+            if "chromium" not in cmdline or not ("--kiosk" in cmdline or "--app=https://127.0.0.1:8080/touch" in cmdline):
                 continue
             if "127.0.0.1:8080/touch" not in cmdline and "localhost:8080/touch" not in cmdline:
                 continue
