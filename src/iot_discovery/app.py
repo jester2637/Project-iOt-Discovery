@@ -188,7 +188,7 @@ class ControlReadinessRequest(CommandPlanRequest):
 
 
 class OperatorPairRequest(BaseModel):
-    token: str = Field(min_length=20, max_length=256)
+    token: str = Field(min_length=6, max_length=7)
 
 
 class DeviceOverrideRequest(BaseModel):

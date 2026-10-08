@@ -83,7 +83,7 @@ def main() -> None:
     if not policy.enabled:
         raise SystemExit("Operator sessions are disabled. Enable them before generating a pairing ticket.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_urlsafe(24)
+    token = f"{secrets.randbelow(1_000_000):06d}"
     now = time.time()
     payload = {
         "version": 1,
@@ -95,7 +95,7 @@ def main() -> None:
     temp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     os.chmod(temp, 0o600)
     temp.replace(path)
-    print("One-time operator pairing token (expires in %ss):" % policy.pairing_ttl_seconds)
+    print("One-time operator pairing PIN (expires in %ss):" % policy.pairing_ttl_seconds)
     print(token)
     print("The token is stored only as a digest on disk and is consumed after one successful pairing.")
     print("Non-loopback pairing requires HTTPS.")

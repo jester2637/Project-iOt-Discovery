@@ -113,8 +113,8 @@ class OperatorSessionManager:
         user_agent: str | None,
     ) -> IssuedOperatorSession:
         policy = self._require_enabled_and_secure(scheme, client_host)
-        candidate = token.strip()
-        if len(candidate) < 20:
+        candidate = token.strip().replace(" ", "")
+        if len(candidate) != 6 or not candidate.isascii() or not candidate.isdigit():
             raise OperatorSessionError("Operator pairing failed.")
         path = pairing_file_path()
         with self._lock:
