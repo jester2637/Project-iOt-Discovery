@@ -242,17 +242,23 @@ async def _open_verified_klap_v2_basic(device: DeviceRecord, timeout: float = 3.
     expected_macs = {value.lower() for value in device.mac_addresses}
     timeout_seconds = max(1, int(math.ceil(timeout)))
     try:
-        probe, fresh_connection = await _discover_verified_target(
-            ipv4[0], expected_macs, timeout_seconds
-        )
-        try:
-            await probe.protocol.close()
-        except Exception:
-            pass
-        if not _requires_klap_v2(fresh_connection):
+        fresh_connection: dict[str, Any] = {}
+        for attempt in range(3):
+            probe, fresh_connection = await _discover_verified_target(
+                ipv4[0], expected_macs, timeout_seconds
+            )
+            try:
+                await probe.protocol.close()
+            except Exception:
+                pass
+            if _requires_klap_v2(fresh_connection):
+                break
+            if attempt < 2:
+                await asyncio.sleep(0.15)
+        else:
             raise KasaReadFailure(
                 "protocol", "transport_changed",
-                "Kasa device no longer reports the expected KLAP-v2 transport.",
+                "Kasa device persistently reports a transport other than the expected KLAP-v2 transport.",
             )
         return _build_klap_v2_device(
             ipv4[0], credentials, timeout_seconds, fresh_connection, dimmer=False

@@ -258,6 +258,60 @@ def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch)
     assert state.brightness == 37
 
 
+def test_klap_v2_transport_mismatch_retries_then_recovers(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    connections = [
+        {"device_family": "SMART.KASAPLUG", "encryption_type": "KLAP", "login_version": 2},
+        {"device_family": "IOT.SMARTPLUGSWITCH", "encryption_type": "KLAP", "login_version": 2},
+    ]
+    calls = []
+
+    async def fake_verified(*args, **kwargs):
+        calls.append(1)
+        return FakeDiscoveryDevice(), connections.pop(0)
+
+    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    monkeypatch.setattr(kasa_runtime, "_build_klap_v2_device", lambda *a, **k: FakeDevice())
+    state = asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
+    assert state.is_on is True
+    assert len(calls) == 2
+
+
+def test_klap_v2_transport_mismatch_fails_after_three_verified_observations(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    calls = []
+
+    async def fake_verified(*args, **kwargs):
+        calls.append(1)
+        return FakeDiscoveryDevice(), {
+            "device_family": "SMART.KASAPLUG", "encryption_type": "KLAP", "login_version": 2
+        }
+
+    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    with pytest.raises(KasaReadFailure) as excinfo:
+        asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
+    assert excinfo.value.reason == "transport_changed"
+    assert len(calls) == 3
+
+
+def test_klap_v2_identity_mismatch_still_fails_immediately(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    calls = []
+
+    async def fake_verified(*args, **kwargs):
+        calls.append(1)
+        raise KasaReadFailure("identity", "identity_mismatch", "identity mismatch")
+
+    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    with pytest.raises(KasaReadFailure) as excinfo:
+        asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
+    assert excinfo.value.reason == "identity_mismatch"
+    assert len(calls) == 1
+
+
 def test_klap_v2_builder_uses_v2_transport():
     connection = {
         "device_family": "IOT.SMARTPLUGSWITCH",
