@@ -367,39 +367,21 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
     timeout_seconds = max(1, int(math.ceil(timeout)))
     kasa_device = None
     try:
-        registry_connection = _registry_connection_metadata(device)
-        if _requires_klap_v2(registry_connection):
-            probe, fresh_connection = await _discover_verified_target(
-                ipv4[0], expected_macs, timeout_seconds
-            )
-            try:
-                await probe.protocol.close()
-            except Exception:
-                pass
-            if _requires_klap_v2(fresh_connection):
-                kasa_device = _build_klap_v2_device(
-                    ipv4[0], credentials, timeout_seconds, fresh_connection,
-                    dimmer="kasa.dimmer" in device.capabilities,
-                )
-            else:
-                kasa_device = await Discover.discover_single(
-                    ipv4[0], discovery_timeout=timeout_seconds,
-                    timeout=timeout_seconds, credentials=credentials,
-                )
-        else:
-            kasa_device = await Discover.discover_single(
-                ipv4[0], discovery_timeout=timeout_seconds,
-                timeout=timeout_seconds, credentials=credentials,
-            )
+        # Resolve the protocol fresh for every operation. Discovery metadata in the
+        # registry is observational and may change across scans; it must not pin
+        # the command path to a stale transport.
+        kasa_device = await Discover.discover_single(
+            ipv4[0], discovery_timeout=timeout_seconds,
+            timeout=timeout_seconds, credentials=credentials,
+        )
         if kasa_device is None:
             raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
-        if not _requires_klap_v2(registry_connection):
-            found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
-            if expected_macs and (not found_mac or found_mac not in expected_macs):
-                raise KasaReadFailure(
-                    "identity", "identity_mismatch",
-                    "Kasa device identity did not match the registry record.",
-                )
+        found_mac = str(getattr(kasa_device, "mac", "") or "").lower()
+        if expected_macs and (not found_mac or found_mac not in expected_macs):
+            raise KasaReadFailure(
+                "identity", "identity_mismatch",
+                "Kasa device identity did not match the registry record.",
+            )
         await kasa_device.update()
         return kasa_device
     except KasaReadFailure:
@@ -436,9 +418,6 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
 
 
 async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaState:
-    if _requires_klap_v2(_registry_connection_metadata(device)):
-        sysinfo = await _read_verified_klap_v2_sysinfo(device, timeout=timeout)
-        return _state_from_sysinfo(device, sysinfo)
     kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
     try:
         return KasaState(
@@ -490,14 +469,6 @@ async def execute_kasa_command(
     allowed_methods = {"turn_on", "turn_off", "set_brightness"}
     if method not in allowed_methods:
         raise ValueError(f"Kasa write method is not allowlisted: {method}")
-
-    if _requires_klap_v2(_registry_connection_metadata(device)):
-        state = await _execute_verified_klap_v2_raw(
-            device, method, plan.parameters, timeout=timeout
-        )
-        return KasaWriteResult(
-            operation=operation, executed=True, method=method, state=state
-        )
 
     kasa_device = await _open_verified_kasa_device(device, timeout=timeout)
     try:

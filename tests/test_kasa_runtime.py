@@ -232,7 +232,7 @@ def test_klap_v2_selection_is_narrow():
     }) is False
 
 
-def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch):
+def test_registry_klap_metadata_does_not_pin_current_read_transport(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
     monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
     fake_state = FakeDevice()
@@ -240,76 +240,48 @@ def test_klap_v2_read_verifies_identity_before_authenticated_update(monkeypatch)
 
     async def fake_single(host, **kwargs):
         calls.append(kwargs)
-        assert "credentials" not in kwargs
-        return FakeDiscoveryDevice()
-
-    def fake_builder(host, credentials, timeout_seconds, connection, *, dimmer=False):
-        assert credentials.username == "user@example.com"
-        assert connection["login_version"] == 2
-        assert dimmer is False
+        assert kwargs["credentials"].username == "user@example.com"
         return fake_state
 
     monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
-    monkeypatch.setattr(kasa_runtime, "_build_klap_v2_device", fake_builder)
     state = asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
     assert len(calls) == 1
-    assert fake_state.updated is False
+    assert fake_state.updated is True
     assert state.is_on is True
-    assert state.brightness == 37
+    assert state.brightness == 42
 
 
-def test_klap_v2_transport_mismatch_retries_then_recovers(monkeypatch):
+def test_current_protocol_unexpected_runtime_error_is_sanitized(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
     monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
-    connections = [
-        {"device_family": "SMART.KASAPLUG", "encryption_type": "KLAP", "login_version": 2},
-        {"device_family": "IOT.SMARTPLUGSWITCH", "encryption_type": "KLAP", "login_version": 2},
-    ]
-    calls = []
 
-    async def fake_verified(*args, **kwargs):
-        calls.append(1)
-        return FakeDiscoveryDevice(), connections.pop(0)
+    async def fake_single(*args, **kwargs):
+        raise TypeError("raw-sensitive-context-must-not-leak")
 
-    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
-    monkeypatch.setattr(kasa_runtime, "_build_klap_v2_device", lambda *a, **k: FakeDevice())
-    state = asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
-    assert state.is_on is True
-    assert len(calls) == 2
-
-
-def test_klap_v2_transport_mismatch_fails_after_three_verified_observations(monkeypatch):
-    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
-    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
-    calls = []
-
-    async def fake_verified(*args, **kwargs):
-        calls.append(1)
-        return FakeDiscoveryDevice(), {
-            "device_family": "SMART.KASAPLUG", "encryption_type": "KLAP", "login_version": 2
-        }
-
-    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
     with pytest.raises(KasaReadFailure) as excinfo:
         asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
-    assert excinfo.value.reason == "transport_changed"
-    assert len(calls) == 3
+    payload = excinfo.value.as_dict()
+    assert payload["category"] == "internal"
+    assert payload["reason"] == "unexpected_runtime_error"
+    assert payload["code"] == "TypeError"
+    assert "raw-sensitive-context-must-not-leak" not in str(payload)
 
 
-def test_klap_v2_identity_mismatch_still_fails_immediately(monkeypatch):
+def test_registry_klap_metadata_still_rejects_current_identity_mismatch(monkeypatch):
     monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
     monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
-    calls = []
+    fake = FakeDevice()
+    fake.mac = "00:11:22:33:44:55"
 
-    async def fake_verified(*args, **kwargs):
-        calls.append(1)
-        raise KasaReadFailure("identity", "identity_mismatch", "identity mismatch")
+    async def fake_single(host, **kwargs):
+        return fake
 
-    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
+    monkeypatch.setattr(kasa_runtime.Discover, "discover_single", fake_single)
     with pytest.raises(KasaReadFailure) as excinfo:
         asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
     assert excinfo.value.reason == "identity_mismatch"
-    assert len(calls) == 1
+    assert fake.updated is False
 
 
 def test_klap_v2_builder_uses_v2_transport():
@@ -350,23 +322,6 @@ def test_klap_v2_builder_uses_dimmer_runtime_when_registry_marks_dimmer():
         await device.protocol.close()
 
     asyncio.run(build_and_check())
-
-
-def test_unexpected_runtime_error_is_sanitized(monkeypatch):
-    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
-    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
-
-    async def fake_verified(*args, **kwargs):
-        raise TypeError("raw-sensitive-context-must-not-leak")
-
-    monkeypatch.setattr(kasa_runtime, "_discover_verified_target", fake_verified)
-    with pytest.raises(KasaReadFailure) as excinfo:
-        asyncio.run(read_kasa_state(_v2_device(), timeout=1.0))
-    payload = excinfo.value.as_dict()
-    assert payload["category"] == "internal"
-    assert payload["reason"] == "unexpected_runtime_error"
-    assert payload["code"] == "TypeError"
-    assert "raw-sensitive-context-must-not-leak" not in str(payload)
 
 
 def test_klap_v2_raw_brightness_uses_single_dimmer_query_and_basic_read(monkeypatch):
