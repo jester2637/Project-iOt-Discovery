@@ -306,12 +306,13 @@ async def _discover_internal(
         ephemeral_ble = sum(1 for item in all_observations if item.source.value == "ble" and item.metadata.get("ephemeral"))
         durable_observations = [item for item in all_observations if not item.metadata.get("ephemeral")]
         before = await registry.stats()
-        await registry.ingest_many(durable_observations)
+        ingested = await registry.ingest_many(durable_observations)
         current_devices = await registry.list_devices()
         after = await registry.stats()
         result: dict[str, object] = {
             "observations": sum(counts.values()),
-            "persisted_observations": len(durable_observations),
+            "persisted_observations": len(ingested),
+            "ambiguous_observations": after.get("ambiguous_observations", 0) - before.get("ambiguous_observations", 0),
             "ephemeral_ble": ephemeral_ble,
             "by_source": counts,
             "errors": errors,
@@ -326,6 +327,7 @@ async def _discover_internal(
                 "trigger": trigger,
                 "observations": result["observations"],
                 "persisted_observations": result["persisted_observations"],
+                "ambiguous_observations": result["ambiguous_observations"],
                 "ephemeral_ble": result["ephemeral_ble"],
                 "device_count": result["device_count"],
                 "new_devices": result["new_devices"],
@@ -3004,6 +3006,10 @@ async def operator_quick_control_inventory(request: Request, response: Response)
                 **described,
                 "state": {
                     key: snapshot.fields[key].value
+                    for key in QUICK_STATE_KEYS if key in snapshot.fields
+                },
+                "state_fields": {
+                    key: snapshot.fields[key].model_dump(mode="json")
                     for key in QUICK_STATE_KEYS if key in snapshot.fields
                 },
             })

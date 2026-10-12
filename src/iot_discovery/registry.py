@@ -59,6 +59,10 @@ def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> De
         device.metadata.setdefault("override", {})["note"] = str(note)
     return device
 
+class AmbiguousIdentityError(ValueError):
+    """Conflicting identity evidence must not create another device."""
+
+
 class DeviceRegistry:
     """Device registry with conservative identity resolution and optional persistence."""
 
@@ -69,6 +73,7 @@ class DeviceRegistry:
         self._lock = asyncio.Lock()
         self._store = store
         self._overrides: dict[str, dict[str, Any]] = {}
+        self._ambiguous_observations = 0
 
         if self._store is not None:
             self._overrides = {
@@ -108,13 +113,15 @@ class DeviceRegistry:
         if len(strong_candidates) == 1:
             return next(iter(strong_candidates))
         if len(strong_candidates) > 1:
-            return None
+            raise AmbiguousIdentityError("Multiple strong identity candidates.")
 
         ip_candidates: set[str] = set()
         for ip in observation.ip_addresses:
             ip_candidates.update(self._ip_index.get(ip, set()))
         if len(ip_candidates) == 1:
             return next(iter(ip_candidates))
+        if len(ip_candidates) > 1:
+            raise AmbiguousIdentityError("Multiple IP identity candidates.")
         return None
 
     @staticmethod
@@ -200,26 +207,48 @@ class DeviceRegistry:
     async def ingest(self, observation: Observation) -> DeviceRecord:
         observation = self._normalize(observation)
         async with self._lock:
-            device_id = self._find_match(observation)
+            try:
+                device_id = self._find_match(observation)
+            except AmbiguousIdentityError:
+                self._ambiguous_observations += 1
+                raise
             if device_id is None:
                 device = DeviceRecord(id=str(uuid4()), created_at=utcnow(), last_seen=observation.observed_at)
                 self._devices[device.id] = device
             else:
                 device = self._devices[device_id]
 
+            previous_ble = set(device.ble_addresses)
             self._merge(device, observation)
             device.confidence = self._confidence(device)
             _apply_classification(device)
             _apply_override(device, self._overrides.get(device.id))
-            self._rebuild_indexes()
+            # All identity sets grow except rotating BLE addresses.
+            for address in previous_ble - device.ble_addresses:
+                key = f"ble:{address}"
+                self._strong_index[key].discard(device.id)
+                if not self._strong_index[key]:
+                    del self._strong_index[key]
+            self._reindex(device)
             if self._store is not None:
-                self._store.save_ingest(device, observation)
+                # Retain the lock until persistence finishes, even on cancellation.
+                write = asyncio.create_task(asyncio.to_thread(
+                    self._store.save_ingest, device.model_copy(deep=True), observation
+                ))
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    await write
+                    raise
             return device.model_copy(deep=True)
 
     async def ingest_many(self, observations: list[Observation]) -> list[DeviceRecord]:
         results: list[DeviceRecord] = []
         for observation in observations:
-            results.append(await self.ingest(observation))
+            try:
+                results.append(await self.ingest(observation))
+            except AmbiguousIdentityError:
+                continue
         return results
 
     async def set_override(
@@ -302,13 +331,14 @@ class DeviceRegistry:
             devices = list(self._devices.values())
         stats = {
             "devices": len(devices),
+            "ambiguous_observations": self._ambiguous_observations,
             "with_ip": sum(bool(item.ip_addresses) for item in devices),
             "with_mac": sum(bool(item.mac_addresses) for item in devices),
             "with_ble": sum(bool(item.ble_addresses) for item in devices),
             "multi_source": sum(len(item.sources) > 1 for item in devices),
         }
         if self._store is not None:
-            stats["observations"] = self._store.observation_count()
+            stats["observations"] = await asyncio.to_thread(self._store.observation_count)
         return stats
 
     async def category_counts(self) -> dict[str, int]:

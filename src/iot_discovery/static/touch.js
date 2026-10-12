@@ -10,6 +10,7 @@
     domain: "all",
     quick: null,
     quickBusy: new Set(),
+    quickRefreshSequence: 0,
     toastTimer: null,
     refreshing: false,
   };
@@ -234,7 +235,8 @@
     const s = device.state || {};
     const bits = [];
     if (hasOp(device, "power.set")) {
-      bits.push(s["power.on"] === true ? "On" : s["power.on"] === false ? "Off" : "State unknown");
+      const label = s["power.on"] === true ? "On" : s["power.on"] === false ? "Off" : "State unknown";
+      bits.push(device.state_fields?.["power.on"]?.fresh === false ? "Last known: " + label + " (stale)" : label);
     }
     if (s["media.transport_state"]) {
       bits.push(String(s["media.transport_state"]).replaceAll("_", " ").toLowerCase());
@@ -279,6 +281,7 @@
   }
 
   function renderControls() {
+    if (state.quickBusy.size) return;
     const root = $("touchControls");
     const op = window.iotOperator;
     if (!op) {
@@ -329,6 +332,8 @@
   }
 
   async function refreshControls() {
+    if (state.quickBusy.size) return;
+    const sequence = ++state.quickRefreshSequence;
     const op = window.iotOperator;
     if (!op) return renderControls();
     const status = op.getStatus();
@@ -337,8 +342,11 @@
       return renderControls();
     }
     try {
-      state.quick = await op.quickControlInventory();
+      const inventory = await op.quickControlInventory();
+      if (sequence !== state.quickRefreshSequence || state.quickBusy.size) return;
+      state.quick = inventory;
     } catch (error) {
+      if (sequence !== state.quickRefreshSequence || state.quickBusy.size) return;
       state.quick = null;
       $("touchControls").innerHTML = `<div class="empty-card">${esc(error?.message || error)}</div>`;
       return;
@@ -363,22 +371,33 @@
     if (!device) return;
     const msg = card?.querySelector(".control-msg");
     state.quickBusy.add(deviceId);
+    ++state.quickRefreshSequence;
+    const inputs = card ? [...card.querySelectorAll("button, input")] : [];
+    inputs.forEach((input) => { input.disabled = true; });
+    card?.setAttribute("aria-busy", "true");
     if (msg) { msg.textContent = "Sending…"; msg.classList.remove("error"); }
 
     try {
-      await window.iotOperator.quickControl(deviceId, operation, quickParams(operation, value));
+      const result = await window.iotOperator.quickControl(deviceId, operation, quickParams(operation, value));
+      if (result?.executed === false) throw new Error("Device command was not executed.");
       if (msg) msg.textContent = "Done";
       if (navigator.vibrate) {
         try { navigator.vibrate(10); } catch (_) { /* optional */ }
       }
-      setTimeout(refreshControls, 700);
     } catch (error) {
+      toast(String(error?.message || error) + " State may be uncertain; refreshing.", true);
       if (msg) {
         msg.textContent = String(error?.message || error);
         msg.classList.add("error");
       }
     } finally {
       state.quickBusy.delete(deviceId);
+      try {
+        await refreshControls();
+      } finally {
+        inputs.forEach((input) => { input.disabled = false; });
+        card?.setAttribute("aria-busy", "false");
+      }
     }
   }
 
@@ -386,14 +405,12 @@
     const control = event.target.closest("[data-op]");
     if (!control) return;
     const card = control.closest(".touch-control-card");
-    if (!card) return;
+    if (!card || control.disabled || state.quickBusy.has(card.dataset.device)) return;
     const operation = control.dataset.op;
     if (operation === "power.set") {
       const next = control.getAttribute("aria-checked") !== "true";
-      control.setAttribute("aria-checked", String(next));
-      card.classList.toggle("is-on", next);
       sendQuick(card.dataset.device, operation, next, card);
-    } else if (operation.startsWith("media.")) {
+    } else if (["media.play", "media.pause", "media.stop"].includes(operation)) {
       sendQuick(card.dataset.device, operation, null, card);
     }
   });
