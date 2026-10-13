@@ -6,7 +6,7 @@
     "light.set_brightness": "light.brightness",
     "media.set_volume": "media.volume",
   };
-  const view = {inventory: null, error: "", busy: new Set(), timer: null, structure: ""};
+  const view = {inventory: null, error: "", busy: new Set(), timer: null, structure: "", refreshSequence: 0};
   const $q = (id) => document.getElementById(id);
   const esc = (value) => (typeof escapeHtml === "function" ? escapeHtml(value) : String(value));
 
@@ -42,16 +42,20 @@
   }
 
   // ---- data -----------------------------------------------------------
-  async function refreshInventory() {
+  async function refreshInventory(allowBusy = false) {
+    const sequence = ++view.refreshSequence;
     if (!paired()) {
       view.inventory = null;
       view.error = "";
       return render();
     }
     try {
-      view.inventory = await operator().quickControlInventory();
+      const inventory = await operator().quickControlInventory();
+      if (sequence !== view.refreshSequence || (view.busy.size && !allowBusy) || !paired()) return;
+      view.inventory = inventory;
       view.error = "";
     } catch (error) {
+      if (sequence !== view.refreshSequence || (view.busy.size && !allowBusy)) return;
       view.error = String(error?.message || error);
     }
     render();
@@ -171,10 +175,16 @@
     const sub = card.querySelector(".qc-sub");
     const transport = state["media.transport_state"];
     const bits = [];
-    if (toggle) bits.push(state["power.on"] === true ? "On" : state["power.on"] === false ? "Off" : "State unknown");
+    if (toggle) {
+      const stale = device.state_fields?.["power.on"]?.fresh !== true;
+      const label = state["power.on"] === true ? "On" : state["power.on"] === false ? "Off" : "State unknown";
+      bits.push(stale ? `${label} (stale)` : label);
+    }
     if (transport) bits.push(String(transport).replace(/_/g, " ").toLowerCase());
     sub.textContent = bits.join(" · ");
-    card.classList.toggle("is-busy", view.busy.has(device.device_id));
+    const busy = view.busy.has(device.device_id);
+    card.classList.toggle("is-busy", busy);
+    card.querySelectorAll("button, input").forEach((control) => { control.disabled = busy; });
   }
 
   // ---- actions --------------------------------------------------------
@@ -202,26 +212,26 @@
     const entry = deviceEntry(deviceId);
     const card = cardFor(deviceId);
     if (!entry || !card || view.busy.has(deviceId)) return;
-    const stateKey = STATE_KEY[op];
-    const previous = stateKey ? entry.state?.[stateKey] : undefined;
     view.busy.add(deviceId);
-    if (stateKey) entry.state = {...entry.state, [stateKey]: value};
+    ++view.refreshSequence; // Invalidate any inventory read started before this command.
     syncCard(entry);
     say(card, "Sending…");
     try {
-      await operator().quickControl(deviceId, op, parametersFor(op, value));
-      if (op === "media.play") entry.state = {...entry.state, "media.transport_state": "playing"};
-      if (op === "media.pause") entry.state = {...entry.state, "media.transport_state": "paused"};
-      if (op === "media.stop") entry.state = {...entry.state, "media.transport_state": "stopped"};
-      say(card, "Done");
+      const result = await operator().quickControl(deviceId, op, parametersFor(op, value));
+      if (result?.executed !== true || result?.verified === false) {
+        throw new Error("Command execution was not confirmed.");
+      }
+      say(card, "Command sent");
     } catch (error) {
-      if (stateKey) entry.state = {...entry.state, [stateKey]: previous};
-      say(card, String(error?.message || error), true);
+      say(card, `${String(error?.message || error)} State uncertain; refreshing.`, true);
     } finally {
-      view.busy.delete(deviceId);
-      syncCard(entry);
+      try {
+        await refreshInventory(true);
+      } finally {
+        view.busy.delete(deviceId);
+        syncCard(deviceEntry(deviceId) || entry);
+      }
       if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) { /* optional */ } }
-      setTimeout(() => { if (view.busy.size === 0) refreshInventory(); }, 1200);
     }
   }
 
@@ -229,7 +239,7 @@
   root.addEventListener("click", (event) => {
     if (event.target.closest(".qc-retry")) return refreshInventory();
     const control = event.target.closest(".qc-toggle, .qc-transport");
-    if (!control) return;
+    if (!control || control.disabled) return;
     const card = control.closest(".qc-card");
     if (control.classList.contains("qc-toggle")) {
       send(card.dataset.device, "power.set", control.getAttribute("aria-checked") !== "true");
