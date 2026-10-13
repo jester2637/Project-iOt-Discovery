@@ -103,3 +103,28 @@ then gather failure-stage evidence if intermittent Kasa errors recur. Duplicate
 migration still needs a reviewed identity mapping and an offline maintenance
 window. Keep unsupported integrations and roadmap features separate from verified
 working capability; do not expand provider write authority as part of stabilization.
+
+## Post-restart Kasa diagnosis and transport fix
+
+Confirmed production restart at 2026-10-12 20:54:09 EDT (PID 360009), source
+f19bc9a; health returned OK in 0.37 seconds, device count remained 11,396,
+and served phone JavaScript matched the checked-out file.
+
+Three Office state reads produced failure/success/failure. Both failures were
+authentication failures at initial_state. Five subsequent unauthenticated
+discovery probes showed the same target alternating XOR and IOT.KLAP with
+login_version=2. Installed python-kasa 0.10.2 get_protocol selects KlapTransport
+(v1) for all IOT.KLAP advertisements, ignoring that login version.
+
+The runtime now replaces this transport with the existing KlapTransportV2
+builder only after fresh discovery passes the MAC identity check and explicitly
+advertises IOT.KLAP v2. Cached registry metadata does not select the transport.
+The superseded discovery protocol is closed before the replacement is built.
+No retries or physical writes were added.
+
+Validation: 34 focused Kasa tests passed, including fresh-v2 selection,
+identity mismatch rejection, credential gates, and cancellation cleanup.
+Six consecutive read-only Office requests from the patched worktree succeeded
+in 0.20-0.66 seconds, including one using corrected KLAP-v2. This establishes
+a successful live v2 read, not long-term reliability or physical-write acceptance.
+The running service needs another authorized restart to load this new fix.

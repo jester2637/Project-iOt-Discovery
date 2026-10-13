@@ -392,6 +392,21 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
                 "identity", "identity_mismatch",
                 "Kasa device identity did not match the registry record.",
             )
+        # python-kasa 0.10.2 maps every IOT.KLAP advertisement to v1.
+        # Some IOT devices explicitly advertise login_version=2; honor only
+        # fresh identity-verified metadata, never a cached registry transport.
+        connection = _connection_metadata(kasa_device)
+        if _requires_klap_v2(connection):
+            probe = kasa_device
+            kasa_device = None
+            try:
+                await probe.protocol.close()
+            except Exception:
+                pass
+            kasa_device = _build_klap_v2_device(
+                ipv4[0], credentials, timeout_seconds, connection,
+                dimmer='kasa.dimmer' in device.capabilities,
+            )
         stage = 'initial_state'
         await kasa_device.update()
         return kasa_device

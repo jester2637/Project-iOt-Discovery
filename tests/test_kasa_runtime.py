@@ -408,3 +408,56 @@ def test_read_failure_reports_stage_without_sensitive_details(monkeypatch, fail_
     assert payload['stage'] == fail_at
     assert payload['category'] == 'authentication'
     assert 'secret-must-not-leak' not in str(payload)
+
+
+def test_fresh_iot_klap_v2_replaces_library_v1_before_update(monkeypatch):
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_USERNAME', 'user@example.com')
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_PASSWORD', 'not-a-real-secret')
+    calls = []
+
+    class Probe(FakeDiscoveryDevice):
+        async def update(self):
+            raise AssertionError('Wrong library-selected transport must never authenticate')
+
+    class Protocol:
+        async def close(self):
+            calls.append('probe_closed')
+
+    probe = Probe()
+    probe.protocol = Protocol()
+    corrected = FakeDevice()
+
+    async def discover(*args, **kwargs):
+        return probe
+
+    def build(host, credentials, timeout, connection, *, dimmer):
+        assert calls == ['probe_closed']
+        assert connection['login_version'] == 2
+        assert dimmer is True
+        calls.append('built_v2')
+        return corrected
+
+    monkeypatch.setattr(kasa_runtime.Discover, 'discover_single', discover)
+    monkeypatch.setattr(kasa_runtime, '_build_klap_v2_device', build)
+    state = asyncio.run(read_kasa_state(_device()))
+    assert corrected.updated is True
+    assert state.is_on is True
+    assert calls == ['probe_closed', 'built_v2']
+
+
+def test_fresh_v2_identity_mismatch_never_builds_transport(monkeypatch):
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_USERNAME', 'user@example.com')
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_PASSWORD', 'not-a-real-secret')
+    probe = FakeDiscoveryDevice()
+    probe.mac = '00:11:22:33:44:55'
+
+    async def discover(*args, **kwargs):
+        return probe
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Cannot build transport for wrong identity')
+
+    monkeypatch.setattr(kasa_runtime.Discover, 'discover_single', discover)
+    monkeypatch.setattr(kasa_runtime, '_build_klap_v2_device', forbidden)
+    with pytest.raises(KasaReadFailure, match='identity'):
+        asyncio.run(read_kasa_state(_device()))
