@@ -421,7 +421,10 @@ async def _publish_provider_read(device_id: str, provider_read: Any) -> dict[str
 
 def _safe_kasa_state_error(exc: Exception) -> dict[str, str]:
     if isinstance(exc, KasaReadFailure):
-        return {"category": exc.category, "reason": exc.reason}
+        payload = {'category': exc.category, 'reason': exc.reason}
+        if exc.stage:
+            payload['stage'] = exc.stage
+        return payload
     if isinstance(exc, KasaCredentialsNotConfigured):
         return {"category": "credentials", "reason": "credentials_not_configured"}
     return {"category": "internal", "reason": type(exc).__name__}
@@ -3069,7 +3072,10 @@ async def operator_quick_control(
             STORE.save_control_audit(
                 device_id=target.id, adapter_id=plan.adapter_id, operation=body.operation,
                 outcome="operator_quick_error",
-                detail={"error": f"{type(exc).__name__}: {exc}", "parameters": parameters},
+                detail={
+                    'error': f'{type(exc).__name__}: {exc}', 'parameters': parameters,
+                    **({'failure': exc.as_dict()} if isinstance(exc, KasaReadFailure) else {}),
+                },
             )
             if isinstance(exc, HTTPException):
                 raise

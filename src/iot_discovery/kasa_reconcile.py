@@ -17,6 +17,8 @@ from .registry import DeviceRegistry
 def _safe_failure(exc: Exception) -> dict[str, str]:
     if isinstance(exc, KasaReadFailure):
         payload = {"category": exc.category, "reason": exc.reason}
+        if exc.stage:
+            payload['stage'] = exc.stage
         if exc.code:
             payload["code"] = exc.code
         return payload

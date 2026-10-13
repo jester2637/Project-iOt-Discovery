@@ -26,6 +26,7 @@ class KasaCredentialsNotConfigured(RuntimeError):
 
 class KasaReadFailure(RuntimeError):
     def __init__(self, category: str, reason: str, message: str, *, code: str | None = None):
+        self.stage: str | None = None
         self.category = category
         self.reason = reason
         self.message = message
@@ -39,6 +40,8 @@ class KasaReadFailure(RuntimeError):
             "reason": self.reason,
             "message": self.message,
         }
+        if self.stage:
+            payload['stage'] = self.stage
         if self.code:
             payload["code"] = self.code
         return payload
@@ -145,7 +148,7 @@ def _alias_from_device(device: object) -> str | None:
     return value or None
 
 
-def _safe_library_failure(exc: KasaException) -> KasaReadFailure:
+def _classify_library_failure(exc: KasaException) -> KasaReadFailure:
     error_code = getattr(exc, "error_code", None)
     code = getattr(error_code, "name", None) if error_code is not None else None
     if isinstance(exc, AuthenticationError):
@@ -162,6 +165,12 @@ def _safe_library_failure(exc: KasaException) -> KasaReadFailure:
     if "connection" in type(exc).__name__.lower():
         return KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.", code=code)
     return KasaReadFailure("protocol", "protocol_error", "Kasa protocol request failed.", code=code)
+
+
+def _safe_library_failure(exc: KasaException, *, stage: str | None = None) -> KasaReadFailure:
+    failure = _classify_library_failure(exc)
+    failure.stage = stage
+    return failure
 
 
 def _connection_metadata(device: object) -> dict[str, Any]:
@@ -366,6 +375,7 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
     expected_macs = {value.lower() for value in device.mac_addresses}
     timeout_seconds = max(1, int(math.ceil(timeout)))
     kasa_device = None
+    stage = 'discovery'
     try:
         # Resolve the protocol fresh for every operation. Discovery metadata in the
         # registry is observational and may change across scans; it must not pin
@@ -382,6 +392,7 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
                 "identity", "identity_mismatch",
                 "Kasa device identity did not match the registry record.",
             )
+        stage = 'initial_state'
         await kasa_device.update()
         return kasa_device
     except asyncio.CancelledError:
@@ -404,7 +415,7 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
                 await kasa_device.protocol.close()
             except Exception:
                 pass
-        raise _safe_library_failure(exc) from exc
+        raise _safe_library_failure(exc, stage=stage) from exc
     except OSError as exc:
         if kasa_device is not None:
             try:
@@ -488,14 +499,16 @@ async def execute_kasa_command(
             action = getattr(kasa_device, method, None)
         if not callable(action):
             raise RuntimeError(f"Kasa device does not support required method: {method}")
+        stage = 'write'
         try:
             if method == "set_brightness":
                 await action(int(plan.parameters["brightness"]))
             else:
                 await action()
+            stage = 'state_confirmation'
             await kasa_device.update()
         except KasaException as exc:
-            raise _safe_library_failure(exc) from exc
+            raise _safe_library_failure(exc, stage=stage) from exc
         state = KasaState(
             device_id=device.id,
             device_name=device.display_name,

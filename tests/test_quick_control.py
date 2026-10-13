@@ -354,3 +354,21 @@ def test_unauthenticated_session_status_never_reaches_executor(monkeypatch):
         response = c.post(f"/operator/quick-control/{DIMMER_ID}", headers=HEADERS,
                           json={"operation": "power.set", "parameters": {"on": True}})
     assert response.status_code == 403
+
+
+def test_quick_error_audit_preserves_kasa_failure_stage(monkeypatch):
+    from iot_discovery.kasa_runtime import KasaReadFailure
+    enable(monkeypatch)
+
+    async def fail(*args, **kwargs):
+        error = KasaReadFailure('timeout', 'device_timeout', 'Kasa device state request timed out.')
+        error.stage = 'state_confirmation'
+        raise error
+
+    audits = wire(monkeypatch, execute=fail)
+    with client() as c:
+        response = c.post(f'/operator/quick-control/{DIMMER_ID}', headers=HEADERS,
+                          json={'operation': 'power.set', 'parameters': {'on': True}})
+    assert response.status_code == 502
+    assert audits[-1]['detail']['failure']['stage'] == 'state_confirmation'
+    assert audits[-1]['outcome'] == 'operator_quick_error'

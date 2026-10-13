@@ -191,3 +191,33 @@ def test_kasa_runtime_rechecks_global_policy_before_network(monkeypatch):
                 authorization=allowed("power.set"),
             )
         )
+
+
+@pytest.mark.parametrize('fail_at', ['write', 'state_confirmation'])
+def test_command_failure_stage_never_repeats_write(monkeypatch, fail_at):
+    enable_policy(monkeypatch, 'power.set')
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_WRITE_ENABLED', '1')
+
+    class Device(FakeKasaDevice):
+        async def turn_on(self):
+            await super().turn_on()
+            if fail_at == 'write':
+                raise kasa_runtime.KasaTimeoutError('private-transport-detail')
+
+        async def update(self):
+            raise kasa_runtime.KasaTimeoutError('private-transport-detail')
+
+    device = Device()
+
+    async def open_device(*args, **kwargs):
+        return device
+
+    monkeypatch.setattr(kasa_runtime, '_open_verified_kasa_device', open_device)
+    with pytest.raises(kasa_runtime.KasaReadFailure) as error:
+        asyncio.run(execute_kasa_command(
+            kasa_device(), 'power.set', {'on': True}, authorization=allowed('power.set'),
+        ))
+    assert error.value.as_dict()['stage'] == fail_at
+    assert 'private-transport-detail' not in str(error.value.as_dict())
+    assert device.calls == [('turn_on', None)]
+    assert device.protocol.closed is True

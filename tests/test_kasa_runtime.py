@@ -385,3 +385,26 @@ def test_cancelled_authenticated_update_closes_protocol(monkeypatch):
         assert closed == [True]
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('fail_at', ['discovery', 'initial_state'])
+def test_read_failure_reports_stage_without_sensitive_details(monkeypatch, fail_at):
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_USERNAME', 'user@example.com')
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_PASSWORD', 'not-a-real-secret')
+
+    class Device(FakeDevice):
+        async def update(self):
+            raise kasa_runtime.AuthenticationError('secret-must-not-leak')
+
+    async def discover(*args, **kwargs):
+        if fail_at == 'discovery':
+            raise kasa_runtime.AuthenticationError('secret-must-not-leak')
+        return Device()
+
+    monkeypatch.setattr(kasa_runtime.Discover, 'discover_single', discover)
+    with pytest.raises(KasaReadFailure) as error:
+        asyncio.run(read_kasa_state(_device()))
+    payload = error.value.as_dict()
+    assert payload['stage'] == fail_at
+    assert payload['category'] == 'authentication'
+    assert 'secret-must-not-leak' not in str(payload)
