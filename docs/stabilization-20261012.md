@@ -71,3 +71,35 @@ revalidate mappings and external references, and use a transactional migration
 that preserves observation history, identity keys, and timestamp bounds.
 The planner does not establish physical-device identity beyond exact stored
 payload equivalence. Three focused planner tests passed on the Pi.
+
+## Continued stabilization checkpoint
+
+Additional fixes on the stabilization branch:
+- Close Kasa protocols when authenticated updates are cancelled.
+- Close every discovered Kasa protocol when parsing any discovery record fails.
+- Record sanitized Kasa failure stages (discovery, initial_state, write,
+  state_confirmation), including quick-control audit details. Never replay writes.
+- Reject quick-control success when the executor returns false or omits executed.
+- Phone controls now avoid speculative power/media state, disable controls during
+  commands and reconciliation, discard older refresh responses, and label stale data.
+- Health tests exercise both discovery settings without starting scan workers.
+- Prepare a GitHub Actions template for Python 3.13 tests and both Node 24 UI
+  behavior suites at docs/ci-tests-workflow.yml. GitHub rejected activation because
+  the connected OAuth app lacks workflow scope. Original commit is preserved on
+  local checkpoint/ci-workflow-20261012; no active workflow was published.
+
+Validation: 772 Python tests passed with auto-discovery and physical-write gates
+disabled in the test environment. Five touchscreen and four phone behavior
+scenarios passed using Node 24.19.0; phone source/test hashes matched the Pi copies.
+A live health read succeeded in 0.8 seconds; an Office read-only state request
+succeeded in 1.41 seconds. This single read does not establish Kasa reliability.
+
+Deployment: the running production process still uses commit 02068b4.
+New backend fixes require an authorized systemd restart after fast-forwarding the
+production checkout. No physical-device commands or duplicate deletions were run.
+
+Next: authorize/install CI, activate the tested build during an authorized restart,
+then gather failure-stage evidence if intermittent Kasa errors recur. Duplicate
+migration still needs a reviewed identity mapping and an offline maintenance
+window. Keep unsupported integrations and roadmap features separate from verified
+working capability; do not expand provider write authority as part of stabilization.
