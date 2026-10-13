@@ -41,3 +41,33 @@ Existing duplicate records are deliberately preserved. Ambiguous observations wi
 Database cleanup requires a verified consistent backup and reviewed mappings that preserve canonical IDs, allowlists, overrides, and audit relationships.
 Kasa authentication failures, bounded command deadlines, phone-dashboard parity, and persistent trusted-panel enrollment remain open.
 Hardware acceptance and a discovery soak are still required after restart.
+
+## Follow-up: verified snapshot and cleanup planning
+
+The running service remained at 11,396 devices for approximately eight hours,
+while rejecting 1,121 ambiguous sightings and continuing normal discovery.
+
+A read-only pinned SQLite transaction produced a complete 2,856,656,896-byte
+snapshot at /home/iotuser/iot-backups/verified-snapshot-20261012.sqlite3.
+The copy passed PRAGMA quick_check and contained 11,396 devices. The previous
+.incomplete backup remains unusable.
+
+scripts/plan_duplicate_cleanup.py is a read-only planner with no apply mode.
+It compares mDNS-only records after removing only ID and creation/last-seen
+timestamps, excluding records with MAC, BLE, or service IDs. It checks all text
+fields in other tables for references, including embedded JSON. Observations
+and identity keys are counted for preservation, not proposed for deletion.
+Multiple protected IDs block a group; one protected ID becomes its canonical ID.
+
+The snapshot plan found five exact-payload groups of 4,410, 2,695, 2,050,
+2,049, and 101 records: 11,300 possible redirects, with no protected references
+found in the scanned database tables. External client/configuration references
+are not covered. Plan saved privately on the Pi:
+ /home/iotuser/iot-backups/duplicate-cleanup-plan-20261012.json
+
+No production records were changed. Before an actual migration: stop the
+service through authorized administration, take a fresh verified backup,
+revalidate mappings and external references, and use a transactional migration
+that preserves observation history, identity keys, and timestamp bounds.
+The planner does not establish physical-device identity beyond exact stored
+payload equivalence. Three focused planner tests passed on the Pi.
