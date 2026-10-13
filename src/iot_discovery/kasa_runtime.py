@@ -384,6 +384,13 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
             )
         await kasa_device.update()
         return kasa_device
+    except asyncio.CancelledError:
+        if kasa_device is not None:
+            try:
+                await kasa_device.protocol.close()
+            except Exception:
+                pass
+        raise
     except KasaReadFailure:
         if kasa_device is not None:
             try:

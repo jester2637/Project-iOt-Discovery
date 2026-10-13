@@ -352,3 +352,36 @@ def test_klap_v2_raw_brightness_uses_single_dimmer_query_and_basic_read(monkeypa
     ]
     assert state.brightness == 50
     assert state.is_on is True
+
+
+def test_cancelled_authenticated_update_closes_protocol(monkeypatch):
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_USERNAME', 'user@example.com')
+    monkeypatch.setenv('IOT_DISCOVERY_KASA_PASSWORD', 'not-a-real-secret')
+
+    async def scenario():
+        entered = asyncio.Event()
+        closed = []
+
+        class Protocol:
+            async def close(self):
+                closed.append(True)
+
+        class Device(FakeDevice):
+            protocol = Protocol()
+
+            async def update(self):
+                entered.set()
+                await asyncio.Future()
+
+        async def discover(*args, **kwargs):
+            return Device()
+
+        monkeypatch.setattr(kasa_runtime.Discover, 'discover_single', discover)
+        task = asyncio.create_task(read_kasa_state(_device()))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert closed == [True]
+
+    asyncio.run(scenario())
