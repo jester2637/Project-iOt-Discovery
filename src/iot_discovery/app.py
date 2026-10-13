@@ -3056,6 +3056,8 @@ async def operator_quick_control(
             result = await execute_control_command(
                 target, plan.adapter_id, body.operation, parameters, authorization=consumed,
             )
+            if not bool(getattr(result, 'executed', False)):
+                raise RuntimeError('Control executor did not confirm command execution.')
             verified = None
             state_key = _QUICK_VERIFIED_STATE.get(body.operation)
             provider_id = "kasa-local" if plan.adapter_id == "kasa-local" else None
