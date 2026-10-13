@@ -16,11 +16,16 @@ def quote(name):
 def build_plan(connection):
     groups = defaultdict(list)
     total = 0
+    ip_members = defaultdict(set)
+    device_ips = {}
     for device_id, created_at, raw in connection.execute(
         'SELECT id, created_at, record_json FROM devices'
     ):
         total += 1
         record = json.loads(raw)
+        device_ips[device_id] = set(record.get('ip_addresses', []))
+        for address in device_ips[device_id]:
+            ip_members[address].add(device_id)
         if record.get('sources') != ['mdns'] or any(
             record.get(key) for key in ('mac_addresses', 'ble_addresses', 'service_ids')
         ):
@@ -65,10 +70,18 @@ def build_plan(connection):
         referenced = [device_id for _, device_id in rows if device_id in protected]
         canonical = referenced[0] if len(referenced) == 1 else rows[0][1]
         blocked = len(referenced) > 1
+        members = {device_id for _, device_id in rows}
+        overlapping = set()
+        for device_id in members:
+            for address in device_ips[device_id]:
+                overlapping.update(ip_members[address])
+        overlapping.difference_update(members)
         output.append({
             'fingerprint': fingerprint,
             'member_count': len(rows),
             'status': 'blocked_multiple_protected_ids' if blocked else 'candidate_requires_offline_review',
+            'shared_ip_review_required': bool(overlapping),
+            'outside_group_shared_ip_count': len(overlapping),
             'canonical_id': None if blocked else canonical,
             'protected_references': {key: sorted(protected[key]) for key in referenced},
             'proposed_redirects': {} if blocked else {
@@ -86,6 +99,7 @@ def build_plan(connection):
         'requirements_before_apply': [
             'Verified backup and stopped service; revalidate against the current database.',
             'Review mappings and references in external configuration and clients.',
+            'Resolve shared-IP evidence outside each group; IP overlap is not proof of identity.',
             'Preserve observation history, identity keys, and earliest/latest timestamps.',
             'Use a separate transactional migration; this planner has no apply mode.',
         ],

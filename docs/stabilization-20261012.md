@@ -128,3 +128,31 @@ Six consecutive read-only Office requests from the patched worktree succeeded
 in 0.20-0.66 seconds, including one using corrected KLAP-v2. This establishes
 a successful live v2 read, not long-term reliability or physical-write acceptance.
 The running service needs another authorized restart to load this new fix.
+
+## October 13 follow-up
+
+Confirmed user restart loaded a7bf4a1 at October 12 20:57:09 EDT, PID 360158.
+Immediate post-restart verification passed six Office reads plus one read each
+for HS200, HS220, KS200M and KS230; both sampled dimmers returned brightness.
+
+At approximately October 13 01:39 EDT, the same service process remained active.
+Health returned OK in 1.05 seconds. Device count remained 11,396, with 434
+ambiguous observations rejected since restart and 2,711,821 observations stored.
+A fresh read-only sample of all four models passed (1.54-3.52 seconds). These
+samples support the transport fix but do not establish uninterrupted fleet
+reliability or validate physical writes.
+
+The duplicate plan needed an additional warning: all five exact-payload groups
+share IP evidence with records outside their groups, including multi-source
+records. IP overlap does not prove physical identity, and deleting exact
+duplicates alone may leave ambiguity unresolved. The planner now reports this
+condition and the outside-group overlap count. Four planner tests pass,
+including a multi-source record sharing an IP without being proposed for merge.
+Updated read-only plan:
+ /home/iotuser/iot-backups/duplicate-cleanup-plan-20261013.json
+
+No production database merges/deletions or physical-device commands were run.
+Remaining blockers: review duplicate identity mappings and external references,
+schedule authorized offline database maintenance, and grant/install GitHub CI
+workflow permissions. Runtime transport fixes are active; no additional restart
+is required for this planner/documentation-only follow-up.

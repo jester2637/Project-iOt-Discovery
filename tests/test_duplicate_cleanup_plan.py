@@ -49,3 +49,17 @@ def test_metadata_differences_prevent_merging():
     record['name'] = 'different'
     db.execute('UPDATE devices SET record_json=? WHERE id=?', (json.dumps(record), 'device-2'))
     assert module.build_plan(db)['candidate_redirect_count'] == 1
+
+
+def test_shared_ip_outside_exact_group_requires_identity_review():
+    db = database()
+    for device_id, raw in db.execute('SELECT id, record_json FROM devices').fetchall():
+        record = json.loads(raw)
+        record['ip_addresses'] = ['192.0.2.1']
+        db.execute('UPDATE devices SET record_json=? WHERE id=?', (json.dumps(record), device_id))
+    record = dict(id='existing', sources=['mdns', 'neighbor'], ip_addresses=['192.0.2.1'])
+    db.execute('INSERT INTO devices VALUES (?, ?, ?)', ('existing', '0', json.dumps(record)))
+    plan = module.build_plan(db)
+    assert plan['groups'][0]['shared_ip_review_required'] is True
+    assert plan['groups'][0]['outside_group_shared_ip_count'] == 1
+    assert 'existing' not in plan['groups'][0]['proposed_redirects']
