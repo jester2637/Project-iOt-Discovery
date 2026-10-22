@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import asyncio
 from dataclasses import dataclass
 import os
 from importlib import import_module
@@ -17,6 +18,19 @@ class ControlExecutorNotImplemented(LookupError):
 
 class ControlExecutorDisabled(PermissionError):
     pass
+
+
+class ControlExecutionTimeout(TimeoutError):
+    pass
+
+
+def control_execution_deadline_seconds() -> float:
+    raw = os.environ.get("IOT_DISCOVERY_CONTROL_EXECUTION_DEADLINE_SECONDS", "10")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 10.0
+    return min(60.0, max(1.0, value))
 
 
 @dataclass(frozen=True)
@@ -95,10 +109,14 @@ async def execute_control_command(
         )
     module = import_module(spec.module)
     executor = getattr(module, spec.callable_name)
-    return await executor(
-        device,
-        operation,
-        normalized_parameters,
-        authorization=authorization,
-        timeout=timeout,
-    )
+    deadline = control_execution_deadline_seconds()
+    try:
+        async with asyncio.timeout(deadline):
+            return await executor(
+                device, operation, normalized_parameters,
+                authorization=authorization, timeout=timeout,
+            )
+    except TimeoutError as exc:
+        raise ControlExecutionTimeout(
+            f"Control execution exceeded the {deadline:g}-second deadline; command outcome is uncertain."
+        ) from exc

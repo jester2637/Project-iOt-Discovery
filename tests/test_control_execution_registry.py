@@ -4,6 +4,7 @@ import pytest
 
 from iot_discovery.control_authorization import ControlAuthorization
 from iot_discovery.control_execution import (
+    ControlExecutionTimeout,
     ControlExecutorDisabled,
     ControlExecutorNotImplemented,
     control_executor_catalog,
@@ -163,3 +164,40 @@ def test_dispatcher_rechecks_current_policy_before_provider(monkeypatch):
                 authorization=decision,
             )
         )
+
+
+def test_control_execution_has_bounded_overall_deadline(monkeypatch):
+    from iot_discovery import kasa_runtime
+
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_WRITE_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_EXECUTION_DEADLINE_SECONDS", "1")
+    device = kasa_switch()
+    enable_policy(monkeypatch, "kasa-local", "power.set", device.id)
+    decision = allowed("kasa-local", "power.set", device.id)
+    cancelled = False
+
+    async def slow_executor(*args, **kwargs):
+        nonlocal cancelled
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr(kasa_runtime, "execute_kasa_command", slow_executor)
+    with pytest.raises(ControlExecutionTimeout, match="outcome is uncertain"):
+        asyncio.run(execute_control_command(
+            device, "kasa-local", "power.set", {"on": True}, authorization=decision,
+        ))
+    assert cancelled is True
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("garbage", 10.0), ("0", 1.0), ("0.25", 1.0), ("12.5", 12.5), ("999", 60.0)],
+)
+def test_control_execution_deadline_is_safely_bounded(monkeypatch, raw, expected):
+    from iot_discovery.control_execution import control_execution_deadline_seconds
+
+    monkeypatch.setenv("IOT_DISCOVERY_CONTROL_EXECUTION_DEADLINE_SECONDS", raw)
+    assert control_execution_deadline_seconds() == expected
