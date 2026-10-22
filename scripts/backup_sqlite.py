@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Create and verify a throttled SQLite-native backup of the Project iOT database."""
+import argparse, json, sqlite3, time
+from pathlib import Path
+
+def scalar(c,sql):
+    return c.execute(sql).fetchone()[0]
+
+def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: float=0.05):
+    source=source.resolve(); destination=destination.resolve()
+    if source == destination:
+        raise ValueError("Source and destination must differ")
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    if destination.exists():
+        raise FileExistsError(destination)
+    src=sqlite3.connect(f"file:{source}?mode=ro",uri=True,timeout=30)
+    dst=sqlite3.connect(destination,timeout=30)
+    progress_state={"remaining":None,"total":None,"calls":0}
+    def progress(status,remaining,total):
+        progress_state.update(remaining=remaining,total=total,calls=progress_state["calls"]+1)
+        if sleep_seconds:
+            time.sleep(sleep_seconds)
+    try:
+        src.backup(dst,pages=pages,progress=progress,sleep=0.25)
+        dst.commit()
+        quick=dst.execute("PRAGMA quick_check").fetchone()[0]
+        fk=list(dst.execute("PRAGMA foreign_key_check"))
+        if quick != "ok":
+            raise RuntimeError(f"Backup quick_check failed: {quick}")
+        if fk:
+            raise RuntimeError(f"Backup foreign_key_check failed: {fk[:3]}")
+        tables=("devices","observations","identity_keys","control_audit","observation_daily_summaries")
+        counts={t:scalar(dst,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
+        source_counts={t:scalar(src,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
+        # Online source may grow during backup; destination may not exceed current source counts.
+        for t in tables:
+            if counts[t] > source_counts[t]:
+                raise RuntimeError(f"Impossible backup count for {t}")
+        return {"quick_check":quick,"foreign_key_errors":0,"counts":counts,
+                "source_counts_after_backup":source_counts,
+                "progress_calls":progress_state["calls"],
+                "pages_total":progress_state["total"],
+                "destination_bytes":destination.stat().st_size}
+    except Exception:
+        dst.close(); src.close()
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        try: dst.close()
+        except Exception: pass
+        try: src.close()
+        except Exception: pass
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("source",type=Path); ap.add_argument("destination",type=Path)
+    ap.add_argument("--pages",type=int,default=256)
+    ap.add_argument("--sleep",type=float,default=0.05)
+    args=ap.parse_args()
+    if args.pages < 1 or args.sleep < 0:
+        raise SystemExit("pages must be >=1 and sleep must be >=0")
+    print(json.dumps(backup(args.source,args.destination,pages=args.pages,sleep_seconds=args.sleep),sort_keys=True))
+if __name__=="__main__": main()
