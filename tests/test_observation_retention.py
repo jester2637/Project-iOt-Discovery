@@ -33,8 +33,8 @@ def add(store, when, device_id="d1", source=DiscoverySource.KASA):
 def test_cutoff_batch_and_retry_preserve_exact_counts(tmp_path):
     store = SQLiteStore(tmp_path / "test.db")
     for _ in range(5):
-        add(store, NOW - timedelta(days=31))
-    add(store, NOW - timedelta(days=30))
+        add(store, NOW - timedelta(days=8))
+    add(store, NOW - timedelta(days=7))
     add(store, NOW)
     policy = RetentionPolicy(batch_size=2)
     assert prune_batch(store, policy, now=NOW)["observations_pruned"] == 2
@@ -66,7 +66,7 @@ def test_cleanup_preserves_registry_overrides_state_and_audit(tmp_path):
 
 def test_summary_and_delete_roll_back_together(tmp_path):
     store = SQLiteStore(tmp_path / "test.db")
-    add(store, NOW - timedelta(days=31))
+    add(store, NOW - timedelta(days=8))
     with closing(store._connect()) as connection, connection:
         connection.execute("CREATE TRIGGER fail_delete BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT, 'test interruption'); END")
     with pytest.raises(Exception, match="test interruption"):
@@ -83,7 +83,7 @@ def test_summary_and_delete_roll_back_together(tmp_path):
 def test_concurrent_cleanup_does_not_double_count(tmp_path):
     store = SQLiteStore(tmp_path / "test.db")
     for _ in range(8):
-        add(store, NOW - timedelta(days=31))
+        add(store, NOW - timedelta(days=8))
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: prune_batch(store, RetentionPolicy(batch_size=4), now=NOW), range(2)))
     assert sum(row["observations_pruned"] for row in results) == 8
@@ -164,7 +164,7 @@ def test_read_only_storage_routes_and_dashboard(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "STORE", store)
     with TestClient(app_module.app) as client:
         info = client.get("/storage").json()
-        assert info["raw_retention_days"] == 30
+        assert info["raw_retention_days"] == 7
         assert info["database_bytes"] > 0
         assert info["disk_free_bytes"] > 0
         assert client.get("/observation-summaries").json() == []
