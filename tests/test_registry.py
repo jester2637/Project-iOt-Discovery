@@ -196,3 +196,76 @@ def test_mdns_continuity_does_not_override_unique_ip_owner():
         services=[service],
     )))
     assert accepted.id == "ip-owner"
+
+
+def test_foreign_eui64_address_is_pruned_only_with_unique_other_mac_owner():
+    from iot_discovery.models import DeviceRecord
+    registry = DeviceRegistry()
+    own_mac = "34:e6:e6:a7:4f:8c"
+    other_mac = "ec:31:11:53:56:36"
+    own_eui64 = "fe80::36e6:e6ff:fea7:4f8c"
+    foreign_eui64 = "fe80::ee31:11ff:fe53:5636"
+    unknown_eui64 = "fe80::2211:22ff:fe33:4455"
+    privacy = "fd00::1234:5678:9abc:def0"
+    registry._devices["target"] = DeviceRecord(
+        id="target",
+        ip_addresses={own_eui64, foreign_eui64, unknown_eui64, privacy},
+        mac_addresses={own_mac},
+    )
+    registry._devices["other"] = DeviceRecord(id="other", mac_addresses={other_mac})
+    registry._rebuild_indexes()
+
+    accepted = run(registry.ingest(Observation(
+        source=DiscoverySource.NEIGHBOR,
+        ip_addresses={"192.0.2.10"},
+        mac_addresses={own_mac},
+        metadata={"state":"REACHABLE"},
+    )))
+    assert accepted.id == "target"
+    assert foreign_eui64 not in accepted.ip_addresses
+    assert own_eui64 in accepted.ip_addresses
+    assert unknown_eui64 in accepted.ip_addresses
+    assert privacy in accepted.ip_addresses
+    assert "target" not in registry._ip_index.get(foreign_eui64,set())
+
+
+def test_foreign_eui64_cleanup_persists_but_historical_identity_key_remains(tmp_path):
+    from iot_discovery.models import DeviceRecord
+    from iot_discovery.persistence import SQLiteStore
+    store = SQLiteStore(tmp_path / "eui64-cleanup.db")
+    own_mac = "34:e6:e6:a7:4f:8c"
+    other_mac = "ec:31:11:53:56:36"
+    foreign_eui64 = "fe80::ee31:11ff:fe53:5636"
+
+    target = DeviceRecord(
+        id="target",
+        ip_addresses={foreign_eui64},
+        mac_addresses={own_mac},
+        sources={DiscoverySource.NEIGHBOR},
+    )
+    other = DeviceRecord(id="other",mac_addresses={other_mac},sources={DiscoverySource.NEIGHBOR})
+    store.save_device_record(target)
+    store.save_device_record(other)
+    with store._connect() as connection:
+        connection.execute(
+            "INSERT INTO identity_keys(identity_key,kind,device_id,first_seen,last_seen) VALUES(?,?,?,?,?)",
+            (f"ip:{foreign_eui64}","ip","target","2026-01-01","2026-01-02"),
+        )
+
+    registry = DeviceRegistry(store)
+    accepted = run(registry.ingest(Observation(
+        source=DiscoverySource.NEIGHBOR,
+        ip_addresses={"192.0.2.10"},
+        mac_addresses={own_mac},
+        metadata={"state":"REACHABLE"},
+    )))
+    assert foreign_eui64 not in accepted.ip_addresses
+
+    restored = DeviceRegistry(SQLiteStore(store.path))
+    restored_target = next(item for item in run(restored.list_devices()) if item.id=="target")
+    assert foreign_eui64 not in restored_target.ip_addresses
+    with store._connect() as connection:
+        assert connection.execute(
+            "SELECT 1 FROM identity_keys WHERE identity_key=? AND device_id=?",
+            (f"ip:{foreign_eui64}","target"),
+        ).fetchone() is not None

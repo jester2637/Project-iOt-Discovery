@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
+import ipaddress
 from typing import Any
 from uuid import uuid4
 
@@ -60,6 +61,28 @@ def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> De
     return device
 
 ACTIVE_NEIGHBOR_OWNERSHIP_STATES = {"REACHABLE", "DELAY", "PROBE", "PERMANENT"}
+
+
+def _eui64_mac_address(value: str) -> str | None:
+    """Decode a modified-EUI-64 IPv6 interface identifier back to its MAC."""
+    try:
+        address = ipaddress.IPv6Address(value)
+    except ValueError:
+        return None
+    interface_id = address.packed[-8:]
+    if interface_id[3:5] != b"\xff\xfe":
+        return None
+    mac = bytes(
+        [
+            interface_id[0] ^ 0x02,
+            interface_id[1],
+            interface_id[2],
+            interface_id[5],
+            interface_id[6],
+            interface_id[7],
+        ]
+    )
+    return ":".join(f"{byte:02x}" for byte in mac)
 
 
 class AmbiguousIdentityError(ValueError):
@@ -185,6 +208,22 @@ class DeviceRegistry:
     @staticmethod
     def _device_has_strong_identity(device: DeviceRecord) -> bool:
         return bool(device.mac_addresses or device.ble_addresses or device.service_ids)
+
+    def _prune_foreign_eui64_addresses(self, device: DeviceRecord) -> set[str]:
+        """Remove only EUI-64 IPv6 addresses proven to belong to another MAC device."""
+        removed: set[str] = set()
+        own_macs = {value.lower() for value in device.mac_addresses}
+        for address in list(device.ip_addresses):
+            decoded_mac = _eui64_mac_address(address)
+            if decoded_mac is None or decoded_mac in own_macs:
+                continue
+            owners = set(self._strong_index.get(f"mac:{decoded_mac}", set()))
+            owners.discard(device.id)
+            if len(owners) != 1:
+                continue
+            device.ip_addresses.discard(address)
+            removed.add(address)
+        return removed
 
     def _find_match(self, observation: Observation) -> str | None:
         observation_strong_keys = self._strong_keys(observation)
@@ -328,7 +367,9 @@ class DeviceRegistry:
 
             reconciled_devices = self._reconcile_ip_ownership(device.id, observation)
             previous_ble = set(device.ble_addresses)
+            previous_ips = set(device.ip_addresses)
             self._merge(device, observation)
+            self._prune_foreign_eui64_addresses(device)
             device.confidence = self._confidence(device)
             _apply_classification(device)
             _apply_override(device, self._overrides.get(device.id))
@@ -338,6 +379,10 @@ class DeviceRegistry:
                 self._strong_index[key].discard(device.id)
                 if not self._strong_index[key]:
                     del self._strong_index[key]
+            for address in previous_ips - device.ip_addresses:
+                self._ip_index[address].discard(device.id)
+                if not self._ip_index[address]:
+                    del self._ip_index[address]
             self._reindex(device)
             if self._store is not None:
                 # Retain the lock until one atomic persistence transaction finishes,
