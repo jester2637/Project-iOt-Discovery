@@ -89,3 +89,27 @@ def test_display_service_promotes_physical_mac_identity():
 def test_display_service_rejects_malformed_mac_identity():
     result = _fingerprint("_display._tcp.local.", {"mac": "not-a-mac"})
     assert result["mac_addresses"] == set()
+
+
+def test_workstation_instance_promotes_valid_nonzero_mac():
+    result = _fingerprint(
+        "_workstation._tcp.local.",
+        {},
+        "iOt-RPi5 [2c:cf:67:4c:5e:28]",
+    )
+    assert result["mac_addresses"] == {"2c:cf:67:4c:5e:28"}
+
+
+def test_workstation_instance_ignores_zero_or_malformed_mac():
+    zero = _fingerprint(
+        "_workstation._tcp.local.",
+        {},
+        "iOt-RPi5 [00:00:00:00:00:00]",
+    )
+    malformed = _fingerprint(
+        "_workstation._tcp.local.",
+        {},
+        "iOt-RPi5 [not-a-mac]",
+    )
+    assert zero["mac_addresses"] == set()
+    assert malformed["mac_addresses"] == set()
