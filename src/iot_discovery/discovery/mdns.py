@@ -54,6 +54,7 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
     names: set[str] = set()
     capabilities: set[str] = set()
     service_ids: set[str] = set()
+    mac_addresses: set[str] = set()
     vendor = _first(properties, "manufacturer", "company")
     model = _first(properties, "model", "mn")
     device_type: str | None = None
@@ -110,6 +111,10 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
     elif service == "_dosvc._tcp.local.":
         device_type = "computer"
         capabilities.add("windows.delivery_optimization")
+    elif service == "_display._tcp.local.":
+        identity_mac = _first(properties, "mac")
+        if identity_mac and MAC_RE.match(identity_mac):
+            mac_addresses.add(identity_mac.lower())
     elif service in {
         "_rtsp._tcp.local.",
         "_onvif._tcp.local.",
@@ -134,7 +139,7 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
         "device_type": device_type,
         "capabilities": capabilities,
         "service_ids": service_ids,
-        "mac_addresses": set(),
+        "mac_addresses": mac_addresses,
     }
 
 

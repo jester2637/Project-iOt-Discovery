@@ -74,3 +74,18 @@ def test_onvif_camera_fingerprint_is_read_only_discovery_evidence():
     assert result["device_type"] == "network_camera"
     assert "camera.video" in result["capabilities"]
     assert "camera.onvif" in result["capabilities"]
+
+
+def test_display_service_promotes_physical_mac_identity():
+    result = _fingerprint("_display._tcp.local.", {
+        "mac": "EC:31:11:53:56:36",
+        "p2pMAC": "EE:31:11:53:56:36",
+        "dev_name": "MiracastR2Sink",
+    })
+    assert result["mac_addresses"] == {"ec:31:11:53:56:36"}
+    assert "ee:31:11:53:56:36" not in result["mac_addresses"]
+
+
+def test_display_service_rejects_malformed_mac_identity():
+    result = _fingerprint("_display._tcp.local.", {"mac": "not-a-mac"})
+    assert result["mac_addresses"] == set()

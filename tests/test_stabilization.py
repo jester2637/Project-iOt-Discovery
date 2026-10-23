@@ -132,3 +132,182 @@ def test_scan_reports_ambiguous_sightings_separately(monkeypatch):
         assert result['ambiguous_observations'] == 1
         assert result['new_devices'] == 0
     asyncio.run(scenario())
+
+
+def test_active_neighbor_claim_retires_stale_ip_owners_and_survives_reload(tmp_path):
+    async def scenario():
+        store = SQLiteStore(tmp_path / "ownership.db")
+        registry = DeviceRegistry(store)
+        stale = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:02"},
+            metadata={"state": "STALE"},
+        ))
+        current = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.20"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "STALE"},
+        ))
+
+        await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "REACHABLE"},
+        ))
+        devices = {item.id: item for item in await registry.list_devices()}
+        assert "192.0.2.10" in devices[current.id].ip_addresses
+        assert "192.0.2.10" not in devices[stale.id].ip_addresses
+        assert registry._ip_index["192.0.2.10"] == {current.id}
+
+        restored = DeviceRegistry(SQLiteStore(store.path))
+        restored_devices = {item.id: item for item in await restored.list_devices()}
+        assert "192.0.2.10" not in restored_devices[stale.id].ip_addresses
+        # Historical identity evidence remains even after current ownership moves.
+        with store._connect() as connection:
+            assert connection.execute(
+                "SELECT 1 FROM identity_keys WHERE identity_key=? AND device_id=?",
+                ("ip:192.0.2.10", stale.id),
+            ).fetchone() is not None
+    asyncio.run(scenario())
+
+def test_stale_neighbor_claim_does_not_reassign_ip():
+    async def scenario():
+        registry = DeviceRegistry()
+        first = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "STALE"},
+        ))
+        second = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.20"},
+            mac_addresses={"00:00:00:00:00:02"},
+            metadata={"state": "STALE"},
+        ))
+        registry._devices[second.id].ip_addresses.add("192.0.2.10")
+        registry._rebuild_indexes()
+        await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "STALE"},
+        ))
+        assert "192.0.2.10" in registry._devices[second.id].ip_addresses
+    asyncio.run(scenario())
+
+
+def test_ip_only_observation_resolves_after_authoritative_reconciliation():
+    async def scenario():
+        registry = DeviceRegistry()
+        owner = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "STALE"},
+        ))
+        shadow = DeviceRecord(
+            id="shadow", ip_addresses={"192.0.2.10"}, sources={DiscoverySource.MDNS}
+        )
+        registry._devices[shadow.id] = shadow
+        registry._rebuild_indexes()
+        await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "DELAY"},
+        ))
+        merged = await registry.ingest(Observation(
+            source=DiscoverySource.MDNS,
+            ip_addresses={"192.0.2.10"},
+            names={"stable-service"},
+        ))
+        assert merged.id == owner.id
+        assert len(registry._devices) == 2
+    asyncio.run(scenario())
+
+
+def test_new_strong_identity_on_reused_ip_does_not_merge_physical_devices():
+    async def scenario():
+        registry = DeviceRegistry()
+        old = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:01"},
+            metadata={"state": "STALE"},
+        ))
+        new = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:02"},
+            metadata={"state": "REACHABLE"},
+        ))
+        assert new.id != old.id
+        assert registry._devices[new.id].mac_addresses == {"00:00:00:00:00:02"}
+        assert registry._devices[old.id].mac_addresses == {"00:00:00:00:00:01"}
+        assert "192.0.2.10" not in registry._devices[old.id].ip_addresses
+        assert registry._ip_index["192.0.2.10"] == {new.id}
+    asyncio.run(scenario())
+
+
+def test_new_strong_identity_can_enrich_weak_ip_only_record():
+    async def scenario():
+        registry = DeviceRegistry()
+        weak = await registry.ingest(Observation(
+            source=DiscoverySource.MDNS,
+            ip_addresses={"192.0.2.10"},
+            names={"weak-service"},
+        ))
+        enriched = await registry.ingest(Observation(
+            source=DiscoverySource.NEIGHBOR,
+            ip_addresses={"192.0.2.10"},
+            mac_addresses={"00:00:00:00:00:02"},
+            metadata={"state": "REACHABLE"},
+        ))
+        assert enriched.id == weak.id
+        assert enriched.mac_addresses == {"00:00:00:00:00:02"}
+        assert len(registry._devices) == 1
+    asyncio.run(scenario())
+
+
+def test_reconciled_ingest_is_atomic_on_failure(tmp_path):
+    store = SQLiteStore(tmp_path / "atomic.db")
+    old = DeviceRecord(
+        id="old", ip_addresses={"192.0.2.10"}, mac_addresses={"00:00:00:00:00:01"}
+    )
+    owner = DeviceRecord(
+        id="owner", ip_addresses={"192.0.2.10"}, mac_addresses={"00:00:00:00:00:02"}
+    )
+    seed = Observation(
+        source=DiscoverySource.NEIGHBOR,
+        ip_addresses={"192.0.2.10"},
+        mac_addresses={"00:00:00:00:00:01"},
+        metadata={"state": "STALE"},
+    )
+    store.save_ingest(old, seed)
+
+    # Force the observation insert to violate the FK after reconciled rows would
+    # otherwise have been written; the whole transaction must roll back.
+    broken_owner = owner.model_copy(update={"id": "missing-parent"})
+    with pytest.raises(Exception):
+        with store._connect() as connection:
+            connection.execute(
+                "CREATE TRIGGER abort_observation BEFORE INSERT ON observations "
+                "BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
+            )
+        store.save_reconciled_ingest(
+            broken_owner,
+            Observation(
+                source=DiscoverySource.NEIGHBOR,
+                ip_addresses={"192.0.2.10"},
+                mac_addresses={"00:00:00:00:00:02"},
+                metadata={"state": "REACHABLE"},
+            ),
+            [old.model_copy(update={"ip_addresses": set()})],
+        )
+    restored = {item.id: item for item in store.load_devices()}
+    assert restored["old"].ip_addresses == {"192.0.2.10"}
+    assert "missing-parent" not in restored

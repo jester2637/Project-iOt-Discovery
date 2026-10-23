@@ -59,6 +59,9 @@ def _apply_override(device: DeviceRecord, override: dict[str, Any] | None) -> De
         device.metadata.setdefault("override", {})["note"] = str(note)
     return device
 
+ACTIVE_NEIGHBOR_OWNERSHIP_STATES = {"REACHABLE", "DELAY", "PROBE", "PERMANENT"}
+
+
 class AmbiguousIdentityError(ValueError):
     """Conflicting identity evidence must not create another device."""
 
@@ -106,9 +109,48 @@ class DeviceRegistry:
         keys.update(f"service:{value}" for value in observation.service_ids)
         return keys
 
+    @staticmethod
+    def _authoritative_neighbor_claim(observation: Observation) -> bool:
+        return (
+            observation.source == DiscoverySource.NEIGHBOR
+            and bool(observation.mac_addresses)
+            and bool(observation.ip_addresses)
+            and str(observation.metadata.get("state") or "").upper()
+            in ACTIVE_NEIGHBOR_OWNERSHIP_STATES
+        )
+
+    def _reconcile_ip_ownership(
+        self, owner_id: str, observation: Observation
+    ) -> list[DeviceRecord]:
+        """Retire stale current-IP aliases using active MAC-backed neighbor evidence."""
+        if not self._authoritative_neighbor_claim(observation):
+            return []
+        changed: list[DeviceRecord] = []
+        for ip in observation.ip_addresses:
+            for other_id in list(self._ip_index.get(ip, set())):
+                if other_id == owner_id:
+                    continue
+                other = self._devices.get(other_id)
+                if other is None or ip not in other.ip_addresses:
+                    continue
+                other.ip_addresses.discard(ip)
+                self._ip_index[ip].discard(other_id)
+                if not self._ip_index[ip]:
+                    del self._ip_index[ip]
+                other.confidence = self._confidence(other)
+                _apply_classification(other)
+                _apply_override(other, self._overrides.get(other.id))
+                changed.append(other.model_copy(deep=True))
+        return changed
+
+    @staticmethod
+    def _device_has_strong_identity(device: DeviceRecord) -> bool:
+        return bool(device.mac_addresses or device.ble_addresses or device.service_ids)
+
     def _find_match(self, observation: Observation) -> str | None:
+        observation_strong_keys = self._strong_keys(observation)
         strong_candidates: set[str] = set()
-        for key in self._strong_keys(observation):
+        for key in observation_strong_keys:
             strong_candidates.update(self._strong_index.get(key, set()))
         if len(strong_candidates) == 1:
             return next(iter(strong_candidates))
@@ -119,8 +161,20 @@ class DeviceRegistry:
         for ip in observation.ip_addresses:
             ip_candidates.update(self._ip_index.get(ip, set()))
         if len(ip_candidates) == 1:
-            return next(iter(ip_candidates))
+            candidate_id = next(iter(ip_candidates))
+            candidate = self._devices[candidate_id]
+            # A previously unseen strong identity must not be folded into a
+            # different strongly identified device just because DHCP reused its IP.
+            # It may safely enrich a weak IP-only/mDNS-only record.
+            if observation_strong_keys and self._device_has_strong_identity(candidate):
+                return None
+            return candidate_id
         if len(ip_candidates) > 1:
+            # Strong evidence that matched no existing identity represents a new
+            # physical claimant; authoritative neighbor reconciliation will retire
+            # stale IP owners after the new record is created.
+            if observation_strong_keys:
+                return None
             raise AmbiguousIdentityError("Multiple IP identity candidates.")
         return None
 
@@ -218,6 +272,7 @@ class DeviceRegistry:
             else:
                 device = self._devices[device_id]
 
+            reconciled_devices = self._reconcile_ip_ownership(device.id, observation)
             previous_ble = set(device.ble_addresses)
             self._merge(device, observation)
             device.confidence = self._confidence(device)
@@ -231,10 +286,19 @@ class DeviceRegistry:
                     del self._strong_index[key]
             self._reindex(device)
             if self._store is not None:
-                # Retain the lock until persistence finishes, even on cancellation.
-                write = asyncio.create_task(asyncio.to_thread(
-                    self._store.save_ingest, device.model_copy(deep=True), observation
-                ))
+                # Retain the lock until one atomic persistence transaction finishes,
+                # even on cancellation.
+                if reconciled_devices:
+                    write = asyncio.create_task(asyncio.to_thread(
+                        self._store.save_reconciled_ingest,
+                        device.model_copy(deep=True),
+                        observation,
+                        reconciled_devices,
+                    ))
+                else:
+                    write = asyncio.create_task(asyncio.to_thread(
+                        self._store.save_ingest, device.model_copy(deep=True), observation
+                    ))
                 try:
                     await asyncio.shield(write)
                 except asyncio.CancelledError:
