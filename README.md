@@ -57,6 +57,8 @@ Key endpoints include:
 - `GET /discovery-sources` (registered non-mutating discovery sources)
 - `GET /command-planners` (registered non-mutating command planners)
 - `GET /registry-integrity` (cross-registry consistency and safety audit)
+- `GET /device-identity-integrity` (read-only current-device identity consistency audit)
+- `GET /vendor-cloud/providers` and `GET /vendor-cloud/inventory` (read-only provider/candidate observability; no provider authentication)
 - `GET /adapters` (runtime readiness for probe/state/planner/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
@@ -127,6 +129,9 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `discovery_sources`
 - `command_planners`
 - `registry_integrity`
+- `device_identity_integrity`
+- `vendor_cloud_providers`
+- `vendor_cloud_inventory`
 - `category_stats`
 - `adapter_runtime`
 - `control_policy`
@@ -176,7 +181,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 389 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 828 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -219,6 +224,18 @@ Discovery dispatch now uses an immutable source registry instead of a source-spe
 ### Registry integrity audit
 
 Provider registries are continuously inspectable against the canonical adapter catalog through `GET /registry-integrity` and the read-only MCP `registry_integrity` tool. The audit verifies that probe, state-provider, command-planner, and executor adapter IDs are canonical; control executors have matching planners; runtime registry IDs are unique; discovery sources and planners remain non-mutating; and probes/state providers remain read-only. Planned adapters are allowed to have no runtime implementation and are reported separately rather than treated as errors.
+
+### Device identity integrity audit
+
+`GET /device-identity-integrity` and the read-only MCP `device_identity_integrity` tool audit current discovered-device identity without changing registry state. The report flags exact mDNS service tuples attached to multiple device IDs and IPv6 modified-EUI-64 addresses that decode to a MAC uniquely owned by another device as errors. An mDNS-only record with no MAC, BLE, or service identity is reported as a warning rather than automatically merged.
+
+The registry also uses exact mDNS service tuple continuity only after stronger MAC/service-ID/IP matching cannot resolve an observation. A single strong tuple anchor may recover an ambiguous weak mDNS sighting; multiple strong anchors still fail closed. Modified-EUI-64 addresses are pruned only when their decoded MAC is uniquely owned by another device, preserving privacy IPv6 addresses and unknown alternate interfaces.
+
+### Vendor-cloud provider observability
+
+`GET /vendor-cloud/providers`, `GET /vendor-cloud/inventory`, and the read-only MCP tools `vendor_cloud_providers` and `vendor_cloud_inventory` expose vendor-cloud provider maturity/dependency state plus locally identified candidate devices. These surfaces perform no provider authentication, live-view request, raw-media fetch, device mutation, or physical control. The global registry-integrity audit treats unexpected vendor-cloud execution, control, or raw-media exposure as an error.
+
+Blink is currently the only registered vendor-cloud provider. Its provider state remains `experimental_blocked`: candidate identification is supported, `blinkpy` dependency presence/version is observable, but account authentication and Live View are not exposed through Project iOt. Existing legacy Blink mappings require an explicit user-confirmed override marker; Amazon OUI/vendor evidence alone never implies Blink.
 
 ### Command planner registry
 
