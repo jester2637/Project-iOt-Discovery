@@ -724,7 +724,7 @@ async def _lg_live_state_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    operator_sessions.clear()
+    operator_sessions.restore_persistent()
     camera_stream_permits.clear()
     clear_linked_safe_control_profiles()
     try:
@@ -800,7 +800,7 @@ async def lifespan(_: FastAPI):
                         await task
                 await events.publish("service.stopped", {"version": __version__})
     finally:
-        operator_sessions.clear()
+        operator_sessions.clear_memory()
         camera_stream_permits.clear()
         clear_linked_safe_control_profiles()
         mcp_proxy.app = None
@@ -1499,6 +1499,8 @@ async def security_policy() -> dict[str, object]:
         "operator_session_ttl_seconds": operator_policy.ttl_seconds,
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
         "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
+        "operator_local_panel_persistence_enabled": operator_policy.local_panel_persistence_enabled,
+        "operator_local_panel_ttl_seconds": operator_policy.local_panel_ttl_seconds,
         "dashboard_mutating_control_exposed": operator_broker.enabled and control_lease.active,
         "dashboard_operator_control_ui_present": True,
         "operator_control_broker_present": True,
@@ -1544,7 +1546,7 @@ async def operator_pair(request: Request, response: Response, payload: OperatorP
     policy = current_operator_session_policy()
     response.set_cookie(
         key=OPERATOR_COOKIE_NAME, value=issued.cookie_value,
-        max_age=policy.ttl_seconds, httponly=True, samesite="strict",
+        max_age=issued.ttl_seconds, httponly=True, samesite="strict",
         secure=request.url.scheme == "https", path="/",
     )
     return {

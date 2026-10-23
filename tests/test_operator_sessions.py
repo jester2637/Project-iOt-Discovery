@@ -16,6 +16,7 @@ from iot_discovery.operator_sessions import (
     OperatorSessionManager,
     current_operator_session_policy,
     token_digest,
+    operator_session_store_path,
 )
 
 
@@ -276,3 +277,107 @@ def test_operator_sessions_are_not_accepted_by_physical_control_handlers():
     assert "operator_sessions" not in execute_source
     assert "evaluate_control_authorization" in grant_source
     assert "control_grants.consume" in execute_source
+
+
+def test_local_panel_session_persists_across_manager_restart(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL", "7200")
+    store = tmp_path / "sessions.json"
+    pair = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSION_STORE", str(store))
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(pair))
+    now = [1000.0]
+    token = "482731"
+    write_ticket(pair, token, now[0] + 120)
+
+    first = OperatorSessionManager(clock=lambda: now[0])
+    issued = first.consume_pairing_token(
+        token, scheme="https", client_host="127.0.0.1", user_agent="kiosk-browser"
+    )
+    assert issued.ttl_seconds == 7200
+    assert store.exists()
+    assert (store.stat().st_mode & 0o777) == 0o600
+    raw = store.read_text(encoding="utf-8")
+    assert issued.cookie_value not in raw
+    assert token not in raw
+
+    second = OperatorSessionManager(clock=lambda: now[0])
+    assert second.restore_persistent() == 1
+    assert second.verify(
+        issued.cookie_value, scheme="https", client_host="127.0.0.1",
+        user_agent="kiosk-browser", csrf_token=issued.csrf_token, require_csrf=True,
+    ).authenticated is True
+    assert second.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.20",
+        user_agent="kiosk-browser",
+    ).authenticated is False
+
+
+def test_remote_operator_session_remains_memory_only_when_panel_persistence_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", "1")
+    store = tmp_path / "sessions.json"
+    pair = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSION_STORE", str(store))
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(pair))
+    token = "482731"
+    write_ticket(pair, token, time.time() + 120)
+    manager = OperatorSessionManager()
+    issued = manager.consume_pairing_token(
+        token, scheme="https", client_host="192.168.1.20", user_agent="remote-browser"
+    )
+    assert issued.ttl_seconds == current_operator_session_policy().ttl_seconds
+    assert not store.exists()
+    restarted = OperatorSessionManager()
+    assert restarted.restore_persistent() == 0
+    assert restarted.verify(
+        issued.cookie_value, scheme="https", client_host="192.168.1.20",
+        user_agent="remote-browser",
+    ).authenticated is False
+
+
+def test_persistent_local_panel_logout_removes_server_record(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", "1")
+    store = tmp_path / "sessions.json"
+    pair = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSION_STORE", str(store))
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(pair))
+    token = "482731"
+    write_ticket(pair, token, time.time() + 120)
+    manager = OperatorSessionManager()
+    issued = manager.consume_pairing_token(
+        token, scheme="https", client_host="127.0.0.1", user_agent="kiosk"
+    )
+    assert store.exists()
+    manager.revoke(issued.cookie_value)
+    assert not store.exists()
+
+
+def test_expired_persistent_panel_session_is_not_restored(monkeypatch, tmp_path):
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", "1")
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL", "3600")
+    store = tmp_path / "sessions.json"
+    pair = tmp_path / "pair.json"
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_SESSION_STORE", str(store))
+    monkeypatch.setenv("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", str(pair))
+    now = [1000.0]
+    token = "482731"
+    write_ticket(pair, token, 1120)
+    manager = OperatorSessionManager(clock=lambda: now[0])
+    manager.consume_pairing_token(
+        token, scheme="https", client_host="127.0.0.1", user_agent="kiosk"
+    )
+    now[0] += 3601
+    restarted = OperatorSessionManager(clock=lambda: now[0])
+    assert restarted.restore_persistent() == 0
+    assert not store.exists()
+
+
+def test_operator_policy_exposes_local_panel_persistence_defaults(monkeypatch):
+    monkeypatch.delenv("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", raising=False)
+    policy = current_operator_session_policy()
+    assert policy.local_panel_persistence_enabled is False
+    assert 3600 <= policy.local_panel_ttl_seconds <= 7776000
