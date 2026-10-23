@@ -19,6 +19,8 @@ def test_mcp_exposes_read_only_live_state_tools():
     assert "command_planners" in names
     assert "registry_integrity" in names
     assert "device_identity_integrity" in names
+    assert "vendor_cloud_providers" in names
+    assert "vendor_cloud_inventory" in names
     assert "adapter_runtime" in names
     assert "control_executors" in names
     assert "control_readiness" in names

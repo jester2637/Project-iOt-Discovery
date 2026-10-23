@@ -11,6 +11,7 @@ from .discovery_registry import discovery_source_catalog, discovery_source_names
 from .capabilities import build_capability_contract
 from .command_planners import command_planner_catalog
 from .registry_integrity import registry_integrity_report
+from .vendor_cloud_providers import build_vendor_cloud_inventory, vendor_cloud_provider_catalog
 from .device_identity_integrity import device_identity_integrity_report
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters as run_adapter_probes
@@ -324,6 +325,24 @@ def create_mcp_server(
     @server.tool(description="Audit provider registries against canonical adapter definitions.")
     async def registry_integrity() -> dict[str, Any]:
         return registry_integrity_report()
+
+    @server.tool(description="List vendor-cloud provider status without authenticating to any provider.")
+    async def vendor_cloud_providers() -> dict[str, Any]:
+        providers = vendor_cloud_provider_catalog()
+        return {
+            "providers": [item.model_dump(mode="json") for item in providers],
+            "provider_count": len(providers),
+            "read_only": True,
+            "authentication_performed": False,
+            "live_view_performed": False,
+            "execution_surface_exposed": False,
+            "control_supported": False,
+        }
+
+    @server.tool(description="List vendor-cloud device candidates from local registry evidence only.")
+    async def vendor_cloud_inventory() -> dict[str, Any]:
+        devices = await registry.list_devices()
+        return build_vendor_cloud_inventory(devices).model_dump(mode="json")
 
     @server.tool(description="Audit current discovered-device identity evidence without mutating registry state.")
     async def device_identity_integrity() -> dict[str, Any]:
