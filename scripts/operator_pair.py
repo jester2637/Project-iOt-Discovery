@@ -25,6 +25,9 @@ _SERVICE_ENV_NAMES = {
     "IOT_DISCOVERY_OPERATOR_SESSION_TTL",
     "IOT_DISCOVERY_OPERATOR_PAIRING_TTL",
     "IOT_DISCOVERY_OPERATOR_PAIRING_FILE",
+    "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST",
+    "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL",
+    "IOT_DISCOVERY_OPERATOR_SESSION_STORE",
 }
 
 
@@ -70,6 +73,12 @@ def effective_pairing_context() -> tuple[OperatorSessionPolicy, Path, str]:
         enabled=True,
         ttl_seconds=_bounded_service_int(values, "IOT_DISCOVERY_OPERATOR_SESSION_TTL", 900, 60, 3600),
         pairing_ttl_seconds=_bounded_service_int(values, "IOT_DISCOVERY_OPERATOR_PAIRING_TTL", 120, 30, 600),
+        local_panel_persistence_enabled=(
+            values.get("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST") == "1"
+        ),
+        local_panel_ttl_seconds=_bounded_service_int(
+            values, "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL", 2592000, 3600, 7776000
+        ),
     )
     if not os.environ.get("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", "").strip():
         configured_path = values.get("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", "").strip()

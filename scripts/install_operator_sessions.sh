@@ -11,6 +11,7 @@ TLS_DIR="$PROJECT_DIR/data/tls"
 CERT_FILE="$TLS_DIR/server.crt"
 KEY_FILE="$TLS_DIR/server.key"
 CA_CERT="$TLS_DIR/local-ca.crt"
+SESSION_STORE="$PROJECT_DIR/data/operator_sessions.json"
 MARKER="# Managed by Project iOt Discovery operator-session installer"
 ACTION="${1:-install}"
 
@@ -28,6 +29,11 @@ tls_configured() {
 
 if [[ "$ACTION" == "status" ]]; then
   operator_configured && echo "Operator sessions: configured" || echo "Operator sessions: disabled"
+  if [[ -f "$DROPIN_TARGET" ]] && grep -Fqx "Environment=IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST=1" "$DROPIN_TARGET"; then
+    echo "Trusted local panel persistence: configured"
+  else
+    echo "Trusted local panel persistence: disabled"
+  fi
   tls_configured && echo "Managed TLS prerequisite: ready" || echo "Managed TLS prerequisite: not ready"
   exit 0
 fi
@@ -66,6 +72,7 @@ rollback() {
 
 if [[ "$ACTION" == "--remove" ]]; then
   rm -f "$DROPIN_TARGET"
+  rm -f "$SESSION_STORE"
 elif [[ "$ACTION" == "install" ]]; then
   if ! tls_configured; then
     echo "Managed HTTPS is required first. Generate TLS material and run sudo ./scripts/install_local_tls.sh." >&2
@@ -79,6 +86,9 @@ $MARKER
 Environment=IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=1
 Environment=IOT_DISCOVERY_OPERATOR_SESSION_TTL=900
 Environment=IOT_DISCOVERY_OPERATOR_PAIRING_TTL=120
+Environment=IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST=1
+Environment=IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL=2592000
+Environment=IOT_DISCOVERY_OPERATOR_SESSION_STORE=$SESSION_STORE
 EOF
   chmod 0644 "$temp"
   mv "$temp" "$DROPIN_TARGET"
@@ -107,7 +117,8 @@ rm -f "$backup"
 if [[ "$ACTION" == "--remove" ]]; then
   echo "Operator sessions disabled. Managed TLS remains unchanged."
 else
-  echo "Operator sessions enabled with 15-minute sessions and 2-minute one-time pairing tickets."
+  echo "Operator sessions enabled with 15-minute remote sessions and 2-minute one-time pairing tickets."
+  echo "Loopback-bound trusted panel sessions persist for up to 30 days across service restarts."
   echo "Physical device control gates remain unchanged."
   echo "Generate a ticket as iotuser with: ./.venv/bin/python scripts/operator_pair.py"
 fi
