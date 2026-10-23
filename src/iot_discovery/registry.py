@@ -73,6 +73,7 @@ class DeviceRegistry:
         self._devices: dict[str, DeviceRecord] = {}
         self._strong_index: dict[str, set[str]] = defaultdict(set)
         self._ip_index: dict[str, set[str]] = defaultdict(set)
+        self._mdns_index: dict[str, set[str]] = defaultdict(set)
         self._lock = asyncio.Lock()
         self._store = store
         self._overrides: dict[str, dict[str, Any]] = {}
@@ -108,6 +109,44 @@ class DeviceRegistry:
             keys.update(f"ble:{value}" for value in observation.ble_addresses)
         keys.update(f"service:{value}" for value in observation.service_ids)
         return keys
+
+    @staticmethod
+    def _mdns_service_key(service: ServiceObservation) -> str | None:
+        service_type = str(service.service_type or "").strip().lower()
+        name = str(service.name or "").strip().rstrip(".").lower()
+        host = str(service.host or "").strip().rstrip(".").lower()
+        if not service_type.endswith(".local.") or not name or not host:
+            return None
+        return f"mdns:{service_type}|{name}|{host}"
+
+    @classmethod
+    def _mdns_continuity_keys(cls, observation: Observation) -> set[str]:
+        if observation.source != DiscoverySource.MDNS:
+            return set()
+        return {
+            key
+            for service in observation.services
+            if (key := cls._mdns_service_key(service)) is not None
+        }
+
+    def _mdns_continuity_match(self, observation: Observation) -> str | None:
+        candidates: set[str] = set()
+        for key in self._mdns_continuity_keys(observation):
+            candidates.update(self._mdns_index.get(key, set()))
+        if not candidates:
+            return None
+        strong = {
+            device_id
+            for device_id in candidates
+            if self._device_has_strong_identity(self._devices[device_id])
+        }
+        if len(strong) == 1:
+            return next(iter(strong))
+        if len(strong) > 1:
+            raise AmbiguousIdentityError("Multiple strong mDNS continuity candidates.")
+        if len(candidates) == 1:
+            return next(iter(candidates))
+        raise AmbiguousIdentityError("Multiple weak mDNS continuity candidates.")
 
     @staticmethod
     def _authoritative_neighbor_claim(observation: Observation) -> bool:
@@ -175,7 +214,17 @@ class DeviceRegistry:
             # stale IP owners after the new record is created.
             if observation_strong_keys:
                 return None
+            continuity = self._mdns_continuity_match(observation)
+            if continuity is not None:
+                return continuity
             raise AmbiguousIdentityError("Multiple IP identity candidates.")
+
+        # Exact mDNS service tuple continuity is weaker than MAC/service-ID/IP
+        # evidence. Use it only when those stronger paths produced no owner.
+        if not observation_strong_keys:
+            continuity = self._mdns_continuity_match(observation)
+            if continuity is not None:
+                return continuity
         return None
 
     @staticmethod
@@ -251,10 +300,15 @@ class DeviceRegistry:
             self._strong_index[f"service:{service_id}"].add(device.id)
         for ip in device.ip_addresses:
             self._ip_index[ip].add(device.id)
+        for service in device.services:
+            key = self._mdns_service_key(service)
+            if key is not None:
+                self._mdns_index[key].add(device.id)
 
     def _rebuild_indexes(self) -> None:
         self._strong_index.clear()
         self._ip_index.clear()
+        self._mdns_index.clear()
         for item in self._devices.values():
             self._reindex(item)
 
