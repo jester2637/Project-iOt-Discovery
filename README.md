@@ -173,6 +173,8 @@ sudo ./scripts/install-service.sh
 
 The service runs as `iotuser`, listens on `0.0.0.0:8080`, starts at boot, stores data under the project `data/` directory, and restarts on failure. The appliance launcher preserves HTTP by default and enables native Uvicorn TLS only when both `IOT_DISCOVERY_TLS_CERTFILE` and `IOT_DISCOVERY_TLS_KEYFILE` are configured; partial or unreadable TLS configuration fails closed at startup.
 
+Background-loop shutdown is bounded: provider tasks are cancelled within a fixed service window, stubborn cleanup receives a second cancellation, and Kasa transport close operations have their own short cleanup deadline so a device transport cannot consume the entire systemd stop timeout.
+
 ## Validation
 
 ```bash
@@ -181,7 +183,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 828 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 832 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 

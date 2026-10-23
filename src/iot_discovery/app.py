@@ -142,6 +142,8 @@ KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_
 LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
+BACKGROUND_TASK_SHUTDOWN_TIMEOUT_SECONDS = 4.0
+BACKGROUND_TASK_SECOND_CANCEL_TIMEOUT_SECONDS = 1.0
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 RETENTION_POLICY = RetentionPolicy.from_env()
 registry = DeviceRegistry(store=STORE)
@@ -723,6 +725,48 @@ async def _lg_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+async def _cancel_background_tasks(
+    tasks: list[asyncio.Task[None]],
+    publish: Any,
+) -> list[str]:
+    if not tasks:
+        return []
+    for task in tasks:
+        task.cancel()
+    done, pending = await asyncio.wait(
+        tasks, timeout=BACKGROUND_TASK_SHUTDOWN_TIMEOUT_SECONDS
+    )
+    if pending:
+        names = sorted(task.get_name() for task in pending)
+        await publish(
+            "service.background_shutdown_delayed",
+            {"tasks": names, "second_cancel": True},
+        )
+        for task in pending:
+            task.cancel()
+        done_again, pending = await asyncio.wait(
+            pending, timeout=BACKGROUND_TASK_SECOND_CANCEL_TIMEOUT_SECONDS
+        )
+        done.update(done_again)
+    for task in done:
+        if task.cancelled():
+            continue
+        try:
+            task.result()
+        except Exception as exc:
+            await publish(
+                "service.background_task_exit_error",
+                {"task": task.get_name(), "error_type": type(exc).__name__},
+            )
+    remaining = sorted(task.get_name() for task in pending)
+    if remaining:
+        await publish(
+            "service.background_shutdown_incomplete",
+            {"tasks": remaining},
+        )
+    return remaining
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.restore_persistent()
@@ -779,27 +823,44 @@ async def lifespan(_: FastAPI):
                 },
             )
             tasks: list[asyncio.Task[None]] = []
-            tasks.append(asyncio.create_task(_dynamic_execution_link_reconciliation_loop()))
+            tasks.append(asyncio.create_task(
+                _dynamic_execution_link_reconciliation_loop(),
+                name="dynamic-execution-link-reconciliation",
+            ))
             if RETENTION_POLICY.enabled:
-                tasks.append(asyncio.create_task(retention_loop(STORE, RETENTION_POLICY, events.publish)))
+                tasks.append(asyncio.create_task(
+                    retention_loop(STORE, RETENTION_POLICY, events.publish),
+                    name="observation-retention",
+                ))
             if AUTO_DISCOVERY:
-                tasks.append(asyncio.create_task(_auto_discovery_loop()))
+                tasks.append(asyncio.create_task(
+                    _auto_discovery_loop(), name="auto-discovery"
+                ))
             if KASA_METADATA_RECONCILE:
-                tasks.append(asyncio.create_task(_kasa_metadata_loop()))
+                tasks.append(asyncio.create_task(
+                    _kasa_metadata_loop(), name="kasa-metadata-reconcile"
+                ))
             if LIVE_STATE_AUTO_REFRESH:
-                tasks.append(asyncio.create_task(_kasa_live_state_loop()))
-                tasks.append(asyncio.create_task(_upnp_live_state_loop()))
-                tasks.append(asyncio.create_task(_samsung_live_state_loop()))
-                tasks.append(asyncio.create_task(_lg_live_state_loop()))
+                tasks.append(asyncio.create_task(
+                    _kasa_live_state_loop(), name="kasa-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _upnp_live_state_loop(), name="upnp-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _samsung_live_state_loop(), name="samsung-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _lg_live_state_loop(), name="lg-live-state"
+                ))
             try:
                 yield
             finally:
-                for task in tasks:
-                    task.cancel()
-                for task in tasks:
-                    with suppress(asyncio.CancelledError):
-                        await task
-                await events.publish("service.stopped", {"version": __version__})
+                remaining = await _cancel_background_tasks(tasks, events.publish)
+                await events.publish(
+                    "service.stopped",
+                    {"version": __version__, "background_tasks_remaining": remaining},
+                )
     finally:
         operator_sessions.clear_memory()
         camera_stream_permits.clear()

@@ -124,6 +124,22 @@ def _credentials_from_provider() -> Credentials:
     return Credentials(username=username, password=password)
 
 
+KASA_PROTOCOL_CLOSE_TIMEOUT_SECONDS = 1.0
+
+
+async def _close_protocol_quietly(protocol: object) -> None:
+    close = getattr(protocol, "close", None)
+    if not callable(close):
+        return
+    try:
+        async with asyncio.timeout(KASA_PROTOCOL_CLOSE_TIMEOUT_SECONDS):
+            await close()
+    except TimeoutError:
+        return
+    except Exception:
+        return
+
+
 def _brightness_from_device(device: object) -> int | None:
     features = getattr(device, "features", {})
     if isinstance(features, dict):
@@ -256,10 +272,7 @@ async def _open_verified_klap_v2_basic(device: DeviceRecord, timeout: float = 3.
             probe, fresh_connection = await _discover_verified_target(
                 ipv4[0], expected_macs, timeout_seconds
             )
-            try:
-                await probe.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(probe.protocol)
             if _requires_klap_v2(fresh_connection):
                 break
             if attempt < 2:
@@ -296,10 +309,7 @@ async def _read_verified_klap_v2_sysinfo(
     except KasaException as exc:
         raise _safe_library_failure(exc) from exc
     finally:
-        try:
-            await kasa_device.protocol.close()
-        except Exception:
-            pass
+        await _close_protocol_quietly(kasa_device.protocol)
 
 
 async def _execute_verified_klap_v2_raw(
@@ -322,10 +332,7 @@ async def _execute_verified_klap_v2_raw(
     except KasaException as exc:
         raise _safe_library_failure(exc) from exc
     finally:
-        try:
-            await kasa_device.protocol.close()
-        except Exception:
-            pass
+        await _close_protocol_quietly(kasa_device.protocol)
     last_error: KasaReadFailure | None = None
     for attempt in range(4):
         try:
@@ -353,10 +360,7 @@ async def _discover_verified_target(
         raise KasaReadFailure("connection", "no_response", "Kasa device did not respond.")
     found_mac = str(getattr(discovered, "mac", "") or "").lower()
     if expected_macs and (not found_mac or found_mac not in expected_macs):
-        try:
-            await discovered.protocol.close()
-        except Exception:
-            pass
+        await _close_protocol_quietly(discovered.protocol)
         raise KasaReadFailure(
             "identity",
             "identity_mismatch",
@@ -399,10 +403,7 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
         if _requires_klap_v2(connection):
             probe = kasa_device
             kasa_device = None
-            try:
-                await probe.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(probe.protocol)
             kasa_device = _build_klap_v2_device(
                 ipv4[0], credentials, timeout_seconds, connection,
                 dimmer='kasa.dimmer' in device.capabilities,
@@ -412,38 +413,23 @@ async def _open_verified_kasa_device(device: DeviceRecord, timeout: float = 3.0)
         return kasa_device
     except asyncio.CancelledError:
         if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(kasa_device.protocol)
         raise
     except KasaReadFailure:
         if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(kasa_device.protocol)
         raise
     except KasaException as exc:
         if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(kasa_device.protocol)
         raise _safe_library_failure(exc, stage=stage) from exc
     except OSError as exc:
         if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(kasa_device.protocol)
         raise KasaReadFailure("connection", "connection_failed", "Kasa device connection failed.") from exc
     except Exception as exc:
         if kasa_device is not None:
-            try:
-                await kasa_device.protocol.close()
-            except Exception:
-                pass
+            await _close_protocol_quietly(kasa_device.protocol)
         raise KasaReadFailure(
             "internal", "unexpected_runtime_error",
             "Kasa runtime hit an unexpected error.", code=type(exc).__name__,
@@ -462,10 +448,7 @@ async def read_kasa_state(device: DeviceRecord, timeout: float = 3.0) -> KasaSta
             brightness=_brightness_from_device(kasa_device),
         )
     finally:
-        try:
-            await kasa_device.protocol.close()
-        except Exception:
-            pass
+        await _close_protocol_quietly(kasa_device.protocol)
 
 
 def _require_kasa_authorization(
@@ -536,7 +519,4 @@ async def execute_kasa_command(
             operation=operation, executed=True, method=method, state=state
         )
     finally:
-        try:
-            await kasa_device.protocol.close()
-        except Exception:
-            pass
+        await _close_protocol_quietly(kasa_device.protocol)

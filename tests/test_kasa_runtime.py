@@ -461,3 +461,58 @@ def test_fresh_v2_identity_mismatch_never_builds_transport(monkeypatch):
     monkeypatch.setattr(kasa_runtime, '_build_klap_v2_device', forbidden)
     with pytest.raises(KasaReadFailure, match='identity'):
         asyncio.run(read_kasa_state(_device()))
+
+
+def test_cancelled_authenticated_update_bounds_hanging_protocol_close(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    monkeypatch.setattr(kasa_runtime, "KASA_PROTOCOL_CLOSE_TIMEOUT_SECONDS", 0.02)
+
+    async def scenario():
+        entered_update = asyncio.Event()
+        entered_close = asyncio.Event()
+
+        class Protocol:
+            async def close(self):
+                entered_close.set()
+                await asyncio.Future()
+
+        class Device(FakeDevice):
+            protocol = Protocol()
+
+            async def update(self):
+                entered_update.set()
+                await asyncio.Future()
+
+        async def discover(*args, **kwargs):
+            return Device()
+
+        monkeypatch.setattr(kasa_runtime.Discover, "discover_single", discover)
+        task = asyncio.create_task(read_kasa_state(_device()))
+        await entered_update.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=0.25)
+        assert entered_close.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_successful_read_bounds_hanging_protocol_close(monkeypatch):
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_USERNAME", "user@example.com")
+    monkeypatch.setenv("IOT_DISCOVERY_KASA_PASSWORD", "not-a-real-secret")
+    monkeypatch.setattr(kasa_runtime, "KASA_PROTOCOL_CLOSE_TIMEOUT_SECONDS", 0.02)
+
+    class Protocol:
+        async def close(self):
+            await asyncio.Future()
+
+    class Device(FakeDevice):
+        protocol = Protocol()
+
+    async def discover(*args, **kwargs):
+        return Device()
+
+    monkeypatch.setattr(kasa_runtime.Discover, "discover_single", discover)
+    state = asyncio.run(asyncio.wait_for(read_kasa_state(_device()), timeout=0.25))
+    assert state.device_id == _device().id
