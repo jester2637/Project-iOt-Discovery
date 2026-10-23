@@ -14,6 +14,7 @@ def db():
  c.execute("CREATE TABLE devices(id TEXT PRIMARY KEY,created_at TEXT,last_seen TEXT,record_json TEXT)")
  c.execute("CREATE TABLE observations(id INTEGER PRIMARY KEY,device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,source TEXT,observed_at TEXT,observation_json TEXT)")
  c.execute("CREATE TABLE identity_keys(identity_key TEXT,kind TEXT,device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,first_seen TEXT,last_seen TEXT,PRIMARY KEY(identity_key,device_id))")
+ c.execute("CREATE TABLE observation_daily_summaries(day TEXT,device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,source TEXT,observation_count INTEGER,first_seen TEXT,last_seen TEXT,PRIMARY KEY(day,device_id,source))")
  c.execute("CREATE TABLE lineage(event_json TEXT)")
  for i in range(3):
   r={"id":f"d{i}","sources":["mdns"],"names":["same"],"created_at":str(i),"last_seen":str(i)}
@@ -22,6 +23,9 @@ def db():
  c.execute("INSERT INTO identity_keys VALUES(?,?,?,?,?)",("shared","mdns", "d0","1","2"))
  c.execute("INSERT INTO identity_keys VALUES(?,?,?,?,?)",("shared","mdns", "d1","0","3"))
  c.execute("INSERT INTO identity_keys VALUES(?,?,?,?,?)",("unique","mdns", "d2","2","4"))
+ c.execute("INSERT INTO observation_daily_summaries VALUES(?,?,?,?,?,?)",("2026-10-01","d0","mdns",2,"1","2"))
+ c.execute("INSERT INTO observation_daily_summaries VALUES(?,?,?,?,?,?)",("2026-10-01","d1","mdns",3,"0","3"))
+ c.execute("INSERT INTO observation_daily_summaries VALUES(?,?,?,?,?,?)",("2026-10-02","d2","mdns",4,"2","4"))
  c.commit(); return c
 
 def test_apply_preserves_observations_and_coalesces_identity_ranges():
@@ -33,6 +37,9 @@ def test_apply_preserves_observations_and_coalesces_identity_ranges():
  assert c.execute("select count(*) from observations where device_id=?",(canon,)).fetchone()[0]==3
  assert c.execute("select first_seen,last_seen from identity_keys where identity_key='shared' and device_id=?",(canon,)).fetchone()==("0","3")
  assert c.execute("select count(*) from identity_keys").fetchone()[0]==2
+ assert c.execute("select sum(observation_count) from observation_daily_summaries").fetchone()[0]==9
+ assert c.execute("select observation_count,first_seen,last_seen from observation_daily_summaries where day='2026-10-01' and device_id=? and source='mdns'",(canon,)).fetchone()==(5,"0","3")
+ assert c.execute("select count(*) from observation_daily_summaries where device_id!=?",(canon,)).fetchone()[0]==0
  assert list(c.execute("pragma foreign_key_check"))==[]
 
 def test_stale_plan_is_rejected_without_mutation():

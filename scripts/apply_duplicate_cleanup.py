@@ -9,7 +9,7 @@ planner=importlib.util.module_from_spec(spec); spec.loader.exec_module(planner)
 
 def load_plan(path):
     data=json.loads(Path(path).read_text())
-    if data.get("format_version") != 1 or not data.get("read_only"):
+    if data.get("format_version") != 2 or not data.get("read_only"):
         raise ValueError("Unsupported cleanup plan")
     return data
 
@@ -33,7 +33,8 @@ def apply(connection, reviewed):
     obs_before=connection.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
     ids_before=connection.execute("SELECT COUNT(*) FROM identity_keys").fetchone()[0]
     devices_before=connection.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
-    observations_moved=0; identity_keys_coalesced=0
+    observations_moved=0; identity_keys_coalesced=0; summaries_coalesced=0
+    summaries_before=connection.execute("SELECT COALESCE(SUM(observation_count),0) FROM observation_daily_summaries").fetchone()[0]
 
     connection.execute("BEGIN IMMEDIATE")
     try:
@@ -68,6 +69,33 @@ def apply(connection, reviewed):
                         "UPDATE identity_keys SET device_id=? WHERE identity_key=? AND device_id=?",
                         (canonical,key,old),
                     )
+            summary_rows=connection.execute(
+                "SELECT day,source,observation_count,first_seen,last_seen FROM observation_daily_summaries WHERE device_id=?",
+                (old,),
+            ).fetchall()
+            for day,source,count,first,last in summary_rows:
+                existing=connection.execute(
+                    "SELECT observation_count,first_seen,last_seen FROM observation_daily_summaries "
+                    "WHERE day=? AND device_id=? AND source=?",
+                    (day,canonical,source),
+                ).fetchone()
+                if existing:
+                    connection.execute(
+                        "UPDATE observation_daily_summaries SET observation_count=observation_count+?, "
+                        "first_seen=min(first_seen,?), last_seen=max(last_seen,?) "
+                        "WHERE day=? AND device_id=? AND source=?",
+                        (count,first,last,day,canonical,source),
+                    )
+                    connection.execute(
+                        "DELETE FROM observation_daily_summaries WHERE day=? AND device_id=? AND source=?",
+                        (day,old,source),
+                    )
+                    summaries_coalesced += 1
+                else:
+                    connection.execute(
+                        "UPDATE observation_daily_summaries SET device_id=? WHERE day=? AND device_id=? AND source=?",
+                        (canonical,day,old,source),
+                    )
             connection.execute("DELETE FROM devices WHERE id=?", (old,))
 
         fk=list(connection.execute("PRAGMA foreign_key_check"))
@@ -76,18 +104,22 @@ def apply(connection, reviewed):
             raise RuntimeError("Observation count changed")
         if connection.execute("SELECT COUNT(*) FROM devices").fetchone()[0] != devices_before-len(redirects):
             raise RuntimeError("Unexpected device count after cleanup")
+        summary_total_after=connection.execute("SELECT COALESCE(SUM(observation_count),0) FROM observation_daily_summaries").fetchone()[0]
+        if summary_total_after != summaries_before:
+            raise RuntimeError("Daily-summary observation total changed")
         ids_after=connection.execute("SELECT COUNT(*) FROM identity_keys").fetchone()[0]
         if ids_after != ids_before-identity_keys_coalesced:
             raise RuntimeError("Unexpected identity-key count after coalescing")
         for old in redirects:
-            for table in ("devices","observations","identity_keys"):
+            for table in ("devices","observations","identity_keys","observation_daily_summaries"):
                 if connection.execute(f"SELECT 1 FROM {table} WHERE "+("id" if table=="devices" else "device_id")+"=? LIMIT 1",(old,)).fetchone():
                     raise RuntimeError(f"Redirect source remains in {table}")
         connection.commit()
     except Exception:
         connection.rollback(); raise
     return {"redirects_applied":len(redirects),"observations_moved":observations_moved,
-            "identity_keys_coalesced":identity_keys_coalesced,"devices_deleted":len(redirects)}
+            "identity_keys_coalesced":identity_keys_coalesced,"summaries_coalesced":summaries_coalesced,
+            "devices_deleted":len(redirects)}
 
 
 def refuse_if_database_open_by_other_process(database):

@@ -41,7 +41,7 @@ def build_plan(connection):
         "SELECT name FROM sqlite_master WHERE type='table'"
     )]
     # History/index rows require explicit migration, never cascading deletion.
-    for table in ('observations', 'identity_keys'):
+    for table in ('observations', 'identity_keys', 'observation_daily_summaries'):
         if table in tables:
             for device_id, count in connection.execute(
                 f'SELECT device_id, COUNT(*) FROM {quote(table)} GROUP BY device_id'
@@ -53,7 +53,7 @@ def build_plan(connection):
     pattern = re.compile('|'.join(re.escape(value) for value in sorted(candidates))) if candidates else None
     if pattern:
         for table in tables:
-            if table in ('devices', 'observations', 'identity_keys', 'sqlite_sequence'):
+            if table in ('devices', 'observations', 'identity_keys', 'observation_daily_summaries', 'sqlite_sequence'):
                 continue
             for row in connection.execute(f'SELECT * FROM {quote(table)}'):
                 for value in row:
@@ -79,14 +79,14 @@ def build_plan(connection):
             },
         })
     return {
-        'format_version': 1,
+        'format_version': 2,
         'read_only': True,
         'device_count': total,
         'candidate_redirect_count': sum(len(group['proposed_redirects']) for group in output),
         'requirements_before_apply': [
             'Verified backup and stopped service; revalidate against the current database.',
             'Review mappings and references in external configuration and clients.',
-            'Preserve observation history, identity keys, and earliest/latest timestamps.',
+            'Preserve raw observations, daily summaries, identity keys, and earliest/latest timestamps.',
             'Use a separate transactional migration; this planner has no apply mode.',
         ],
         'groups': output,
