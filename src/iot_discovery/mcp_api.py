@@ -11,6 +11,7 @@ from .discovery_registry import discovery_source_catalog, discovery_source_names
 from .capabilities import build_capability_contract
 from .command_planners import command_planner_catalog
 from .registry_integrity import registry_integrity_report
+from .device_identity_integrity import device_identity_integrity_report
 from .adapter_runtime import adapter_runtime_catalog
 from .adapter_probes import probe_device_adapters as run_adapter_probes
 from .kasa_runtime import KasaCredentialsNotConfigured, KasaReadFailure, current_kasa_credential_status
@@ -323,6 +324,10 @@ def create_mcp_server(
     @server.tool(description="Audit provider registries against canonical adapter definitions.")
     async def registry_integrity() -> dict[str, Any]:
         return registry_integrity_report()
+
+    @server.tool(description="Audit current discovered-device identity evidence without mutating registry state.")
+    async def device_identity_integrity() -> dict[str, Any]:
+        return device_identity_integrity_report(await registry.list_devices())
 
     @server.tool(description="List adapter runtime readiness for probes, state readers, and control executors.")
     async def adapter_runtime() -> list[dict[str, object]]:

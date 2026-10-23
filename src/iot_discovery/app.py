@@ -15,6 +15,7 @@ from . import __version__
 from .capabilities import build_capability_contract
 from .command_planners import command_planner_catalog
 from .registry_integrity import registry_integrity_report
+from .device_identity_integrity import device_identity_integrity_report
 from .discovery_registry import (
     discovery_source_catalog,
     discovery_source_names,
@@ -1464,6 +1465,11 @@ async def command_planners() -> list[dict[str, object]]:
 @app.get("/registry-integrity")
 async def registry_integrity() -> dict[str, object]:
     return registry_integrity_report()
+
+
+@app.get("/device-identity-integrity")
+async def device_identity_integrity() -> dict[str, object]:
+    return device_identity_integrity_report(await registry.list_devices())
 
 
 @app.get("/control-policy")
