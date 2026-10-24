@@ -440,7 +440,7 @@ async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
         "configured": status.configured, "eligible": len(devices),
         "attempted": 0, "updated": 0, "errors": {},
     }
-    if not status.configured:
+    if not configured:
         return result
     async with kasa_read_lock:
         await events.publish("state.refresh_started", {"provider": "kasa", "trigger": trigger})
@@ -588,16 +588,20 @@ async def _refresh_samsung_live_state_internal(trigger: str) -> dict[str, Any]:
 
 
 async def _refresh_lg_live_state_internal(trigger: str) -> dict[str, Any]:
-    status = current_lg_webos_credential_status()
     devices = [
         item for item in await registry.list_devices()
         if supports_state_provider(item, "lg-webos-ssap")
     ]
+    configured = [
+        item for item in devices
+        if current_lg_webos_credential_status(item).configured
+    ]
     result: dict[str, Any] = {
-        "configured": status.configured, "eligible": len(devices),
+        "configured": bool(configured), "eligible": len(devices),
+        "configured_devices": len(configured),
         "attempted": 0, "updated": 0, "unavailable": 0, "errors": {},
     }
-    if not status.configured:
+    if not configured:
         return result
     async with native_tv_read_lock:
         await events.publish(
@@ -605,6 +609,13 @@ async def _refresh_lg_live_state_internal(trigger: str) -> dict[str, Any]:
             {"provider": "lg-webos-ssap", "trigger": trigger},
         )
         for item in devices:
+            if not current_lg_webos_credential_status(item).configured:
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "credentials",
+                    "reason": "device_credentials_not_configured",
+                }
+                continue
             result["attempted"] += 1
             try:
                 provider_read = await read_state_provider(

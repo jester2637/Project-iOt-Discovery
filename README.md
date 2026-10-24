@@ -183,7 +183,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 832 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 841 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -259,7 +259,25 @@ Samsung native reads normalize only the power state exposed by `/api/v2/`; that 
 
 A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endpoint and MCP `get_provider_state` tool return provider-native state alongside normalized values and the updated live-state snapshot. `GET /state-providers` and MCP `state_providers` expose the read-only catalog. No state-provider write operation or mutating MCP tool is registered.
 
-LG webOS SSAP state access is deliberately certificate-pinned and credential-gated. `GET /lg-webos-credential-status` exposes only booleans and credential source, never the client key or certificate secret. The runtime registers only an existing key and sends an immutable GET-style allowlist for volume, mute, power state, and foreground app; an invalid key that causes a new TV pairing prompt fails closed instead of silently re-pairing. The one-time root helper `scripts/lg_webos_pair.py` is the only pairing path. It requires the exact previously observed TLS SHA-256 fingerprint, uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`) to avoid legacy blacklisted test signatures, stores the returned key and certificate pin as root-owned systemd credentials, and restarts the service. It has no control-command path and never prints the client key.
+LG webOS SSAP state access is deliberately certificate-pinned and credential-gated. `GET /lg-webos-credential-status` exposes only boolean/source information plus the count and Project iOt device IDs that have per-device credentials; it never returns a client key or certificate value. The runtime registers only an existing key and sends an immutable GET-style allowlist for volume, mute, power state, and foreground app; an invalid key that causes a new TV pairing prompt fails closed instead of silently re-pairing.
+
+Multiple LG TVs use independent systemd credentials keyed by the stable Project iOt device ID. Once any per-device LG credential is loaded, an LG device without its own credential fails closed before WebSocket connection and does not fall back to the legacy global key. Existing single-TV installations can migrate the already-authorized legacy key without exposing it:
+
+```bash
+sudo .venv/bin/python scripts/lg_webos_pair.py \
+  --adopt-legacy-for-device <project-iot-device-id>
+```
+
+Pair additional TVs explicitly by stable device ID, exact IPv4 address, and the previously verified TLS SHA-256 fingerprint:
+
+```bash
+sudo .venv/bin/python scripts/lg_webos_pair.py \
+  --device-id <project-iot-device-id> \
+  --ip <tv-ipv4> \
+  --expected-cert-sha256 <verified-sha256>
+```
+
+The TV must be physically approved during that one pairing request. The helper uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`), stores each returned key and certificate pin as root-owned systemd credentials, regenerates the service credential drop-in, and restarts the service. `--remove-device <device-id>` removes one TV without disturbing the others; `--remove` removes all LG credentials. The helper has no control-command path and never prints a client key.
 
 ### Control canary readiness
 

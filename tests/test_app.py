@@ -131,8 +131,11 @@ def test_lg_webos_credential_status_is_read_only_and_secret_free():
     assert response.status_code == 200
     payload = response.json()
     assert set(payload) == {
-        "configured", "client_key_configured", "certificate_pin_configured", "source"
+        "configured", "client_key_configured", "certificate_pin_configured", "source",
+        "per_device_configured_count", "per_device_device_ids",
     }
+    assert isinstance(payload["per_device_configured_count"], int)
+    assert isinstance(payload["per_device_device_ids"], list)
     assert "client_key" not in payload
     assert "certificate" not in payload
 
