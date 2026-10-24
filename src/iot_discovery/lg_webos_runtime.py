@@ -99,7 +99,8 @@ def _device_credential_ids(base: Path) -> list[str]:
         for path in base.glob(f"{_DEVICE_PIN_PREFIX}*")
         if path.is_file() and path.name[len(_DEVICE_PIN_PREFIX):]
     }
-    return sorted(key_ids & pin_ids)
+    # Any per-device artifact selects isolated mode, even an incomplete pair.
+    return sorted(key_ids | pin_ids)
 
 
 def _credential_values(device: DeviceRecord | None = None) -> tuple[str, str, str]:
@@ -107,7 +108,9 @@ def _credential_values(device: DeviceRecord | None = None) -> tuple[str, str, st
     if credentials_dir:
         base = Path(credentials_dir)
         configured_device_ids = _device_credential_ids(base)
-        if device is not None and configured_device_ids:
+        if configured_device_ids:
+            if device is None:
+                return "", "", "systemd_credentials_per_device"
             if device.id not in configured_device_ids:
                 return "", "", "systemd_credentials_device_unconfigured"
             key_path = base / f"{_DEVICE_KEY_PREFIX}{device.id}"
@@ -156,7 +159,17 @@ def current_lg_webos_credential_status(
     configured_device_ids: list[str] = []
     credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
     if credentials_dir:
-        configured_device_ids = _device_credential_ids(Path(credentials_dir))
+        base = Path(credentials_dir)
+        for device_id in _device_credential_ids(base):
+            device_key = _read_secret(base / f"{_DEVICE_KEY_PREFIX}{device_id}")
+            device_pin = _read_secret(base / f"{_DEVICE_PIN_PREFIX}{device_id}")
+            if not device_key:
+                continue
+            try:
+                normalize_certificate_sha256(device_pin)
+            except ValueError:
+                continue
+            configured_device_ids.append(device_id)
     aggregate_per_device = device is None and bool(configured_device_ids)
     if aggregate_per_device and source == "none":
         source = "systemd_credentials_per_device"

@@ -183,7 +183,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 841 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 850 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -261,7 +261,7 @@ A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endp
 
 LG webOS SSAP state access is deliberately certificate-pinned and credential-gated. `GET /lg-webos-credential-status` exposes only boolean/source information plus the count and Project iOt device IDs that have per-device credentials; it never returns a client key or certificate value. The runtime registers only an existing key and sends an immutable GET-style allowlist for volume, mute, power state, and foreground app; an invalid key that causes a new TV pairing prompt fails closed instead of silently re-pairing.
 
-Multiple LG TVs use independent systemd credentials keyed by the stable Project iOt device ID. Once any per-device LG credential is loaded, an LG device without its own credential fails closed before WebSocket connection and does not fall back to the legacy global key. Existing single-TV installations can migrate the already-authorized legacy key without exposing it:
+Multiple LG TVs use independent systemd credentials keyed by the stable Project iOt device ID. Once any per-device LG credential artifact is present (including an incomplete pair), an LG device without its own credential fails closed before WebSocket connection and does not fall back to the legacy global key. The aggregate credential status counts only pairs containing a nonempty client key and a syntactically valid certificate pin; incomplete or invalid pairs are not reported as configured. Existing single-TV installations can migrate the already-authorized legacy key without exposing it:
 
 ```bash
 sudo .venv/bin/python scripts/lg_webos_pair.py \

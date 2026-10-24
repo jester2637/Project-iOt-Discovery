@@ -183,3 +183,59 @@ def test_unconfigured_device_in_per_device_mode_never_opens_websocket(monkeypatc
     assert state.verified is False
     assert state.registered is False
     assert state.error == "credentials_not_configured"
+
+
+@pytest.mark.parametrize("artifact", ["lg_webos_client_key_lg-1", "lg_webos_cert_sha256_lg-1"])
+@pytest.mark.parametrize("fallback", ["systemd", "files", "environment"])
+def test_incomplete_device_credentials_block_all_legacy_fallbacks(monkeypatch, tmp_path, artifact, fallback):
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    (creds / artifact).write_text("aa" * 32)
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(creds))
+    if fallback == "systemd":
+        (creds / "lg_webos_client_key").write_text("legacy-key")
+        (creds / "lg_webos_cert_sha256").write_text("bb" * 32)
+    elif fallback == "files":
+        key = tmp_path / "key"
+        pin = tmp_path / "pin"
+        key.write_text("legacy-key")
+        pin.write_text("bb" * 32)
+        monkeypatch.setenv("IOT_DISCOVERY_LG_WEBOS_CLIENT_KEY_FILE", str(key))
+        monkeypatch.setenv("IOT_DISCOVERY_LG_WEBOS_CERT_SHA256_FILE", str(pin))
+    else:
+        monkeypatch.setenv("IOT_DISCOVERY_LG_WEBOS_CLIENT_KEY", "legacy-key")
+        monkeypatch.setenv("IOT_DISCOVERY_LG_WEBOS_CERT_SHA256", "bb" * 32)
+
+    attempts = []
+    async def forbidden_open(*args, **kwargs):
+        attempts.append(args)
+        raise AssertionError("Incomplete credential must not open a connection")
+    monkeypatch.setattr(lg, "_open_pinned", forbidden_open)
+    for device_id in ("lg-1", "lg-2"):
+        device = lg_device()
+        device.id = device_id
+        assert not lg.current_lg_webos_credential_status(device).configured
+        state = asyncio.run(lg.read_lg_webos_state(device))
+        assert state.error == "credentials_not_configured"
+    assert attempts == []
+    status = lg.current_lg_webos_credential_status()
+    assert not status.configured
+    assert status.source == "systemd_credentials_per_device"
+    assert status.per_device_device_ids == []
+
+
+@pytest.mark.parametrize("key,pin", [("", "cc" * 32), ("key", ""), ("key", "invalid")])
+def test_aggregate_status_excludes_invalid_device_pairs(monkeypatch, tmp_path, key, pin):
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    (tmp_path / "lg_webos_client_key_lg-1").write_text(key)
+    (tmp_path / "lg_webos_cert_sha256_lg-1").write_text(pin)
+    status = lg.current_lg_webos_credential_status()
+    assert not status.configured
+    assert status.per_device_configured_count == 0
+    assert status.per_device_device_ids == []
+    (tmp_path / "lg_webos_client_key_lg-2").write_text("valid-key")
+    (tmp_path / "lg_webos_cert_sha256_lg-2").write_text("dd" * 32)
+    status = lg.current_lg_webos_credential_status()
+    assert status.configured
+    assert status.per_device_configured_count == 1
+    assert status.per_device_device_ids == ["lg-2"]
