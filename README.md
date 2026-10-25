@@ -183,7 +183,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 850 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 857 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -277,7 +277,7 @@ sudo .venv/bin/python scripts/lg_webos_pair.py \
   --expected-cert-sha256 <verified-sha256>
 ```
 
-The TV must be physically approved during that one pairing request. The helper uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`), stores each returned key and certificate pin as root-owned systemd credentials, regenerates the service credential drop-in, and restarts the service. `--remove-device <device-id>` removes one TV without disturbing the others; `--remove` removes all LG credentials. The helper has no control-command path and never prints a client key.
+The TV must be physically approved during that one pairing request. The helper uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`), stores each returned key and certificate pin as root-owned systemd credentials, regenerates the service credential drop-in, and restarts the service. `--remove-device <device-id>` removes one TV without disturbing the others. If it is the last TV and legacy credential files remain, the helper refuses before deleting anything and directs the operator to `--remove`; `--remove` removes all LG credentials. The helper has no control-command path and never prints a client key.
 
 ### Control canary readiness
 

@@ -149,6 +149,16 @@ def _remove_all() -> None:
 
 def _remove_device(device_id: str) -> None:
     device_id = _validated_device_id(device_id)
+    # Validate before deleting anything: a partial installation must not leave
+    # the running service and on-disk credential configuration out of sync.
+    device_ids = _device_credential_ids()
+    if device_id not in device_ids:
+        raise SystemExit(f"No LG per-device credentials exist for {device_id}.")
+    if len(device_ids) == 1 and (LEGACY_KEY_FILE.exists() or LEGACY_PIN_FILE.exists()):
+        raise SystemExit(
+            "Removing the last per-device credential would reactivate retained "
+            "legacy credentials. Use --remove to explicitly remove all LG credentials."
+        )
     removed = False
     for path in (_device_key_file(device_id), _device_pin_file(device_id)):
         try:
