@@ -27,6 +27,25 @@ class LGWebOSPairingRequired(RuntimeError):
     pass
 
 
+class LGWebOSRequestError(RuntimeError):
+    """A rejected read, carrying only a sanitized error identifier."""
+    pass
+
+
+def _read_error_identifier(response: dict[str, Any]) -> str:
+    # Do not expose remote error text: it may contain arbitrary data.
+    error = response.get("error")
+    if isinstance(error, str):
+        match = re.match(r"^\s*([1-5][0-9]{2})(?:\s|$)", error)
+        if match:
+            return f"ssap_error_{match.group(1)}"
+    payload = response.get("payload")
+    code = payload.get("errorCode") if isinstance(payload, dict) else None
+    if type(code) is int and 100 <= code <= 599:
+        return f"ssap_error_{code}"
+    return "request_failed"
+
+
 class LGWebOSCredentialStatus(BaseModel):
     configured: bool
     client_key_configured: bool
@@ -275,18 +294,24 @@ async def _request_read_only(
     await websocket.send(json.dumps(message, separators=(",", ":")))
     response = await _recv_json(websocket, timeout)
     if response.get("type") == "error":
-        raise RuntimeError(str(response.get("error") or "LG webOS read request failed."))
+        raise LGWebOSRequestError(_read_error_identifier(response))
     payload = response.get("payload") or {}
     if not isinstance(payload, dict):
         raise ValueError("LG webOS read response payload is not an object")
+    if payload.get("returnValue") is False:
+        raise LGWebOSRequestError(_read_error_identifier(response))
     return payload
 
 
 def _power_on(value: Any) -> bool | None:
-    raw = str(value or "").strip()
-    if not raw:
+    if not isinstance(value, str):
         return None
-    return raw not in {"Power Off", "Suspend", "Active Standby"}
+    return {
+        "active": True,
+        "power off": False,
+        "suspend": False,
+        "active standby": False,
+    }.get(value.strip().casefold())
 
 
 async def read_lg_webos_state(device: DeviceRecord, timeout: float = 3.0) -> LGWebOSState:
@@ -331,6 +356,9 @@ async def read_lg_webos_state(device: DeviceRecord, timeout: float = 3.0) -> LGW
         for request_id, uri in requests:
             try:
                 payload = await _request_read_only(websocket, request_id, uri, timeout)
+            except LGWebOSRequestError as exc:
+                state.errors[request_id] = str(exc)
+                continue
             except Exception as exc:
                 state.errors[request_id] = type(exc).__name__
                 continue

@@ -272,7 +272,7 @@ def main() -> int:
 
     if os.geteuid() != 0:
         raise SystemExit("Run this helper with sudo/root privileges.")
-    _run("systemctl", "cat", SERVICE)
+    _run("systemctl", "--no-pager", "cat", SERVICE)
 
     if args.remove:
         _remove_all()

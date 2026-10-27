@@ -239,3 +239,41 @@ def test_aggregate_status_excludes_invalid_device_pairs(monkeypatch, tmp_path, k
     assert status.configured
     assert status.per_device_configured_count == 1
     assert status.per_device_device_ids == ["lg-2"]
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Active", True), (" active ", True), ("Power Off", False),
+    ("Suspend", False), ("Active Standby", False), ("Unknown", None),
+    ("Starting", None), ("", None), (None, None), (True, None),
+])
+def test_power_state_only_normalizes_known_values(raw, expected):
+    assert lg._power_on(raw) is expected
+
+
+@pytest.mark.parametrize("power_response,expected", [
+    ({"type": "error", "error": "401 insufficient permissions private-key"}, "ssap_error_401"),
+    ({"type": "error", "error": "404 no such service private-key"}, "ssap_error_404"),
+    ({"type": "error", "error": "private-key"}, "request_failed"),
+    ({"type": "response", "payload": {"returnValue": False, "errorCode": 403, "errorText": "private-key", "state": "Active"}}, "ssap_error_403"),
+    ({"type": "response", "payload": {"returnValue": False, "errorCode": "private-key", "state": "Active"}}, "request_failed"),
+])
+def test_partial_read_preserves_safe_error_codes_and_successful_fields(monkeypatch, power_response, expected):
+    socket = FakeSocket([
+        {"type": "registered", "payload": {"client-key": "key"}},
+        {"type": "response", "payload": {"volume": 14}},
+        {"type": "response", "payload": {"mute": False}},
+        power_response,
+        {"type": "response", "payload": {"appId": "app"}},
+    ])
+    async def fake_open(*args, **kwargs):
+        return "wss://192.168.99.149:3001/", "ab" * 32, socket
+    monkeypatch.setattr(lg, "_open_pinned", fake_open)
+    monkeypatch.setattr(lg, "_credential_values", lambda device=None: ("key", "ab" * 32, "test"))
+    state = asyncio.run(lg.read_lg_webos_state(lg_device()))
+    assert state.verified and state.registered
+    assert state.volume == 14 and state.muted is False
+    assert state.current_app_id == "app"
+    assert state.power_on is None and state.power_state is None
+    assert state.errors == {"power": expected}
+    assert "private-key" not in state.model_dump_json()
+    assert socket.closed
