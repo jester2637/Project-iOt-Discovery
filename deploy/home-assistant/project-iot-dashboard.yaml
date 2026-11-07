@@ -209,3 +209,94 @@ views:
       - type: markdown
         content: |
           **Control ownership:** Home Assistant handles everyday smart-home operations; Project IoT retains discovery, diagnostics, and specialized control approvals. Native TP-Link devices should be verified before replacing their legacy SmartThings entities.
+
+  - title: Local Kasa Test
+    path: local-kasa
+    icon: mdi:lan-connect
+    cards:
+      - type: markdown
+        content: |
+          ## Local Kasa — validation
+          These native TP-Link entities are matched by **exact MAC address** to the Project IoT inventory and currently report valid states.
+          They operate physical loads when used. Test one switch at a time and confirm the correct light or fan responds before relying on local control. Existing SmartThings controls and the Siri/HomeKit allowlist are unchanged.
+
+          **Missing:** Upstairs Hallway Lights (KS230, 192.168.99.126) has not completed native Home Assistant enrollment. Its current dashboard control still uses SmartThings.
+      - type: grid
+        title: Native local dimmers
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: light.master_bedroom_master_bedroom_spotlight_dimmer
+            name: Master Bedroom Spotlight
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.stairs_stairs_2
+            name: Stairs
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.hallway_first_floor_front_door_dimmer_2
+            name: Front Door
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.laundry_room_laundry_room_dimmer_2
+            name: Laundry Room
+            features:
+              - type: light-brightness
+      - type: grid
+        title: Kitchen & Coffee Bar — local
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.kitchen_island_lights_2
+            name: Island Lights
+          - type: tile
+            entity: switch.kitchen_kitchen_flood_lights_recessed_2
+            name: Kitchen Floods
+          - type: tile
+            entity: switch.kitchen_upper_cabinet_lighting_2
+            name: Upper Cabinets
+          - type: tile
+            entity: switch.living_room_above_coffee_bar_recessed_2
+            name: Coffee Bar Ceiling
+          - type: tile
+            entity: switch.living_room_coffee_bar_cabinets_2
+            name: Coffee Bar Cabinets
+      - type: grid
+        title: Living Room, Hall & Office — local
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.living_room_living_room_flood_lights_2
+            name: Living Room Floods
+          - type: tile
+            entity: switch.hallway_first_floor_entryway_cutout_2
+            name: Entryway Cutout
+          - type: tile
+            entity: switch.office_office
+            name: Office (verified)
+      - type: grid
+        title: Fan power — local
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.living_room_living_room_fan_2
+            name: Living Room Fan
+          - type: tile
+            entity: switch.master_bedroom_master_fan_2
+            name: Master Fan
+          - type: tile
+            entity: switch.loft_upstairs_loft_fan_2
+            name: Loft Fan
+      - type: markdown
+        content: |
+          ### Motion switches intentionally excluded
+          Half-Bathroom, Master Closet, and Master Bathroom Motion are locally registered but should be assessed for existing motion behavior before replacing SmartThings control paths.
+
+          The default Quick, Downstairs and Upstairs views remain unchanged until tested.
