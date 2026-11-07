@@ -1,6 +1,7 @@
-# HomeKit pilot: Office HS200 native TP-Link integration candidate.
-# Before deploying, test physical switching via native TP-Link entity and confirm device identity.
-# Changing from the previous SmartThings entity will create a new HomeKit accessory identity.
+# HomeKit: only physical devices separately confirmed by the user are exported.
+# Office HS200 and three native TP-Link dimmers passed physical on/off testing.
+# The three dimmers also passed brightness control verification.
+# Other switches, motion controllers, TV and thermostats remain excluded.
 default_config:
 
 input_boolean:
@@ -15,9 +16,18 @@ homekit:
       include_entities:
         - input_boolean.project_iot_bridge_test
         - switch.office_office
+        - light.master_bedroom_master_bedroom_spotlight_dimmer
+        - light.stairs_stairs_2
+        - light.hallway_upstairs_hallway_lights_2
     entity_config:
       switch.office_office:
         name: Office
+      light.master_bedroom_master_bedroom_spotlight_dimmer:
+        name: Master Bedroom Spotlight
+      light.stairs_stairs_2:
+        name: Stairs
+      light.hallway_upstairs_hallway_lights_2:
+        name: Upstairs Hallway Lights
 
 # Extra room-oriented dashboard; the normal HA Overview stays in storage/UI mode.
 lovelace:
