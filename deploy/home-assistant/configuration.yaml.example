@@ -18,3 +18,14 @@ homekit:
     entity_config:
       switch.office_office:
         name: Office
+
+# Extra room-oriented dashboard; the normal HA Overview stays in storage/UI mode.
+lovelace:
+  mode: storage
+  dashboards:
+    project-iot:
+      mode: yaml
+      filename: project-iot-dashboard.yaml
+      title: Project IoT
+      icon: mdi:home-automation
+      show_in_sidebar: true
