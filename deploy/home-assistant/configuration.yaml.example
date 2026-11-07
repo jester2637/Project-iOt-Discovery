@@ -1,0 +1,14 @@
+# HomeKit pilot: no physical devices exported.
+default_config:
+
+input_boolean:
+  project_iot_bridge_test:
+    name: Project IoT Bridge Test
+    icon: mdi:toggle-switch-outline
+
+homekit:
+  - name: Project IoT Bridge
+    port: 21063
+    filter:
+      include_entities:
+        - input_boolean.project_iot_bridge_test
