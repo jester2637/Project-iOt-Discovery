@@ -1,0 +1,15 @@
+# Standalone, opt-in Home Assistant service. Project IoT remains on port 8080.
+services:
+  homeassistant:
+    container_name: project-iot-homeassistant
+    image: ghcr.io/home-assistant/home-assistant:stable
+    init: true
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      TZ: America/New_York
+    volumes:
+      - ./config:/config
+      - /etc/localtime:/etc/localtime:ro
+    # First pilot: no privileged mode, Bluetooth access, or DBus mount.
