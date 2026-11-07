@@ -1,4 +1,4 @@
-# HomeKit pilot: no physical devices exported.
+# HomeKit pilot: Office HS200 explicitly approved as the first physical canary.
 default_config:
 
 input_boolean:
@@ -12,3 +12,7 @@ homekit:
     filter:
       include_entities:
         - input_boolean.project_iot_bridge_test
+        - switch.office_conners_room
+    entity_config:
+      switch.office_conners_room:
+        name: Office
