@@ -39,6 +39,14 @@ On the Pi terminal, after this repository is pulled, run:
 sudo sh /home/iotuser/project-iot-homekit/deploy/home-assistant/activate-dashboard.sh
 ```
 
+To check current dashboard entity availability from recorder's last stored state (read-only):
+
+```sh
+/home/iotuser/project-iot-discovery/.venv/bin/python /home/iotuser/project-iot-homekit/deploy/home-assistant/audit_dashboard_states.py
+```
+
+To preview the dashboard **on the Pi's own touchscreen** without replacing the existing boot-time kiosk, launch `deploy/home-assistant/preview-dashboard-on-pi.sh` from the logged-in Pi graphical session; sign into Home Assistant if prompted and close the preview window to return. This does not change kiosk autostart, Wi-Fi or Project IoT.
+
 The script runs the official Home Assistant configuration check **before** restarting only Home Assistant, waits for its HTTP service, and confirms Project IoT remains active. Visit `http://192.168.99.129:8123/project-iot/quick` after it completes. A failure leaves the original Project IoT touch UI untouched. Config rollback: restore `config/configuration.yaml.pre-dashboard-20261107.bak` and restart HA; removing this additional dashboard does not affect its HomeKit Bridge configuration.
 
 For device-by-device native migration see `docs/homekit-kasa-migration-matrix-2026-11-07.md` in the repository.
