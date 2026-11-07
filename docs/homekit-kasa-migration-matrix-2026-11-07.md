@@ -9,7 +9,7 @@
 
 - HA's existing **SmartThings** entities remain installed for fallback/other devices and any existing automations, but Quick/Downstairs/Upstairs dashboard Kasa tiles now address native local TP-Link controls. No SmartThings integration or cloud connectivity was disabled.
 - The first user-validated **native local TP-Link** HA integration is **Office HS200**, IP `192.168.99.107`, MAC `48:22:54:2e:65:95`, entity `switch.office_office`. Physical toggle and HomeKit/Siri operation user-confirmed.
-- HomeKit YAML is a strict include-only allowlist of **Office** and the harmless virtual test helper. Do **not** broadly export all SmartThings devices merely because they exist in Home Assistant.
+- HomeKit YAML is a strict include-only allowlist of **Office**, the three physically verified dimmers, and the harmless virtual test helper, staged for HA restart as detailed below. Do **not** broadly export all SmartThings devices merely because they exist in Home Assistant.
 - Native TP-Link device onboarding is through Home Assistant's integration UI/config flow and often requires account authentication. Do not inject credentials into source code, write HA's `.storage` registry directly, or assume adding one device imports all others.
 - Each new device: verify manufacturer/model/IP/**full MAC**; confirm real on/off or dimming operation; identify precise HA entity ID; de-duplicate old SmartThings dashboard entity before replacing; then request allowlist approval for Siri/Apple Home.
 - For KS200M motion switches, avoid disabling motion behavior or automations during migration. Their HA SmartThings IDs are ambiguous until physically verified.
@@ -61,12 +61,34 @@
 
 ## Status / risk summary
 
-- Office native Siri path: **accepted**.
+- Office native Siri path: **accepted**. Three additional dimmers staged for Siri; **Home Assistant restart pending** before Apple Home verification.
 - Entire-home dashboard: **active, user accessed it; six views**.
 - **19/19** Kasa native integrations connected and MAC-matched; 16 non-motion controls now used in room dashboard and available in Local Kasa Test. Three KS200M devices registered but excluded from controls pending motion behavior review.
 - Home Assistant standard Overview: preserved.
 - Project IoT systemd discovery, MCP and special control approval policy: preserved.
 - Raspberry Pi Wi-Fi reliability problem: known and intentionally deferred by owner.
+
+## HomeKit staged three-dimmer expansion (2026-11-07 ~17:33 ET)
+
+User has confirmed **physical on/off and brightness** for Master Bedroom Spotlight (HS220), Stairs (KS230), and Upstairs Hallway Lights (KS230). Each has a native HA `tplink` entity, a matching full device MAC, and reports usable state.
+
+The existing paired `Project IoT Bridge` on HAP port `21063` now has a **staged** strict five-entity allowlist, not yet activated by container restart:
+
+- `input_boolean.project_iot_bridge_test` (virtual helper)
+- `switch.office_office` (previously user-verified Office HS200)
+- `light.master_bedroom_master_bedroom_spotlight_dimmer` (Master Bedroom Spotlight)
+- `light.stairs_stairs_2` (Stairs)
+- `light.hallway_upstairs_hallway_lights_2` (Upstairs Hallway Lights)
+
+The user-side elevation gate is a guarded restart script (no other HomeKit/SmartThings changes):
+
+```sh
+sudo sh /home/iotuser/project-iot-homekit/deploy/home-assistant/activate-verified-dimmers.sh
+```
+
+It validates the exact HA allowlist against the enabled registry, runs the Home Assistant full configuration check inside the existing container, restarts only Home Assistant, then checks HA HTTP, HAP listening, and Project IoT service health. After it completes, test the three new accessories in Apple Home and Siri. Existing bridge pairing must not be deleted/repaired. Previous live YAML was backed up at `config/configuration.yaml.pre-three-dimmers-20261107.bak`.
+
+The other 12 standard Kasa controls and all three motion-aware KS200M controls are **not exported to HomeKit**; those only have HA/dashboard local access until individually verified.
 
 ## Native room-dashboard migration rollback
 
