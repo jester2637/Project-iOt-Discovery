@@ -29,9 +29,19 @@ def run() -> int:
     bridges = config.get("homekit", [])
     assert len(bridges) == 1, "HomeKit bridge changed unexpectedly"
     allowlist = bridges[0]["filter"].get("include_entities", [])
-    expected = {"input_boolean.project_iot_bridge_test", "switch.office_office"}
+    expected = {
+        "input_boolean.project_iot_bridge_test",
+        "switch.office_office",
+        "light.master_bedroom_master_bedroom_spotlight_dimmer",
+        "light.stairs_stairs_2",
+        "light.hallway_upstairs_hallway_lights_2",
+    }
     assert set(allowlist) == expected, f"Unreviewed HomeKit exposure: {allowlist}"
     assert "switch.office_conners_room" not in allowlist, "SmartThings Office must not be exported"
+    assert len(allowlist) == len(expected), "Duplicate HomeKit entities"
+    assert set(bridges[0].get("entity_config", {})) == expected - {
+        "input_boolean.project_iot_bridge_test"
+    }, "Unexpected HomeKit accessory metadata"
     lovelace = config.get("lovelace", {})
     registration = lovelace.get("dashboards", {}).get("project-iot")
     if registration is not None:
@@ -99,6 +109,17 @@ def run() -> int:
     }
     if wrong_platforms:
         raise ValueError(f"Unexpected nonnative or missing entity: {wrong_platforms}")
+    exposed_missing = expected - entities - {"input_boolean.project_iot_bridge_test"}
+    if exposed_missing:
+        raise ValueError("Missing exposed HomeKit entities: " + ", ".join(sorted(exposed_missing)))
+    exposed_nonlocal = {
+        e for e in expected
+        if e != "input_boolean.project_iot_bridge_test"
+        and registry[e].get("platform") != "tplink"
+    }
+    if exposed_nonlocal:
+        raise ValueError("HomeKit is exposing nonnative Kasa entities: " +
+                         ", ".join(sorted(exposed_nonlocal)))
     # Motion switches may be integrated locally, but no global dashboard auto-actions.
     motion = {"switch.first_floor_half_bathroom_half_bathroom",
               "switch.master_bedroom_master_closet",
@@ -107,7 +128,7 @@ def run() -> int:
         raise ValueError("Motion-aware device unexpectedly added to main control view")
     print("PASS: 16 non-motion Kasa dashboard controls are native TP-Link (platform verified)")
     print(f"PASS: {len(paths)} dashboard views; {len(set(referenced))} known entity IDs")
-    print("PASS: only virtual switch and native Office exposed to HomeKit")
+    print("PASS: HomeKit includes only virtual test, native Office and 3 user-verified dimmers")
     print("PASS: no unrecognized or disabled dashboard entity IDs")
     print("Platforms: standard Kasa loads now native; thermostats/TVs remain on existing integrations")
     if registration is None:
