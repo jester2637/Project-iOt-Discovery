@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -39,11 +38,12 @@ def run() -> int:
         assert registration.get("mode") == "yaml"
         assert registration.get("filename") == DASH.name
 
-    entities = {
-        e["entity_id"]
+    registry = {
+        e["entity_id"]: e
         for e in json.loads(REGISTRY.read_text())["data"]["entities"]
         if not e.get("disabled_by")
     }
+    entities = set(registry)
     referenced: list[str] = []
     paths: list[str] = []
 
@@ -66,10 +66,50 @@ def run() -> int:
         raise ValueError("Missing or disabled entity: " + ", ".join(missing))
     if "switch.office_conners_room" in referenced:
         raise ValueError("Duplicate legacy Office entity in dashboard")
+    # These primary loads are now represented by native TP-Link controls on regular
+    # room/Quick views; SmartThings entries remain installed only as fallback.
+    migrated = {
+        "switch.living_room_above_coffee_bar_recessed": "switch.living_room_above_coffee_bar_recessed_2",
+        "switch.living_room_coffee_bar_cabinets": "switch.living_room_coffee_bar_cabinets_2",
+        "switch.hallway_first_floor_entryway_cutout": "switch.hallway_first_floor_entryway_cutout_2",
+        "light.hallway_first_floor_front_door_dimmer": "light.hallway_first_floor_front_door_dimmer_2",
+        "switch.kitchen_island_lights": "switch.kitchen_island_lights_2",
+        "switch.kitchen_kitchen_flood_lights_recessed": "switch.kitchen_kitchen_flood_lights_recessed_2",
+        "light.laundry_room_laundry_room_dimmer": "light.laundry_room_laundry_room_dimmer_2",
+        "switch.living_room_living_room_fan": "switch.living_room_living_room_fan_2",
+        "switch.living_room_living_room_flood_lights": "switch.living_room_living_room_flood_lights_2",
+        "light.master_bedroom_master_bedroom_dimmer": "light.master_bedroom_master_bedroom_spotlight_dimmer",
+        "switch.master_bedroom_master_fan": "switch.master_bedroom_master_fan_2",
+        "light.stairs_stairs": "light.stairs_stairs_2",
+        "switch.kitchen_upper_cabinet_lighting": "switch.kitchen_upper_cabinet_lighting_2",
+        "light.hallway_upstairs_hallway_lights": "light.hallway_upstairs_hallway_lights_2",
+        "switch.loft_upstairs_loft_fan": "switch.loft_upstairs_loft_fan_2",
+    }
+    listed = set(referenced)
+    if listed.intersection(migrated):
+        raise ValueError("Legacy SmartThings Kasa entities still shown: " +
+                         ", ".join(sorted(listed.intersection(migrated))))
+    native_primary = set(migrated.values()) | {"switch.office_office"}
+    if not native_primary.issubset(listed):
+        raise ValueError("Missing Kasa local controls: " + ", ".join(sorted(native_primary - listed)))
+    wrong_platforms = {
+        e: registry[e].get("platform")
+        for e in native_primary
+        if e not in registry or registry[e].get("platform") != "tplink"
+    }
+    if wrong_platforms:
+        raise ValueError(f"Unexpected nonnative or missing entity: {wrong_platforms}")
+    # Motion switches may be integrated locally, but no global dashboard auto-actions.
+    motion = {"switch.first_floor_half_bathroom_half_bathroom",
+              "switch.master_bedroom_master_closet",
+              "switch.master_bedroom_master_bathroom_motion"}
+    if listed.intersection(motion):
+        raise ValueError("Motion-aware device unexpectedly added to main control view")
+    print("PASS: 16 non-motion Kasa dashboard controls are native TP-Link (platform verified)")
     print(f"PASS: {len(paths)} dashboard views; {len(set(referenced))} known entity IDs")
     print("PASS: only virtual switch and native Office exposed to HomeKit")
     print("PASS: no unrecognized or disabled dashboard entity IDs")
-    print("Platforms: other household devices may still use SmartThings until individually migrated")
+    print("Platforms: standard Kasa loads now native; thermostats/TVs remain on existing integrations")
     if registration is None:
         print("INFO: dashboard still staged; no lovelace registration in live config yet")
     else:
