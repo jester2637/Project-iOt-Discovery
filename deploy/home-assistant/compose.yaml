@@ -3,7 +3,6 @@ services:
   homeassistant:
     container_name: project-iot-homeassistant
     image: ghcr.io/home-assistant/home-assistant:stable
-    init: true
     network_mode: host
     restart: unless-stopped
     stop_grace_period: 60s
