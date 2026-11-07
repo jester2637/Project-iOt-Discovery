@@ -1,0 +1,4 @@
+# Sensitive runtime state includes pairing codes, tokens, account credentials.
+config/
+backups/
+.env
