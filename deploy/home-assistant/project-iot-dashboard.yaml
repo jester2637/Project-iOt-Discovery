@@ -1,0 +1,211 @@
+# Project IoT — family touchscreen dashboard
+# Built-in Home Assistant cards only. Does not export additional accessories to Apple Home.
+# Note: only Office is currently native TP-Link. Most others route through SmartThings.
+title: Project IoT Home
+views:
+  - title: Quick
+    path: quick
+    icon: mdi:home
+    cards:
+      - type: markdown
+        content: |
+          ## Project IoT Home
+          Tap a device's icon to toggle it, or tap its card for details.
+          **Office** uses the local TP-Link integration. Other switches currently use SmartThings.
+      - type: grid
+        title: Frequently Used
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.office_office
+            name: Office
+          - type: tile
+            entity: switch.kitchen_island_lights
+            name: Island Lights
+          - type: tile
+            entity: switch.kitchen_kitchen_flood_lights_recessed
+            name: Kitchen Floods
+          - type: tile
+            entity: switch.living_room_living_room_flood_lights
+            name: Living Room Lights
+          - type: tile
+            entity: light.master_bedroom_master_bedroom_dimmer
+            name: Bedroom Dimmer
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.hallway_first_floor_front_door_dimmer
+            name: Front Door Dimmer
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: switch.living_room_living_room_fan
+            name: Living Room Fan
+          - type: tile
+            entity: switch.loft_upstairs_loft_fan
+            name: Loft Fan
+      - type: grid
+        title: Temperature
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: climate.living_room_main_floor
+            name: Downstairs
+          - type: tile
+            entity: climate.hallway_second_floor
+            name: Upstairs
+
+  - title: Downstairs
+    path: downstairs
+    icon: mdi:home-floor-1
+    cards:
+      - type: grid
+        title: Living Room
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.living_room_living_room_flood_lights
+            name: Flood Lights
+          - type: tile
+            entity: switch.living_room_living_room_fan
+            name: Fan
+          - type: tile
+            entity: switch.living_room_above_coffee_bar_recessed
+            name: Coffee Bar Ceiling
+          - type: tile
+            entity: switch.living_room_coffee_bar_cabinets
+            name: Coffee Bar Cabinets
+      - type: grid
+        title: Kitchen
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.kitchen_island_lights
+            name: Island
+          - type: tile
+            entity: switch.kitchen_kitchen_flood_lights_recessed
+            name: Flood Lights
+          - type: tile
+            entity: switch.kitchen_upper_cabinet_lighting
+            name: Upper Cabinets
+      - type: grid
+        title: Entryway & Laundry
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.hallway_first_floor_entryway_cutout
+            name: Entryway Cutout
+          - type: tile
+            entity: light.hallway_first_floor_front_door_dimmer
+            name: Front Door
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.laundry_room_laundry_room_dimmer
+            name: Laundry Dimmer
+            features:
+              - type: light-brightness
+      - type: grid
+        title: Office (local)
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: switch.office_office
+            name: Office Light
+
+  - title: Upstairs
+    path: upstairs
+    icon: mdi:home-floor-2
+    cards:
+      - type: grid
+        title: Master Bedroom
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: light.master_bedroom_master_bedroom_dimmer
+            name: Bedroom Dimmer
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: switch.master_bedroom_master_fan
+            name: Master Fan
+      - type: grid
+        title: Upstairs Hall & Loft
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: light.stairs_stairs
+            name: Stairs
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.hallway_upstairs_hallway_lights
+            name: Hallway Lights
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: switch.loft_upstairs_loft_fan
+            name: Loft Fan
+
+  - title: Media
+    path: media
+    icon: mdi:television
+    cards:
+      - type: grid
+        title: Televisions & Audio
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: media_player.living_room_living_room
+            name: HomePod
+          - type: tile
+            entity: media_player.lg_webos_tv_qned75baa
+            name: LG 55
+          - type: tile
+            entity: media_player.lg_webos_tv_ut8000aua
+            name: LG 75
+          - type: tile
+            entity: media_player.loft_samsung_q60_series_65
+            name: Loft Samsung
+          - type: tile
+            entity: media_player.bonus_room_samsung_tu7000_55_tv
+            name: Bonus Room Samsung
+      - type: markdown
+        content: |
+          Media capabilities depend on the individual TV integration.
+          These controls are **not exported to Apple Home** by the current bridge.
+
+  - title: Project IoT
+    path: project-iot
+    icon: mdi:lan
+    cards:
+      - type: markdown
+        content: |
+          ## Project IoT diagnostics
+          The original discovery and diagnostics platform runs separately from Home Assistant.
+
+          [Open Project IoT touchscreen](https://192.168.99.129:8080/touch)
+
+          [Open Project IoT API health](https://192.168.99.129:8080/health)
+
+          **To exit the touchscreen kiosk**, close the browser and return to the Pi desktop.
+      - type: grid
+        title: HomeKit Bridge Test
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: input_boolean.project_iot_bridge_test
+            name: Virtual Test
+      - type: markdown
+        content: |
+          **Control ownership:** Home Assistant handles everyday smart-home operations; Project IoT retains discovery, diagnostics, and specialized control approvals. Native TP-Link devices should be verified before replacing their legacy SmartThings entities.
