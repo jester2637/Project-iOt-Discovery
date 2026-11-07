@@ -11,7 +11,7 @@ views:
         content: |
           ## Project IoT Home
           Tap a device's icon to toggle it, or tap its card for details.
-          **Office** uses the local TP-Link integration. Other switches currently use SmartThings.
+          **Kasa lighting and fan controls** now use native local TP-Link integrations. Thermostats, TVs and other non-Kasa equipment retain their existing integrations.
       - type: grid
         title: Frequently Used
         columns: 2
@@ -21,29 +21,29 @@ views:
             entity: switch.office_office
             name: Office
           - type: tile
-            entity: switch.kitchen_island_lights
+            entity: switch.kitchen_island_lights_2
             name: Island Lights
           - type: tile
-            entity: switch.kitchen_kitchen_flood_lights_recessed
+            entity: switch.kitchen_kitchen_flood_lights_recessed_2
             name: Kitchen Floods
           - type: tile
-            entity: switch.living_room_living_room_flood_lights
+            entity: switch.living_room_living_room_flood_lights_2
             name: Living Room Lights
           - type: tile
-            entity: light.master_bedroom_master_bedroom_dimmer
+            entity: light.master_bedroom_master_bedroom_spotlight_dimmer
             name: Bedroom Dimmer
             features:
               - type: light-brightness
           - type: tile
-            entity: light.hallway_first_floor_front_door_dimmer
+            entity: light.hallway_first_floor_front_door_dimmer_2
             name: Front Door Dimmer
             features:
               - type: light-brightness
           - type: tile
-            entity: switch.living_room_living_room_fan
+            entity: switch.living_room_living_room_fan_2
             name: Living Room Fan
           - type: tile
-            entity: switch.loft_upstairs_loft_fan
+            entity: switch.loft_upstairs_loft_fan_2
             name: Loft Fan
       - type: grid
         title: Temperature
@@ -67,16 +67,16 @@ views:
         square: false
         cards:
           - type: tile
-            entity: switch.living_room_living_room_flood_lights
+            entity: switch.living_room_living_room_flood_lights_2
             name: Flood Lights
           - type: tile
-            entity: switch.living_room_living_room_fan
+            entity: switch.living_room_living_room_fan_2
             name: Fan
           - type: tile
-            entity: switch.living_room_above_coffee_bar_recessed
+            entity: switch.living_room_above_coffee_bar_recessed_2
             name: Coffee Bar Ceiling
           - type: tile
-            entity: switch.living_room_coffee_bar_cabinets
+            entity: switch.living_room_coffee_bar_cabinets_2
             name: Coffee Bar Cabinets
       - type: grid
         title: Kitchen
@@ -84,13 +84,13 @@ views:
         square: false
         cards:
           - type: tile
-            entity: switch.kitchen_island_lights
+            entity: switch.kitchen_island_lights_2
             name: Island
           - type: tile
-            entity: switch.kitchen_kitchen_flood_lights_recessed
+            entity: switch.kitchen_kitchen_flood_lights_recessed_2
             name: Flood Lights
           - type: tile
-            entity: switch.kitchen_upper_cabinet_lighting
+            entity: switch.kitchen_upper_cabinet_lighting_2
             name: Upper Cabinets
       - type: grid
         title: Entryway & Laundry
@@ -98,15 +98,15 @@ views:
         square: false
         cards:
           - type: tile
-            entity: switch.hallway_first_floor_entryway_cutout
+            entity: switch.hallway_first_floor_entryway_cutout_2
             name: Entryway Cutout
           - type: tile
-            entity: light.hallway_first_floor_front_door_dimmer
+            entity: light.hallway_first_floor_front_door_dimmer_2
             name: Front Door
             features:
               - type: light-brightness
           - type: tile
-            entity: light.laundry_room_laundry_room_dimmer
+            entity: light.laundry_room_laundry_room_dimmer_2
             name: Laundry Dimmer
             features:
               - type: light-brightness
@@ -129,12 +129,12 @@ views:
         square: false
         cards:
           - type: tile
-            entity: light.master_bedroom_master_bedroom_dimmer
+            entity: light.master_bedroom_master_bedroom_spotlight_dimmer
             name: Bedroom Dimmer
             features:
               - type: light-brightness
           - type: tile
-            entity: switch.master_bedroom_master_fan
+            entity: switch.master_bedroom_master_fan_2
             name: Master Fan
       - type: grid
         title: Upstairs Hall & Loft
@@ -142,17 +142,17 @@ views:
         square: false
         cards:
           - type: tile
-            entity: light.stairs_stairs
+            entity: light.stairs_stairs_2
             name: Stairs
             features:
               - type: light-brightness
           - type: tile
-            entity: light.hallway_upstairs_hallway_lights
+            entity: light.hallway_upstairs_hallway_lights_2
             name: Hallway Lights
             features:
               - type: light-brightness
           - type: tile
-            entity: switch.loft_upstairs_loft_fan
+            entity: switch.loft_upstairs_loft_fan_2
             name: Loft Fan
 
   - title: Media
@@ -217,8 +217,8 @@ views:
       - type: markdown
         content: |
           ## Local Kasa — validation
-          These native TP-Link entities are matched by **exact MAC address** to the Project IoT inventory and currently report valid states.
-          They operate physical loads when used. Test one switch at a time and confirm the correct light or fan responds before relying on local control. Existing SmartThings controls and the Siri/HomeKit allowlist are unchanged.
+          These native TP-Link entities are matched by **exact MAC address** to Project IoT and report valid states. Their corresponding SmartThings entities are retained as fallback, but the regular room dashboard now also uses local TP-Link for these loads. The Siri/HomeKit allowlist is unchanged.
+          These tiles operate physical loads when used. Validate each load in a safe sequence. No automatic toggling was performed during dashboard migration.
 
           **Enrollment complete:** All 19 Kasa devices now have native TP-Link integrations. This test view displays the 16 non-motion local controls. Their physical response should be validated before replacing existing room-dashboard controls.
       - type: grid
@@ -304,4 +304,4 @@ views:
           ### Motion switches intentionally excluded
           Half-Bathroom, Master Closet, and Master Bathroom Motion are locally registered but should be assessed for existing motion behavior before replacing SmartThings control paths.
 
-          The default Quick, Downstairs and Upstairs views remain unchanged until tested.
+          Quick, Downstairs and Upstairs now use local Kasa paths for their non-motion lights and fans. SmartThings entities remain installed for rollback. Three motion-aware KS200M devices remain outside the room dashboard pending behavior review.
