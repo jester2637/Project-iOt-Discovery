@@ -220,7 +220,7 @@ views:
           These native TP-Link entities are matched by **exact MAC address** to the Project IoT inventory and currently report valid states.
           They operate physical loads when used. Test one switch at a time and confirm the correct light or fan responds before relying on local control. Existing SmartThings controls and the Siri/HomeKit allowlist are unchanged.
 
-          **Missing:** Upstairs Hallway Lights (KS230, 192.168.99.126) has not completed native Home Assistant enrollment. Its current dashboard control still uses SmartThings.
+          **Enrollment complete:** All 19 Kasa devices now have native TP-Link integrations. This test view displays the 16 non-motion local controls. Their physical response should be validated before replacing existing room-dashboard controls.
       - type: grid
         title: Native local dimmers
         columns: 2
@@ -234,6 +234,11 @@ views:
           - type: tile
             entity: light.stairs_stairs_2
             name: Stairs
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.hallway_upstairs_hallway_lights_2
+            name: Upstairs Hallway
             features:
               - type: light-brightness
           - type: tile
