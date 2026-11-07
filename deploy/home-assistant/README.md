@@ -22,6 +22,27 @@ Environment confirmed: Debian 13 (trixie), aarch64, 7 GB available RAM, 78 GB av
 6. Pair on iPhone in Apple Home; Home Assistant's HomeKit integration provides the PIN or QR in its notifications. Confirm only `Project IoT Bridge Test` appears and that it toggles with Siri. It controls **no physical device**.
 7. After the virtual pilot, add just **one approved Kasa light** using Home Assistant's TP-Link Smart Home integration, confirm state and device identity, then explicitly add the correct HA entity ID to `homekit.filter.include_entities`, restart Home Assistant and test. **Do not remove the explicit allowlist.**
 
+## Room-oriented Home Assistant dashboard
+
+A separate built-in Home Assistant YAML dashboard is deployed from `project-iot-dashboard.yaml` to `config/project-iot-dashboard.yaml`, registered under `lovelace.dashboards.project-iot`.
+
+- **Views:** Quick, Downstairs, Upstairs, Media and Project IoT diagnostics.
+- Uses existing Home Assistant entities; Office via native TP-Link, the remaining candidate switches/dimmers via already configured SmartThings.
+- **Does not expand the HomeKit allowlist** beyond native Office and the virtual test switch.
+- **Does not replace** the normal Home Assistant Overview dashboard.
+- Test the dashboard on a regular browser first before changing the physical Pi touchscreen kiosk.
+- The Home Assistant container must restart once to register this dashboard.
+
+On the Pi terminal, after this repository is pulled, run:
+
+```sh
+sudo sh /home/iotuser/project-iot-homekit/deploy/home-assistant/activate-dashboard.sh
+```
+
+The script runs the official Home Assistant configuration check **before** restarting only Home Assistant, waits for its HTTP service, and confirms Project IoT remains active. Visit `http://192.168.99.129:8123/project-iot/quick` after it completes. A failure leaves the original Project IoT touch UI untouched. Config rollback: restore `config/configuration.yaml.pre-dashboard-20261107.bak` and restart HA; removing this additional dashboard does not affect its HomeKit Bridge configuration.
+
+For device-by-device native migration see `docs/homekit-kasa-migration-matrix-2026-11-07.md` in the repository.
+
 ## Touchscreen
 
 Do not redirect the Pi kiosk yet. Its `/home/iotuser/.local/bin/iot-kiosk.sh` is deliberately one-shot: the owner closes Chromium to access desktop Wi-Fi settings. Preserve this exit path. When HA is stable and tested on a touch browser, change only the kiosk URL after a separate review and backup, retaining a clear Project IoT diagnostics shortcut.
