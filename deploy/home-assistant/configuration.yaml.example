@@ -1,4 +1,6 @@
-# HomeKit pilot: Office HS200 explicitly approved as the first physical canary.
+# HomeKit pilot: Office HS200 native TP-Link integration candidate.
+# Before deploying, test physical switching via native TP-Link entity and confirm device identity.
+# Changing from the previous SmartThings entity will create a new HomeKit accessory identity.
 default_config:
 
 input_boolean:
@@ -12,7 +14,7 @@ homekit:
     filter:
       include_entities:
         - input_boolean.project_iot_bridge_test
-        - switch.office_conners_room
+        - switch.office_office
     entity_config:
-      switch.office_conners_room:
+      switch.office_office:
         name: Office
