@@ -12,7 +12,7 @@ Native HA integrations perform device writes directly. They **do not** pass thro
 
 ## Deployment on the existing Raspberry Pi 5
 
-Environment confirmed: Debian 13 (trixie), aarch64, 7 GB available RAM, 78 GB available space, no Docker binary as of Nov 7 2026. Wi-Fi instability is a known separate issue, intentionally deferred. Do not change NetworkManager, router, DNS, or touchscreen launcher here.
+Environment confirmed: Debian 13 (trixie), aarch64 Pi 5; Docker Engine and Home Assistant Container have been deployed successfully. The existing Wi-Fi reliability issue is explicitly deferred; this work does not change NetworkManager, routers, DNS, or wireless settings.
 
 1. Install Docker Engine + Compose V2 using Debian's `docker.io` and `docker-compose` packages, with local sudo. Verify `docker compose version`.
 2. On Pi, from this directory run `mkdir -p config && chmod 700 config && cp configuration.yaml.example config/configuration.yaml && chmod 600 config/configuration.yaml`. The config/ directory is gitignored.
@@ -26,12 +26,12 @@ Environment confirmed: Debian 13 (trixie), aarch64, 7 GB available RAM, 78 GB av
 
 A separate built-in Home Assistant YAML dashboard is deployed from `project-iot-dashboard.yaml` to `config/project-iot-dashboard.yaml`, registered under `lovelace.dashboards.project-iot`.
 
-- **Views:** Quick, Downstairs, Upstairs, Media and Project IoT diagnostics.
-- Uses existing Home Assistant entities; Office via native TP-Link, the remaining candidate switches/dimmers via already configured SmartThings.
-- **Does not expand the HomeKit allowlist** beyond native Office and the virtual test switch.
-- **Does not replace** the normal Home Assistant Overview dashboard.
-- Test the dashboard on a regular browser first before changing the physical Pi touchscreen kiosk.
-- The Home Assistant container must restart once to register this dashboard.
+- **Seven views:** Quick, Downstairs, Upstairs, Media, Project IoT diagnostics, Local Kasa Test, and **System Status**.
+- All **19** Kasa devices are registered through Home Assistant's native TP-Link integration and matched to Project IoT by MAC. Main room views use the **16 non-motion** native light/fan controls. The remaining three motion-aware controls are intentionally omitted from actuation tiles.
+- **System Status** is read-only: it reports the four accepted Siri accessories, the aggregate state availability of all 19 local Kasa primary controls, the enable/disable status of three motion-sensing features (not live motion-detection events), and third-party thermostat/TV availability. Built-in Home Assistant Markdown templates only.
+- **HomeKit strict allowlist:** four user-validated physical accessories (Office HS200, Master Bedroom Spotlight HS220, Stairs KS230, Upstairs Hallway KS230) plus the harmless virtual test switch. Nothing else is exported to Siri.
+- **Does not replace** the normal Home Assistant Overview dashboard or native Project IoT discovery/diagnostics platform.
+- Owner has already restarted Home Assistant to register this dashboard. Subsequent YAML view updates take effect on frontend reload, without changing the main HA configuration.
 
 On the Pi terminal, after this repository is pulled, run:
 
@@ -51,9 +51,33 @@ The script runs the official Home Assistant configuration check **before** resta
 
 For device-by-device native migration see `docs/homekit-kasa-migration-matrix-2026-11-07.md` in the repository.
 
-## Touchscreen
+## Touchscreen: reversible launcher
 
-Do not redirect the Pi kiosk yet. Its `/home/iotuser/.local/bin/iot-kiosk.sh` is deliberately one-shot: the owner closes Chromium to access desktop Wi-Fi settings. Preserve this exit path. When HA is stable and tested on a touch browser, change only the kiosk URL after a separate review and backup, retaining a clear Project IoT diagnostics shortcut.
+The Pi's graphical login still autostarts `/home/iotuser/.local/bin/iot-kiosk.sh` through Labwc. A **non-elevated, reversible launcher** is now installed at that same path, backed up as `/home/iotuser/.local/bin/iot-kiosk.sh.pre-dashboard-mode.bak`. The `~/.config/project-iot/kiosk-mode` file currently remains `project-iot`, keeping the original `https://127.0.0.1:8080/touch` interface as the **default**. No live graphical process was restarted during installation.
+
+The launcher supports two next-launch modes:
+
+- `project-iot` — original kiosk as before, including its current local self-signed certificate handling.
+- `home-assistant` — `http://127.0.0.1:8123/project-iot/quick`, with bounded local readiness checks and fallback to the original Project IoT touchscreen if the HA service is unavailable. The Chromium profile must be **logged into Home Assistant by the user**; no HA token/password is embedded in the launcher.
+
+To inspect and select which kiosk launches at the **next** graphical login or manual start, as `iotuser` **without sudo**:
+
+```sh
+sh /home/iotuser/project-iot-homekit/deploy/home-assistant/manage-kiosk-mode.sh status
+sh /home/iotuser/project-iot-homekit/deploy/home-assistant/manage-kiosk-mode.sh home-assistant
+# or return to old behavior:
+sh /home/iotuser/project-iot-homekit/deploy/home-assistant/manage-kiosk-mode.sh project-iot
+```
+
+These commands **do not restart Chromium**, reconfigure Wi-Fi, or reboot the Pi. Closing the kiosk window remains a deliberate exit to the desktop (no auto-relaunch watchdog). **Do not change the default to HA** until a user has logged into Home Assistant from the Pi's Chromium session and accepted the touchscreen layout.
+
+Rollback the launcher itself (as `iotuser`, no sudo):
+
+```sh
+cp /home/iotuser/.local/bin/iot-kiosk.sh.pre-dashboard-mode.bak /home/iotuser/.local/bin/iot-kiosk.sh
+```
+
+The original Project IoT diagnostics link is retained inside the HA dashboard.
 
 ## Operations / rollback
 
