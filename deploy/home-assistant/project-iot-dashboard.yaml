@@ -217,8 +217,8 @@ views:
       - type: markdown
         content: |
           ## Local Kasa — validation
-          These native TP-Link entities are matched by **exact MAC address** to Project IoT and report valid states. Their corresponding SmartThings entities are retained as fallback, but the regular room dashboard now also uses local TP-Link for these loads. The Siri/HomeKit allowlist is unchanged.
-          These tiles operate physical loads when used. Validate each load in a safe sequence. No automatic toggling was performed during dashboard migration.
+          All 19 Kasa devices are enrolled locally and matched by **full MAC address**. Four physical accessories are confirmed working through Siri: **Office, Master Bedroom Spotlight, Stairs, and Upstairs Hallway Lights**. The other 12 standard controls remain **excluded from Siri** pending physical testing. SmartThings remains installed as fallback.
+          These tiles operate physical loads. For the next Siri batch, test **Island Lights**, **Kitchen Flood Lights**, **Upper Cabinets**, **Living Room Flood Lights**, and **Coffee Bar Cabinets**, one at a time, confirming the intended physical load responds to both On and Off. Nothing will be added to Siri until verified.
 
           **Enrollment complete:** All 19 Kasa devices now have native TP-Link integrations. This test view displays the 16 non-motion local controls. Their physical response should be validated before replacing existing room-dashboard controls.
       - type: grid
