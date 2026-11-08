@@ -1,6 +1,7 @@
 # Project IoT — family touchscreen dashboard
 # Built-in Home Assistant cards only. Does not export additional accessories to Apple Home.
-# Note: only Office is currently native TP-Link. Most others route through SmartThings.
+# All 19 Kasa devices use native TP-Link integrations; three motion-aware
+# controls remain intentionally excluded from dashboard actuation.
 title: Project IoT Home
 views:
   - title: Quick
@@ -220,7 +221,7 @@ views:
           All 19 Kasa devices are enrolled locally and matched by **full MAC address**. Four physical accessories are confirmed working through Siri: **Office, Master Bedroom Spotlight, Stairs, and Upstairs Hallway Lights**. The other 12 standard controls remain **excluded from Siri** pending physical testing. SmartThings remains installed as fallback.
           These tiles operate physical loads. For the next Siri batch, test **Island Lights**, **Kitchen Flood Lights**, **Upper Cabinets**, **Living Room Flood Lights**, and **Coffee Bar Cabinets**, one at a time, confirming the intended physical load responds to both On and Off. Nothing will be added to Siri until verified.
 
-          **Enrollment complete:** All 19 Kasa devices now have native TP-Link integrations. This test view displays the 16 non-motion local controls. Their physical response should be validated before replacing existing room-dashboard controls.
+          **Enrollment complete:** All 19 Kasa devices are integrated locally. This view contains all 16 standard light/fan controls; the main Quick, Downstairs and Upstairs views also use these local entities.
       - type: grid
         title: Native local dimmers
         columns: 2
@@ -305,3 +306,89 @@ views:
           Half-Bathroom, Master Closet, and Master Bathroom Motion are locally registered but should be assessed for existing motion behavior before replacing SmartThings control paths.
 
           Quick, Downstairs and Upstairs now use local Kasa paths for their non-motion lights and fans. SmartThings entities remain installed for rollback. Three motion-aware KS200M devices remain outside the room dashboard pending behavior review.
+
+  - title: System Status
+    path: system-status
+    icon: mdi:shield-check
+    cards:
+      - type: markdown
+        content: |
+          ## Project IoT health & validation
+
+          Read-only status; no device is switched or reconfigured by opening this page.
+
+          **Siri / HomeKit** — Four physical Kasa accessories and one virtual test switch are allowlisted on the existing Project IoT Bridge. No motion sensors or additional Kasa devices are exported.
+
+          | Accessory | Native Home Assistant state |
+          |---|---|
+          | Office | {{ states('switch.office_office') }} |
+          | Master Bedroom Spotlight | {{ states('light.master_bedroom_master_bedroom_spotlight_dimmer') }} |
+          | Stairs | {{ states('light.stairs_stairs_2') }} |
+          | Upstairs Hallway | {{ states('light.hallway_upstairs_hallway_lights_2') }} |
+
+          These are current Home Assistant states. They do not by themselves prove physical operation; Siri and dimming were confirmed separately.
+      - type: markdown
+        content: |
+          ### Native local Kasa
+
+          {% set devices = [
+            'switch.office_office',
+            'switch.living_room_above_coffee_bar_recessed_2',
+            'switch.living_room_coffee_bar_cabinets_2',
+            'switch.hallway_first_floor_entryway_cutout_2',
+            'light.hallway_first_floor_front_door_dimmer_2',
+            'switch.kitchen_island_lights_2',
+            'switch.kitchen_kitchen_flood_lights_recessed_2',
+            'light.laundry_room_laundry_room_dimmer_2',
+            'switch.living_room_living_room_fan_2',
+            'switch.living_room_living_room_flood_lights_2',
+            'light.master_bedroom_master_bedroom_spotlight_dimmer',
+            'switch.master_bedroom_master_fan_2',
+            'light.stairs_stairs_2',
+            'switch.kitchen_upper_cabinet_lighting_2',
+            'light.hallway_upstairs_hallway_lights_2',
+            'switch.loft_upstairs_loft_fan_2',
+            'switch.first_floor_half_bathroom_half_bathroom',
+            'switch.master_bedroom_master_closet',
+            'switch.master_bedroom_master_bathroom_motion'
+          ] %}
+          {% set ns = namespace(available=0) %}
+          {% for device in devices %}
+            {% if states(device) in ['on', 'off'] %}
+              {% set ns.available = ns.available + 1 %}
+            {% endif %}
+          {% endfor %}
+          **{{ ns.available }} / {{ devices | count }}** Kasa primary controls reporting On or Off.
+
+          {% if ns.available != devices | count %}
+          Some local Kasa controls are currently unavailable. Keep the existing SmartThings integration for fallback; review their device details before changing any control paths.
+          {% else %}
+          All native Kasa primary controls currently have readable states.
+          {% endif %}
+      - type: markdown
+        content: |
+          ### Motion-aware switches (read-only)
+
+          These are **motion-sensing feature enable settings**, not current motion-detection events. No action here can turn the feature on or off.
+
+          | Physical location | Motion sensing feature |
+          |---|---|
+          | Half-Bathroom | {{ states('switch.first_floor_half_bathroom_half_bathroom_motion_sensor') }} |
+          | Master Closet | {{ states('switch.master_bedroom_master_closet_motion_sensor') }} |
+          | Master Bathroom | {{ states('switch.master_bedroom_master_bathroom_motion_motion_sensor') }} |
+
+          The three physical motion-controlled loads are intentionally absent from the regular control and Siri views until their onboard behavior is reviewed.
+      - type: markdown
+        content: |
+          ### Legacy devices and diagnostics
+
+          | System | State |
+          |---|---|
+          | Downstairs thermostat | {{ states('climate.living_room_main_floor') }} |
+          | Upstairs thermostat | {{ states('climate.hallway_second_floor') }} |
+          | Loft Samsung TV | {{ states('media_player.loft_samsung_q60_series_65') }} |
+          | Bonus Room Samsung TV | {{ states('media_player.bonus_room_samsung_tu7000_55_tv') }} |
+
+          These devices may depend on SmartThings or third-party discovery. Their status is separate from the native Kasa rollout.
+
+          [Open Project IoT diagnostics](https://192.168.99.129:8080/touch)
