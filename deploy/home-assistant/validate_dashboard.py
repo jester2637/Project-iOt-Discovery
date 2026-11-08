@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from jinja2 import Environment, TemplateSyntaxError
 
 ROOT = Path(__file__).resolve().parent
 DASH = ROOT / "project-iot-dashboard.yaml"
@@ -71,6 +72,25 @@ def run() -> int:
         paths.append(view["path"])
         walk(view.get("cards", []))
     assert len(paths) == len(set(paths)), "Duplicate dashboard path"
+    assert "system-status" in paths, "Read-only system status view is required"
+    status = next(view for view in dashboard["views"] if view["path"] == "system-status")
+    assert all(card.get("type") == "markdown" for card in status["cards"]), (
+        "System status must remain read-only: markdown cards only"
+    )
+    assert len(status["cards"]) >= 3, "Missing local Kasa/motion/system status sections"
+    status_text = "\n".join(card["content"] for card in status["cards"])
+    # Jinja parser checks template syntax without executing HA actions.
+    jinja = Environment()
+    for card in status["cards"]:
+        jinja.parse(card["content"])
+    motion_enable_states = {
+        "switch.first_floor_half_bathroom_half_bathroom_motion_sensor",
+        "switch.master_bedroom_master_closet_motion_sensor",
+        "switch.master_bedroom_master_bathroom_motion_motion_sensor",
+    }
+    if not all(x in status_text for x in motion_enable_states):
+        raise ValueError("System Status is missing a motion-enable readout")
+    print("PASS: read-only System Status view; Jinja syntax valid; 3 motion features only displayed")
     missing = sorted(set(referenced) - entities - {"input_boolean.project_iot_bridge_test"})
     if missing:
         raise ValueError("Missing or disabled entity: " + ", ".join(missing))
@@ -141,6 +161,6 @@ def run() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(run())
-    except (AssertionError, ValueError, OSError, yaml.YAMLError) as exc:
+    except (AssertionError, ValueError, OSError, yaml.YAMLError, TemplateSyntaxError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         raise SystemExit(1)
