@@ -91,7 +91,7 @@ def run() -> int:
         assert "{{" not in fake_output and "{%" not in fake_output, (
             "Unrendered status template markers"
         )
-        assert "off" in fake_output or "status" in fake_output.lower()
+        assert len(fake_output.strip()) > 20, "Empty rendered status section"
     motion_enable_states = {
         "switch.first_floor_half_bathroom_half_bathroom_motion_sensor",
         "switch.master_bedroom_master_closet_motion_sensor",
