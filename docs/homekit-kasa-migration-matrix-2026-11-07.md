@@ -61,7 +61,7 @@
 
 ## Status / risk summary
 
-- Office native Siri path: **accepted**. Three additional dimmers staged for Siri; **Home Assistant restart pending** before Apple Home verification.
+- Office native Siri path: **accepted**. Three additional dimmers staged for Siri; **Home Assistant restart and Apple Home/Siri verification complete** (owner confirmed Nov 8).
 - Entire-home dashboard: **active, user accessed it; six views**.
 - **19/19** Kasa native integrations connected and MAC-matched; 16 non-motion controls now used in room dashboard and available in Local Kasa Test. Three KS200M devices registered but excluded from controls pending motion behavior review.
 - Home Assistant standard Overview: preserved.
@@ -72,7 +72,7 @@
 
 User has confirmed **physical on/off and brightness** for Master Bedroom Spotlight (HS220), Stairs (KS230), and Upstairs Hallway Lights (KS230). Each has a native HA `tplink` entity, a matching full device MAC, and reports usable state.
 
-The existing paired `Project IoT Bridge` on HAP port `21063` now has a **staged** strict five-entity allowlist, not yet activated by container restart:
+The existing paired `Project IoT Bridge` on HAP port `21063` now has an **active, user-tested** strict five-entity allowlist:
 
 - `input_boolean.project_iot_bridge_test` (virtual helper)
 - `switch.office_office` (previously user-verified Office HS200)
@@ -86,7 +86,7 @@ The user-side elevation gate is a guarded restart script (no other HomeKit/Smart
 sudo sh /home/iotuser/project-iot-homekit/deploy/home-assistant/activate-verified-dimmers.sh
 ```
 
-It validates the exact HA allowlist against the enabled registry, runs the Home Assistant full configuration check inside the existing container, restarts only Home Assistant, then checks HA HTTP, HAP listening, and Project IoT service health. After it completes, test the three new accessories in Apple Home and Siri. Existing bridge pairing must not be deleted/repaired. Previous live YAML was backed up at `config/configuration.yaml.pre-three-dimmers-20261107.bak`.
+It validates the exact HA allowlist against the enabled registry, runs the Home Assistant full configuration check inside the existing container, restarts only Home Assistant, then checks HA HTTP, HAP listening, and Project IoT service health. The owner completed this step and confirmed all three new dimmers work with Siri (Nov 8, 2026). Existing bridge pairing must not be deleted/repaired. Previous live YAML was backed up at `config/configuration.yaml.pre-three-dimmers-20261107.bak`.
 
 The other 12 standard Kasa controls and all three motion-aware KS200M controls are **not exported to HomeKit**; those only have HA/dashboard local access until individually verified.
 
@@ -98,3 +98,23 @@ The other 12 standard Kasa controls and all three motion-aware KS200M controls a
 - To roll back the room dashboard without touching HomeKit or HA integrations, copy that backup to `deploy/home-assistant/config/project-iot-dashboard.yaml` and refresh the browser; this ordinarily requires no elevated access or Home Assistant restart.
 - Retained old SmartThings entity names are not deleted from the registry or integrations. No automations migrated automatically.
 - **Do not add** the three motion-sensitive KS200M devices to broad Kasa bulk-toggle scripts; review motion controls first.
+
+## Next Siri expansion gate (2026-11-08)
+
+Current HomeKit acceptance: four **physically verified** Kasa accessories (Office plus Master Bedroom Spotlight, Stairs and Upstairs Hallway). The virtual HomeKit test helper is retained. **No other Kasa controls are exported to Apple Home.**
+
+Remaining 12 non-motion local Kasa controls require individual physical verification before Apple Home export. Recommended next **five-device** batch (simple on/off loads):
+
+| Name to test | Native HA entity |
+|---|---|
+| Island Lights | `switch.kitchen_island_lights_2` |
+| Kitchen Flood Lights | `switch.kitchen_kitchen_flood_lights_recessed_2` |
+| Upper Cabinet Lighting | `switch.kitchen_upper_cabinet_lighting_2` |
+| Living Room Flood Lights | `switch.living_room_living_room_flood_lights_2` |
+| Coffee Bar Cabinets | `switch.living_room_coffee_bar_cabinets_2` |
+
+Use the Home Assistant custom dashboard **Local Kasa Test** tab to toggle each **on/off**, visually confirm that the correct load responds, and check that unrelated lights/fans do not respond. Do not run unattended bulk toggles. Once user confirms, prepare a **separate guarded allowlist update** retaining all current HomeKit accessories; require elevated owner restart and Siri acceptance. No new physical devices auto-exported by this document.
+
+Three KS200M motion switches remain excluded pending inspection of their onboard motion-sensor behavior and any Kasa/SmartThings routines; do not toggle their `*_motion_sensor` enable switches without explicit authorization.
+
+Pi reliability remains a separate deferred issue: Nov 7 evening HA log recorded transient loss of native Kasa device connectivity via Pi Wi-Fi `wlan0`, though all four Siri devices responded on Nov 8 morning. No Wi-Fi changes were made in this rollout.
