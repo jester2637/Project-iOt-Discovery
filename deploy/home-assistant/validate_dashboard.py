@@ -83,6 +83,15 @@ def run() -> int:
     jinja = Environment()
     for card in status["cards"]:
         jinja.parse(card["content"])
+        # Smoke-test rendered output with an isolated fake state provider;
+        # this does not talk to HA or activate any physical devices.
+        fake_output = jinja.from_string(card["content"]).render(
+            states=lambda entity_id: "off"
+        )
+        assert "{{" not in fake_output and "{%" not in fake_output, (
+            "Unrendered status template markers"
+        )
+        assert "off" in fake_output or "status" in fake_output.lower()
     motion_enable_states = {
         "switch.first_floor_half_bathroom_half_bathroom_motion_sensor",
         "switch.master_bedroom_master_closet_motion_sensor",
@@ -90,6 +99,18 @@ def run() -> int:
     }
     if not all(x in status_text for x in motion_enable_states):
         raise ValueError("System Status is missing a motion-enable readout")
+    native_card = next(
+        card for card in status["cards"]
+        if "Native local Kasa" in card["content"]
+    )
+    all_up = jinja.from_string(native_card["content"]).render(
+        states=lambda entity_id: "on"
+    )
+    one_down = jinja.from_string(native_card["content"]).render(
+        states=lambda entity_id: "unavailable" if entity_id == "switch.office_office" else "off"
+    )
+    assert "19 / 19" in all_up, "All-native-up template count incorrect"
+    assert "18 / 19" in one_down, "Native-degraded template count incorrect"
     print("PASS: read-only System Status view; Jinja syntax valid; 3 motion features only displayed")
     missing = sorted(set(referenced) - entities - {"input_boolean.project_iot_bridge_test"})
     if missing:
