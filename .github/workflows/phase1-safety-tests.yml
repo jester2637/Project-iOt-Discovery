@@ -51,3 +51,17 @@ jobs:
             tests/test_observation_retention.py \
             tests/test_live_state.py \
             tests/test_live_state_persistence.py
+
+  full-core-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install full project and tests
+        run: python -m pip install -e ".[dev]"
+      - name: Full Project IoT regression suite
+        run: python -m pytest -q
