@@ -20,7 +20,6 @@ from backup_sqlite import backup
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = REPOSITORY_ROOT / "data" / "iot_discovery.db"
 DEFAULT_OUTPUT_DIR = Path.home() / "iot-backups"
 
 
@@ -69,7 +68,10 @@ def plan(source: Path, out_dir: Path, *, when: datetime | None = None) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
+    parser.add_argument(
+        "--source", type=Path, required=True,
+        help="Absolute path to the existing live SQLite file; required when running from a detached worktree",
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
         "--execute", action="store_true",
