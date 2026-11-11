@@ -1,0 +1,48 @@
+name: Phase 1 storage safety tests
+
+on:
+  push:
+    branches:
+      - feature/phase1-storage-observability-20261111
+    paths:
+      - ".github/workflows/phase1-safety-tests.yml"
+      - "scripts/phase1_audit.py"
+      - "scripts/phase1_backup_gate.py"
+      - "scripts/backup_sqlite.py"
+      - "tests/test_phase1_audit.py"
+      - "tests/test_phase1_backup_gate.py"
+      - "tests/test_backup_sqlite.py"
+      - "src/iot_discovery/observation_retention.py"
+      - "tests/test_observation_retention.py"
+  pull_request:
+    paths:
+      - "scripts/phase1_audit.py"
+      - "scripts/phase1_backup_gate.py"
+      - "scripts/backup_sqlite.py"
+      - "tests/test_phase1_audit.py"
+      - "tests/test_phase1_backup_gate.py"
+      - "tests/test_backup_sqlite.py"
+permissions:
+  contents: read
+
+jobs:
+  isolated-storage-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project with dev dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Read-only audit and online backup regression tests
+        run: |
+          python -m pytest -q \
+            tests/test_phase1_audit.py \
+            tests/test_phase1_backup_gate.py \
+            tests/test_backup_sqlite.py \
+            tests/test_observation_retention.py \
+            tests/test_live_state.py \
+            tests/test_live_state_persistence.py
