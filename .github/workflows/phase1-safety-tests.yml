@@ -12,7 +12,11 @@ on:
       - "tests/test_phase1_audit.py"
       - "tests/test_phase1_backup_gate.py"
       - "tests/test_backup_sqlite.py"
+      - "src/iot_discovery/app.py"
+      - "tests/test_kasa_refresh_internal.py"
       - "src/iot_discovery/observation_retention.py"
+      - "src/iot_discovery/app.py"
+      - "tests/test_kasa_refresh_internal.py"
       - "tests/test_observation_retention.py"
   pull_request:
     paths:
@@ -40,6 +44,7 @@ jobs:
       - name: Read-only audit and online backup regression tests
         run: |
           python -m pytest -q \
+            tests/test_kasa_refresh_internal.py \
             tests/test_phase1_audit.py \
             tests/test_phase1_backup_gate.py \
             tests/test_backup_sqlite.py \
