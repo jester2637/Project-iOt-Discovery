@@ -15,6 +15,8 @@ def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: fl
         raise FileExistsError(destination)
     src=sqlite3.connect(f"file:{source}?mode=ro",uri=True,timeout=30)
     dst=sqlite3.connect(destination,timeout=30)
+    # Backups contain private device/identity records. Protect immediately.
+    destination.chmod(0o600)
     progress_state={"remaining":None,"total":None,"calls":0}
     def progress(status,remaining,total):
         progress_state.update(remaining=remaining,total=total,calls=progress_state["calls"]+1)
@@ -32,12 +34,14 @@ def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: fl
         tables=("devices","observations","identity_keys","control_audit","observation_daily_summaries")
         counts={t:scalar(dst,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
         source_counts={t:scalar(src,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
-        # Online source may grow during backup; destination may not exceed current source counts.
-        for t in tables:
-            if counts[t] > source_counts[t]:
-                raise RuntimeError(f"Impossible backup count for {t}")
+        # Do NOT compare current source counts to the snapshot as an invariant.
+        # The live retention loop may DELETE observations while this backup is
+        # being verified, and an otherwise valid backup can legitimately contain
+        # more rows than its now-smaller source. quick_check, foreign_key_check
+        # and a completed SQLite online backup validate the snapshot itself.
         return {"quick_check":quick,"foreign_key_errors":0,"counts":counts,
                 "source_counts_after_backup":source_counts,
+                "source_count_comparison":"informational; source can grow or shrink during online backup",
                 "progress_calls":progress_state["calls"],
                 "pages_total":progress_state["total"],
                 "destination_bytes":destination.stat().st_size}
