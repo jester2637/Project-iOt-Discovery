@@ -53,6 +53,55 @@ reusable free pages after deletion.
    freshness calculations, missing DB refusal, existing backup protection,
    safe copy permissions and simulated concurrent source shrinkage.
 
+## Live baseline and Kasa root cause — Nov 11, 2026, 16:57 ET
+
+CP-Server reconnected and Pi is reachable. Detached worktree
+`/home/iotuser/project-iot-phase1` prepared without changing the
+production source checkout.
+
+Read-only `/storage` and Phase 1 audit agree:
+
+- Allocated SQLite database: **4,360,933,376 bytes** (4.06 GiB).
+- Reusable freelist pages: **3,358,810,112 bytes** (3.13 GiB), approximately **77%**.
+- Approximately used pages: **1,002,123,264 bytes** (956 MiB).
+- **915,895** raw observations in the first snapshot (source mix:
+  neighbor 343,330; SSDP 237,256; mDNS 165,502; Kasa 142,808; BLE 26,999).
+- **5,574,664 observations already pruned** via the built-in 7-day raw
+  / 365-day daily-summary retention loop. No prior cleanup error.
+- **355** expired raw observations at the instant of initial sample (a
+  temporary catch-up window, below the loop's per-run budget of 20,000).
+- ~75 GiB filesystem free. No file compaction, data deletion or retention
+  tuning justified by this evidence.
+
+Live-state source attribution:
+
+| Source | Fresh | Stale |
+|---|---:|---:|
+| Kasa local | 0 | 24 |
+| LG webOS | 4 | 0 |
+| UPnP AV | 6 | 5 |
+| Samsung TV | 0 | 1 |
+
+The code in `src/iot_discovery/app.py` had an exact defect inside
+`_refresh_kasa_live_state_internal`: `if not configured:` referred
+to an **undefined name**, so the automatic 120-second Kasa refresh
+would abort before reading devices. Changed to `if not status.configured:`
+on the Phase 1 branch with synthetic configured/unconfigured tests that
+cannot access hardware. The running service **has not been restarted**.
+
+The separate 900-second Kasa metadata reconciliation path can still seed
+last-known state, explaining the later temporary improvement from
+**10/40 to 34/40 fresh fields** without a software deployment. Effective
+Kasa credential status reports configured via `systemd_credentials`;
+this is not a missing-credentials problem.
+
+Phase 1 worktree targeted suite: **46 passed** (including Kasa regression).
+Online backup preflight: **safe to attempt**, ~80.1 GB free against
+~8.72 GB conservative reserve; source specified explicitly to avoid
+targeting the empty detached-worktree `data/` directory.
+A private native SQLite backup was started at approximately 17:00 ET;
+**record completion/verification separately after it finishes**.
+
 ## Live execution sequence (after remote access returns)
 
 The Pi and Home Assistant are production household services. Do not switch
@@ -90,14 +139,16 @@ Check backup capacity without writes:
 
 ```sh
 /home/iotuser/project-iot-discovery/.venv/bin/python \
-  /home/iotuser/project-iot-phase1/scripts/phase1_backup_gate.py
+  /home/iotuser/project-iot-phase1/scripts/phase1_backup_gate.py \
+  --source /home/iotuser/project-iot-discovery/data/iot_discovery.db
 ```
 
 **Only after baseline and review**, run the already-tested backup on the Pi:
 
 ```sh
 /home/iotuser/project-iot-discovery/.venv/bin/python \
-  /home/iotuser/project-iot-phase1/scripts/phase1_backup_gate.py --execute
+  /home/iotuser/project-iot-phase1/scripts/phase1_backup_gate.py \
+  --source /home/iotuser/project-iot-discovery/data/iot_discovery.db --execute
 ```
 
 This is a potentially long **online** backup of the complete source snapshot.
