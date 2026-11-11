@@ -40,47 +40,47 @@ async def scan(timeout: float = 3.0) -> list[Observation]:
         timeout=timeout_seconds,
     )
 
-    observations: list[Observation] = []
-    for ip, device in found.items():
-        model = str(getattr(device, "model", "") or "").strip() or None
-        mac = str(getattr(device, "mac", "") or "").strip().lower()
-        alias = str(getattr(device, "alias", "") or "").strip()
-        connection = _connection_metadata(device)
-        capabilities = {"kasa.local"}
-        device_type: str | None = None
+    try:
+        observations: list[Observation] = []
+        for ip, device in found.items():
+            model = str(getattr(device, "model", "") or "").strip() or None
+            mac = str(getattr(device, "mac", "") or "").strip().lower()
+            alias = str(getattr(device, "alias", "") or "").strip()
+            connection = _connection_metadata(device)
+            capabilities = {"kasa.local"}
+            device_type: str | None = None
 
-        if model in KNOWN_SWITCH_MODELS:
-            device_type = "smart_switch"
-            capabilities.add("power.switch")
-        if model in DIMMER_MODELS:
-            capabilities.add("kasa.dimmer")
+            if model in KNOWN_SWITCH_MODELS:
+                device_type = "smart_switch"
+                capabilities.add("power.switch")
+            if model in DIMMER_MODELS:
+                capabilities.add("kasa.dimmer")
 
-        metadata: dict[str, Any] = {
-            "library": "python-kasa",
-            "device_class": type(device).__name__,
-            "connection_type": connection,
-        }
-        if model in DIMMER_MODELS:
-            metadata["dimmer"] = True
+            metadata: dict[str, Any] = {
+                "library": "python-kasa",
+                "device_class": type(device).__name__,
+                "connection_type": connection,
+            }
+            if model in DIMMER_MODELS:
+                metadata["dimmer"] = True
 
-        observations.append(
-            Observation(
-                source=DiscoverySource.KASA,
-                names={alias} if alias else set(),
-                ip_addresses={str(ip)},
-                mac_addresses={mac} if mac else set(),
-                vendor="TP-Link Corporation Limited",
-                model=model,
-                device_type=device_type,
-                capabilities=capabilities,
-                metadata=metadata,
+            observations.append(
+                Observation(
+                    source=DiscoverySource.KASA,
+                    names={alias} if alias else set(),
+                    ip_addresses={str(ip)},
+                    mac_addresses={mac} if mac else set(),
+                    vendor="TP-Link Corporation Limited",
+                    model=model,
+                    device_type=device_type,
+                    capabilities=capabilities,
+                    metadata=metadata,
+                )
             )
-        )
-
-    for device in found.values():
-        try:
-            await device.protocol.close()
-        except Exception:
-            pass
-
-    return observations
+        return observations
+    finally:
+        for device in found.values():
+            try:
+                await device.protocol.close()
+            except Exception:
+                pass

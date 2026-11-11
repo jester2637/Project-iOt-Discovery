@@ -27,11 +27,32 @@ class LGWebOSPairingRequired(RuntimeError):
     pass
 
 
+class LGWebOSRequestError(RuntimeError):
+    """A rejected read, carrying only a sanitized error identifier."""
+    pass
+
+
+def _read_error_identifier(response: dict[str, Any]) -> str:
+    # Do not expose remote error text: it may contain arbitrary data.
+    error = response.get("error")
+    if isinstance(error, str):
+        match = re.match(r"^\s*([1-5][0-9]{2})(?:\s|$)", error)
+        if match:
+            return f"ssap_error_{match.group(1)}"
+    payload = response.get("payload")
+    code = payload.get("errorCode") if isinstance(payload, dict) else None
+    if type(code) is int and 100 <= code <= 599:
+        return f"ssap_error_{code}"
+    return "request_failed"
+
+
 class LGWebOSCredentialStatus(BaseModel):
     configured: bool
     client_key_configured: bool
     certificate_pin_configured: bool
     source: str
+    per_device_configured_count: int = 0
+    per_device_device_ids: list[str] = Field(default_factory=list)
 
 
 class LGWebOSState(BaseModel):
@@ -82,10 +103,42 @@ def _read_secret(path: Path) -> str:
         return ""
 
 
-def _credential_values() -> tuple[str, str, str]:
+_DEVICE_KEY_PREFIX = "lg_webos_client_key_"
+_DEVICE_PIN_PREFIX = "lg_webos_cert_sha256_"
+
+
+def _device_credential_ids(base: Path) -> list[str]:
+    key_ids = {
+        path.name[len(_DEVICE_KEY_PREFIX):]
+        for path in base.glob(f"{_DEVICE_KEY_PREFIX}*")
+        if path.is_file() and path.name[len(_DEVICE_KEY_PREFIX):]
+    }
+    pin_ids = {
+        path.name[len(_DEVICE_PIN_PREFIX):]
+        for path in base.glob(f"{_DEVICE_PIN_PREFIX}*")
+        if path.is_file() and path.name[len(_DEVICE_PIN_PREFIX):]
+    }
+    # Any per-device artifact selects isolated mode, even an incomplete pair.
+    return sorted(key_ids | pin_ids)
+
+
+def _credential_values(device: DeviceRecord | None = None) -> tuple[str, str, str]:
     credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
     if credentials_dir:
         base = Path(credentials_dir)
+        configured_device_ids = _device_credential_ids(base)
+        if configured_device_ids:
+            if device is None:
+                return "", "", "systemd_credentials_per_device"
+            if device.id not in configured_device_ids:
+                return "", "", "systemd_credentials_device_unconfigured"
+            key_path = base / f"{_DEVICE_KEY_PREFIX}{device.id}"
+            pin_path = base / f"{_DEVICE_PIN_PREFIX}{device.id}"
+            return (
+                _read_secret(key_path),
+                _read_secret(pin_path),
+                "systemd_credentials_device",
+            )
         key_path = base / "lg_webos_client_key"
         pin_path = base / "lg_webos_cert_sha256"
         if key_path.exists() or pin_path.exists():
@@ -111,8 +164,10 @@ def normalize_certificate_sha256(value: str) -> str:
     return normalized
 
 
-def current_lg_webos_credential_status() -> LGWebOSCredentialStatus:
-    key, pin, source = _credential_values()
+def current_lg_webos_credential_status(
+    device: DeviceRecord | None = None,
+) -> LGWebOSCredentialStatus:
+    key, pin, source = _credential_values(device)
     pin_ok = False
     if pin:
         try:
@@ -120,11 +175,30 @@ def current_lg_webos_credential_status() -> LGWebOSCredentialStatus:
             pin_ok = True
         except ValueError:
             pin_ok = False
+    configured_device_ids: list[str] = []
+    credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
+    if credentials_dir:
+        base = Path(credentials_dir)
+        for device_id in _device_credential_ids(base):
+            device_key = _read_secret(base / f"{_DEVICE_KEY_PREFIX}{device_id}")
+            device_pin = _read_secret(base / f"{_DEVICE_PIN_PREFIX}{device_id}")
+            if not device_key:
+                continue
+            try:
+                normalize_certificate_sha256(device_pin)
+            except ValueError:
+                continue
+            configured_device_ids.append(device_id)
+    aggregate_per_device = device is None and bool(configured_device_ids)
+    if aggregate_per_device and source == "none":
+        source = "systemd_credentials_per_device"
     return LGWebOSCredentialStatus(
-        configured=bool(key and pin_ok),
-        client_key_configured=bool(key),
-        certificate_pin_configured=pin_ok,
+        configured=bool(key and pin_ok) or aggregate_per_device,
+        client_key_configured=bool(key) or aggregate_per_device,
+        certificate_pin_configured=pin_ok or aggregate_per_device,
         source=source,
+        per_device_configured_count=len(configured_device_ids),
+        per_device_device_ids=configured_device_ids,
     )
 
 
@@ -220,18 +294,24 @@ async def _request_read_only(
     await websocket.send(json.dumps(message, separators=(",", ":")))
     response = await _recv_json(websocket, timeout)
     if response.get("type") == "error":
-        raise RuntimeError(str(response.get("error") or "LG webOS read request failed."))
+        raise LGWebOSRequestError(_read_error_identifier(response))
     payload = response.get("payload") or {}
     if not isinstance(payload, dict):
         raise ValueError("LG webOS read response payload is not an object")
+    if payload.get("returnValue") is False:
+        raise LGWebOSRequestError(_read_error_identifier(response))
     return payload
 
 
 def _power_on(value: Any) -> bool | None:
-    raw = str(value or "").strip()
-    if not raw:
+    if not isinstance(value, str):
         return None
-    return raw not in {"Power Off", "Suspend", "Active Standby"}
+    return {
+        "active": True,
+        "power off": False,
+        "suspend": False,
+        "active standby": False,
+    }.get(value.strip().casefold())
 
 
 async def read_lg_webos_state(device: DeviceRecord, timeout: float = 3.0) -> LGWebOSState:
@@ -240,7 +320,7 @@ async def read_lg_webos_state(device: DeviceRecord, timeout: float = 3.0) -> LGW
     ip = _ipv4(device)
     if not ip:
         return LGWebOSState(error="missing_ipv4")
-    client_key, pin, _source = _credential_values()
+    client_key, pin, _source = _credential_values(device)
     if not client_key or not pin:
         return LGWebOSState(error="credentials_not_configured")
     try:
@@ -276,6 +356,9 @@ async def read_lg_webos_state(device: DeviceRecord, timeout: float = 3.0) -> LGW
         for request_id, uri in requests:
             try:
                 payload = await _request_read_only(websocket, request_id, uri, timeout)
+            except LGWebOSRequestError as exc:
+                state.errors[request_id] = str(exc)
+                continue
             except Exception as exc:
                 state.errors[request_id] = type(exc).__name__
                 continue

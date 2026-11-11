@@ -46,3 +46,35 @@ def test_kasa_scan_normalizes_local_switch(monkeypatch):
     assert "kasa.local" in item.capabilities
     assert "kasa.dimmer" in item.capabilities
     assert item.metadata["connection_type"]["encryption_type"] == "KLAP"
+
+
+def test_parse_failure_closes_all_discovered_protocols(monkeypatch):
+    import pytest
+    closed = []
+
+    class Protocol:
+        def __init__(self, name):
+            self.name = name
+
+        async def close(self):
+            closed.append(self.name)
+            if self.name == 'broken':
+                raise OSError('close failed')
+
+    class BrokenDevice(FakeDevice):
+        protocol = Protocol('broken')
+
+        @property
+        def model(self):
+            raise ValueError('invalid discovery metadata')
+
+    healthy = FakeDevice()
+    healthy.protocol = Protocol('healthy')
+
+    async def discover(**kwargs):
+        return {'192.0.2.1': BrokenDevice(), '192.0.2.2': healthy}
+
+    monkeypatch.setattr(kasa.Discover, 'discover', discover)
+    with pytest.raises(ValueError, match='invalid discovery metadata'):
+        asyncio.run(kasa.scan())
+    assert closed == ['broken', 'healthy']

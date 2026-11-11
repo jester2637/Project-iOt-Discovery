@@ -15,6 +15,7 @@ from . import __version__
 from .capabilities import build_capability_contract
 from .command_planners import command_planner_catalog
 from .registry_integrity import registry_integrity_report
+from .device_identity_integrity import device_identity_integrity_report
 from .discovery_registry import (
     discovery_source_catalog,
     discovery_source_names,
@@ -141,6 +142,8 @@ KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_
 LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
+BACKGROUND_TASK_SHUTDOWN_TIMEOUT_SECONDS = 4.0
+BACKGROUND_TASK_SECOND_CANCEL_TIMEOUT_SECONDS = 1.0
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 RETENTION_POLICY = RetentionPolicy.from_env()
 registry = DeviceRegistry(store=STORE)
@@ -188,7 +191,7 @@ class ControlReadinessRequest(CommandPlanRequest):
 
 
 class OperatorPairRequest(BaseModel):
-    token: str = Field(min_length=20, max_length=256)
+    token: str = Field(min_length=6, max_length=7)
 
 
 class DeviceOverrideRequest(BaseModel):
@@ -306,12 +309,13 @@ async def _discover_internal(
         ephemeral_ble = sum(1 for item in all_observations if item.source.value == "ble" and item.metadata.get("ephemeral"))
         durable_observations = [item for item in all_observations if not item.metadata.get("ephemeral")]
         before = await registry.stats()
-        await registry.ingest_many(durable_observations)
+        ingested = await registry.ingest_many(durable_observations)
         current_devices = await registry.list_devices()
         after = await registry.stats()
         result: dict[str, object] = {
             "observations": sum(counts.values()),
-            "persisted_observations": len(durable_observations),
+            "persisted_observations": len(ingested),
+            "ambiguous_observations": after.get("ambiguous_observations", 0) - before.get("ambiguous_observations", 0),
             "ephemeral_ble": ephemeral_ble,
             "by_source": counts,
             "errors": errors,
@@ -326,6 +330,7 @@ async def _discover_internal(
                 "trigger": trigger,
                 "observations": result["observations"],
                 "persisted_observations": result["persisted_observations"],
+                "ambiguous_observations": result["ambiguous_observations"],
                 "ephemeral_ble": result["ephemeral_ble"],
                 "device_count": result["device_count"],
                 "new_devices": result["new_devices"],
@@ -419,7 +424,10 @@ async def _publish_provider_read(device_id: str, provider_read: Any) -> dict[str
 
 def _safe_kasa_state_error(exc: Exception) -> dict[str, str]:
     if isinstance(exc, KasaReadFailure):
-        return {"category": exc.category, "reason": exc.reason}
+        payload = {'category': exc.category, 'reason': exc.reason}
+        if exc.stage:
+            payload['stage'] = exc.stage
+        return payload
     if isinstance(exc, KasaCredentialsNotConfigured):
         return {"category": "credentials", "reason": "credentials_not_configured"}
     return {"category": "internal", "reason": type(exc).__name__}
@@ -580,16 +588,20 @@ async def _refresh_samsung_live_state_internal(trigger: str) -> dict[str, Any]:
 
 
 async def _refresh_lg_live_state_internal(trigger: str) -> dict[str, Any]:
-    status = current_lg_webos_credential_status()
     devices = [
         item for item in await registry.list_devices()
         if supports_state_provider(item, "lg-webos-ssap")
     ]
+    configured = [
+        item for item in devices
+        if current_lg_webos_credential_status(item).configured
+    ]
     result: dict[str, Any] = {
-        "configured": status.configured, "eligible": len(devices),
+        "configured": bool(configured), "eligible": len(devices),
+        "configured_devices": len(configured),
         "attempted": 0, "updated": 0, "unavailable": 0, "errors": {},
     }
-    if not status.configured:
+    if not configured:
         return result
     async with native_tv_read_lock:
         await events.publish(
@@ -597,6 +609,13 @@ async def _refresh_lg_live_state_internal(trigger: str) -> dict[str, Any]:
             {"provider": "lg-webos-ssap", "trigger": trigger},
         )
         for item in devices:
+            if not current_lg_webos_credential_status(item).configured:
+                result["unavailable"] += 1
+                result["errors"][item.id] = {
+                    "category": "credentials",
+                    "reason": "device_credentials_not_configured",
+                }
+                continue
             result["attempted"] += 1
             try:
                 provider_read = await read_state_provider(
@@ -717,9 +736,51 @@ async def _lg_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+async def _cancel_background_tasks(
+    tasks: list[asyncio.Task[None]],
+    publish: Any,
+) -> list[str]:
+    if not tasks:
+        return []
+    for task in tasks:
+        task.cancel()
+    done, pending = await asyncio.wait(
+        tasks, timeout=BACKGROUND_TASK_SHUTDOWN_TIMEOUT_SECONDS
+    )
+    if pending:
+        names = sorted(task.get_name() for task in pending)
+        await publish(
+            "service.background_shutdown_delayed",
+            {"tasks": names, "second_cancel": True},
+        )
+        for task in pending:
+            task.cancel()
+        done_again, pending = await asyncio.wait(
+            pending, timeout=BACKGROUND_TASK_SECOND_CANCEL_TIMEOUT_SECONDS
+        )
+        done.update(done_again)
+    for task in done:
+        if task.cancelled():
+            continue
+        try:
+            task.result()
+        except Exception as exc:
+            await publish(
+                "service.background_task_exit_error",
+                {"task": task.get_name(), "error_type": type(exc).__name__},
+            )
+    remaining = sorted(task.get_name() for task in pending)
+    if remaining:
+        await publish(
+            "service.background_shutdown_incomplete",
+            {"tasks": remaining},
+        )
+    return remaining
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    operator_sessions.clear()
+    operator_sessions.restore_persistent()
     camera_stream_permits.clear()
     clear_linked_safe_control_profiles()
     try:
@@ -773,29 +834,46 @@ async def lifespan(_: FastAPI):
                 },
             )
             tasks: list[asyncio.Task[None]] = []
-            tasks.append(asyncio.create_task(_dynamic_execution_link_reconciliation_loop()))
+            tasks.append(asyncio.create_task(
+                _dynamic_execution_link_reconciliation_loop(),
+                name="dynamic-execution-link-reconciliation",
+            ))
             if RETENTION_POLICY.enabled:
-                tasks.append(asyncio.create_task(retention_loop(STORE, RETENTION_POLICY, events.publish)))
+                tasks.append(asyncio.create_task(
+                    retention_loop(STORE, RETENTION_POLICY, events.publish),
+                    name="observation-retention",
+                ))
             if AUTO_DISCOVERY:
-                tasks.append(asyncio.create_task(_auto_discovery_loop()))
+                tasks.append(asyncio.create_task(
+                    _auto_discovery_loop(), name="auto-discovery"
+                ))
             if KASA_METADATA_RECONCILE:
-                tasks.append(asyncio.create_task(_kasa_metadata_loop()))
+                tasks.append(asyncio.create_task(
+                    _kasa_metadata_loop(), name="kasa-metadata-reconcile"
+                ))
             if LIVE_STATE_AUTO_REFRESH:
-                tasks.append(asyncio.create_task(_kasa_live_state_loop()))
-                tasks.append(asyncio.create_task(_upnp_live_state_loop()))
-                tasks.append(asyncio.create_task(_samsung_live_state_loop()))
-                tasks.append(asyncio.create_task(_lg_live_state_loop()))
+                tasks.append(asyncio.create_task(
+                    _kasa_live_state_loop(), name="kasa-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _upnp_live_state_loop(), name="upnp-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _samsung_live_state_loop(), name="samsung-live-state"
+                ))
+                tasks.append(asyncio.create_task(
+                    _lg_live_state_loop(), name="lg-live-state"
+                ))
             try:
                 yield
             finally:
-                for task in tasks:
-                    task.cancel()
-                for task in tasks:
-                    with suppress(asyncio.CancelledError):
-                        await task
-                await events.publish("service.stopped", {"version": __version__})
+                remaining = await _cancel_background_tasks(tasks, events.publish)
+                await events.publish(
+                    "service.stopped",
+                    {"version": __version__, "background_tasks_remaining": remaining},
+                )
     finally:
-        operator_sessions.clear()
+        operator_sessions.clear_memory()
         camera_stream_permits.clear()
         clear_linked_safe_control_profiles()
         mcp_proxy.app = None
@@ -814,6 +892,77 @@ app.mount("/mcp", mcp_proxy, name="mcp")
 @app.get("/", include_in_schema=False)
 async def dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/touch", include_in_schema=False)
+async def touch_dashboard() -> FileResponse:
+    return FileResponse(STATIC_DIR / "touch.html")
+
+
+async def _close_local_touch_kiosk() -> None:
+    """Close only a Chromium process launched in Project iOt kiosk mode."""
+    await asyncio.sleep(0.35)
+    proc_root = Path("/proc")
+    own_uid = os.getuid()
+    for proc_dir in proc_root.iterdir():
+        if not proc_dir.name.isdigit():
+            continue
+        try:
+            if proc_dir.stat().st_uid != own_uid:
+                continue
+            cmdline = (proc_dir / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+            if "chromium" not in cmdline or not ("--kiosk" in cmdline or "--app=https://127.0.0.1:8080/touch" in cmdline):
+                continue
+            if "127.0.0.1:8080/touch" not in cmdline and "localhost:8080/touch" not in cmdline:
+                continue
+            os.kill(int(proc_dir.name), 15)
+        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
+            continue
+
+
+@app.post("/touch/exit", include_in_schema=False)
+async def exit_touch_dashboard(request: Request) -> dict[str, str]:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Touchscreen exit is local-only")
+    asyncio.create_task(_close_local_touch_kiosk())
+    return {"status": "closing"}
+
+
+@app.post("/touch/keyboard/{action}", include_in_schema=False)
+async def touch_keyboard(request: Request, action: str) -> dict[str, object]:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Touchscreen keyboard is local-only")
+    if action not in {"show", "hide", "toggle"}:
+        raise HTTPException(status_code=400, detail="Keyboard action must be show, hide, or toggle")
+
+    env = os.environ.copy()
+    env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={env['XDG_RUNTIME_DIR']}/bus"
+
+    if action == "toggle":
+        query = await asyncio.create_subprocess_exec(
+            "busctl", "--user", "get-property",
+            "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "Visible",
+            env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await query.communicate()
+        visible = query.returncode == 0 and stdout.decode("utf-8", "ignore").strip().endswith("true")
+        visible = not visible
+    else:
+        visible = action == "show"
+
+    proc = await asyncio.create_subprocess_exec(
+        "busctl", "--user", "call",
+        "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "SetVisible", "b",
+        "true" if visible else "false",
+        env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise HTTPException(status_code=503, detail=stderr.decode("utf-8", "ignore").strip() or "Squeekboard unavailable")
+    return {"status": "ok", "visible": visible}
 
 
 @app.get("/api/info")
@@ -847,6 +996,41 @@ async def health() -> dict[str, object]:
 @app.get("/devices", response_model=list[DeviceRecord])
 async def devices() -> list[DeviceRecord]:
     return await registry.list_devices()
+
+
+@app.get("/vendor-cloud/providers")
+async def vendor_cloud_providers() -> dict[str, object]:
+    from .vendor_cloud_providers import (
+        vendor_cloud_provider_catalog,
+    )
+
+    providers = vendor_cloud_provider_catalog()
+
+    return {
+        "providers": [
+            provider.model_dump(mode="json")
+            for provider in providers
+        ],
+        "provider_count": len(providers),
+        "read_only": True,
+        "authentication_performed": False,
+        "live_view_performed": False,
+        "execution_surface_exposed": False,
+        "control_supported": False,
+    }
+
+
+@app.get("/vendor-cloud/inventory")
+async def vendor_cloud_inventory() -> dict[str, object]:
+    from .vendor_cloud_providers import (
+        build_vendor_cloud_inventory,
+    )
+
+    devices = await registry.list_devices()
+
+    return build_vendor_cloud_inventory(
+        devices
+    ).model_dump(mode="json")
 
 
 @app.get("/cameras")
@@ -1355,6 +1539,11 @@ async def registry_integrity() -> dict[str, object]:
     return registry_integrity_report()
 
 
+@app.get("/device-identity-integrity")
+async def device_identity_integrity() -> dict[str, object]:
+    return device_identity_integrity_report(await registry.list_devices())
+
+
 @app.get("/control-policy")
 async def control_policy() -> dict[str, object]:
     return current_control_policy().model_dump(mode="json")
@@ -1388,6 +1577,8 @@ async def security_policy() -> dict[str, object]:
         "operator_session_ttl_seconds": operator_policy.ttl_seconds,
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,
         "operator_pairing_requires_secure_transport": operator_policy.secure_transport_required,
+        "operator_local_panel_persistence_enabled": operator_policy.local_panel_persistence_enabled,
+        "operator_local_panel_ttl_seconds": operator_policy.local_panel_ttl_seconds,
         "dashboard_mutating_control_exposed": operator_broker.enabled and control_lease.active,
         "dashboard_operator_control_ui_present": True,
         "operator_control_broker_present": True,
@@ -1433,7 +1624,7 @@ async def operator_pair(request: Request, response: Response, payload: OperatorP
     policy = current_operator_session_policy()
     response.set_cookie(
         key=OPERATOR_COOKIE_NAME, value=issued.cookie_value,
-        max_age=policy.ttl_seconds, httponly=True, samesite="strict",
+        max_age=issued.ttl_seconds, httponly=True, samesite="strict",
         secure=request.url.scheme == "https", path="/",
     )
     return {
@@ -1452,7 +1643,18 @@ async def operator_session_status(request: Request, response: Response) -> dict[
         request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
         client_host=client_host, user_agent=request.headers.get("user-agent"),
     )
-    return status.model_dump(mode="json")
+    payload = status.model_dump(mode="json")
+    if status.authenticated:
+        recovered_csrf = operator_sessions.csrf_for_session(
+            request.cookies.get(OPERATOR_COOKIE_NAME),
+            scheme=request.url.scheme,
+            client_host=client_host,
+            user_agent=request.headers.get("user-agent"),
+        )
+        if recovered_csrf:
+            payload["csrf_token"] = recovered_csrf
+            payload["csrf_header"] = OPERATOR_CSRF_HEADER
+    return payload
 
 
 @app.post("/operator/logout")
@@ -2889,6 +3091,10 @@ async def operator_quick_control_inventory(request: Request, response: Response)
                     key: snapshot.fields[key].value
                     for key in QUICK_STATE_KEYS if key in snapshot.fields
                 },
+                "state_fields": {
+                    key: snapshot.fields[key].model_dump(mode="json")
+                    for key in QUICK_STATE_KEYS if key in snapshot.fields
+                },
             })
     return {"enabled": not blockers, "reasons": blockers, "devices": devices}
 
@@ -2930,6 +3136,8 @@ async def operator_quick_control(
             result = await execute_control_command(
                 target, plan.adapter_id, body.operation, parameters, authorization=consumed,
             )
+            if not bool(getattr(result, 'executed', False)):
+                raise RuntimeError('Control executor did not confirm command execution.')
             verified = None
             state_key = _QUICK_VERIFIED_STATE.get(body.operation)
             provider_id = "kasa-local" if plan.adapter_id == "kasa-local" else None
@@ -2946,7 +3154,10 @@ async def operator_quick_control(
             STORE.save_control_audit(
                 device_id=target.id, adapter_id=plan.adapter_id, operation=body.operation,
                 outcome="operator_quick_error",
-                detail={"error": f"{type(exc).__name__}: {exc}", "parameters": parameters},
+                detail={
+                    'error': f'{type(exc).__name__}: {exc}', 'parameters': parameters,
+                    **({'failure': exc.as_dict()} if isinstance(exc, KasaReadFailure) else {}),
+                },
             )
             if isinstance(exc, HTTPException):
                 raise

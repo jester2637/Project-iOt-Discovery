@@ -65,6 +65,18 @@ def test_registry_integrity_endpoint_is_clean():
     assert payload["issues"] == []
 
 
+def test_device_identity_integrity_endpoint_is_read_only_report():
+    response = client.get("/device-identity-integrity")
+    assert response.status_code == 200
+    payload = response.json()
+    assert {"ok", "device_count", "error_count", "warning_count", "summary", "issues"} <= set(payload)
+    assert set(payload["summary"]) == {
+        "weak_mdns_only_devices",
+        "duplicate_mdns_service_tuples",
+        "foreign_eui64_addresses",
+    }
+
+
 def test_adapter_catalog_is_read_only_planned():
     response = client.get("/adapters")
     assert response.status_code == 200
@@ -119,8 +131,11 @@ def test_lg_webos_credential_status_is_read_only_and_secret_free():
     assert response.status_code == 200
     payload = response.json()
     assert set(payload) == {
-        "configured", "client_key_configured", "certificate_pin_configured", "source"
+        "configured", "client_key_configured", "certificate_pin_configured", "source",
+        "per_device_configured_count", "per_device_device_ids",
     }
+    assert isinstance(payload["per_device_configured_count"], int)
+    assert isinstance(payload["per_device_device_ids"], list)
     assert "client_key" not in payload
     assert "certificate" not in payload
 

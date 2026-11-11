@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#071018">
+  <title>Project iOt Touch</title>
+  <link rel="stylesheet" href="/static/touch.css">
+</head>
+<body>
+  <div id="touchApp" class="touch-shell">
+    <header class="touch-topbar">
+      <button class="brand-button" type="button" data-view-target="home" aria-label="Home">
+        <span class="brand-mark">iOt</span>
+        <span class="brand-copy"><strong>Discovery</strong><small>local appliance</small></span>
+      </button>
+      <div class="top-status">
+        <span id="healthPill" class="health-pill pending"><i></i><span>Starting</span></span>
+        <button id="operatorButton" class="operator-button" type="button" aria-haspopup="dialog" aria-controls="operatorDialog">
+          <span id="operatorState" class="status-pill operator-disabled"><i></i><span>Operator unavailable</span></span>
+        </button>
+        <button id="keyboardButton" class="keyboard-button" type="button" aria-label="Show or hide on-screen keyboard" title="Keyboard">⌨</button>
+        <button id="exitDashboardButton" class="exit-dashboard-button" type="button" aria-haspopup="dialog" aria-controls="exitDashboardDialog" aria-label="Exit dashboard">Exit</button>
+      </div>
+    </header>
+
+    <main class="touch-main">
+      <section id="view-home" class="touch-view active" data-view="home" aria-label="Home">
+        <div class="home-hero">
+          <div>
+            <p class="eyebrow">PROJECT iOt</p>
+            <h1>Home control</h1>
+            <p id="homeClock" class="home-clock">—</p>
+          </div>
+          <div id="hailoBadge" class="hailo-badge pending">
+            <span class="hailo-dot"></span>
+            <div><strong>Hailo</strong><small>Checking</small></div>
+          </div>
+        </div>
+
+        <div class="home-grid">
+          <button class="home-card action-card" type="button" data-view-target="controls">
+            <span>Quick controls</span>
+            <strong id="homeControlCount">—</strong>
+            <small>lights · media · power</small>
+          </button>
+          <button class="home-card action-card" type="button" data-view-target="devices">
+            <span>Live devices</span>
+            <strong id="homeLiveCount">—</strong>
+            <small id="homeFreshness">state snapshots</small>
+          </button>
+          <article class="home-card">
+            <span>Discovery</span>
+            <strong id="homeSourceCount">—</strong>
+            <small id="homeScanMode">sources</small>
+          </article>
+          <button class="home-card action-card" type="button" data-view-target="system">
+            <span>System</span>
+            <strong id="homeSystemState">—</strong>
+            <small id="homeSystemNote">appliance health</small>
+          </button>
+        </div>
+
+        <div class="home-strip">
+          <div>
+            <span id="networkDot" class="mini-dot pending"></span>
+            <strong id="networkLabel">Local network</strong>
+            <small id="networkHost">—</small>
+          </div>
+          <button id="homeScanButton" class="touch-button primary" type="button">Scan now</button>
+        </div>
+      </section>
+
+      <section id="view-controls" class="touch-view" data-view="controls" aria-label="Controls">
+        <div class="view-heading">
+          <div><p class="eyebrow">QUICK CONTROL</p><h2>House controls</h2></div>
+          <button id="controlsRefreshButton" class="icon-action" type="button" aria-label="Refresh controls">↻</button>
+        </div>
+        <div id="touchControls" class="touch-control-list">
+          <div class="empty-card">Loading controls…</div>
+        </div>
+      </section>
+
+      <section id="view-devices" class="touch-view" data-view="devices" aria-label="Devices">
+        <div class="view-heading">
+          <div><p class="eyebrow">LIVE INVENTORY</p><h2>Controllable devices</h2></div>
+          <span id="deviceListCount" class="count-pill">—</span>
+        </div>
+        <div class="domain-tabs" role="tablist" aria-label="Device domain">
+          <button class="domain-tab active" type="button" data-domain="all">All</button>
+          <button class="domain-tab" type="button" data-domain="lighting">Lights</button>
+          <button class="domain-tab" type="button" data-domain="power">Power</button>
+          <button class="domain-tab" type="button" data-domain="media">Media</button>
+        </div>
+        <div id="touchDevices" class="device-card-list">
+          <div class="empty-card">Loading devices…</div>
+        </div>
+      </section>
+
+      <section id="view-system" class="touch-view" data-view="system" aria-label="System">
+        <div class="view-heading">
+          <div><p class="eyebrow">APPLIANCE</p><h2>System status</h2></div>
+          <button id="systemRefreshButton" class="icon-action" type="button" aria-label="Refresh system status">↻</button>
+        </div>
+        <div class="system-grid">
+          <article><span>Service</span><strong id="systemService">—</strong><small id="systemVersion">—</small></article>
+          <article><span>Hailo</span><strong id="systemHailo">—</strong><small>AI accelerator</small></article>
+          <article><span>Live state</span><strong id="systemLive">—</strong><small id="systemLiveDetail">—</small></article>
+          <article><span>Persistence</span><strong id="systemPersistence">—</strong><small>device registry</small></article>
+        </div>
+        <div class="system-panel">
+          <div class="system-panel-row"><span>Discovery sources</span><div id="systemSources" class="chip-row"></div></div>
+          <div class="system-panel-row"><span>Automatic scan</span><strong id="systemScanInterval">—</strong></div>
+          <div class="system-panel-row"><span>Control boundary</span><strong id="systemControlBoundary">—</strong></div>
+        </div>
+        <button id="systemScanButton" class="touch-button primary wide" type="button">Run discovery scan</button>
+      </section>
+    </main>
+
+    <nav class="touch-nav" aria-label="Primary">
+      <button class="nav-button active" type="button" data-view-target="home"><span aria-hidden="true">⌂</span><small>Home</small></button>
+      <button class="nav-button" type="button" data-view-target="controls"><span aria-hidden="true">◉</span><small>Controls</small></button>
+      <button class="nav-button" type="button" data-view-target="devices"><span aria-hidden="true">▦</span><small>Devices</small></button>
+      <button class="nav-button" type="button" data-view-target="system"><span aria-hidden="true">⚙</span><small>System</small></button>
+    </nav>
+  </div>
+
+  <dialog id="operatorDialog" class="touch-dialog">
+    <div class="dialog-header">
+      <div><p class="eyebrow">LOCAL OPERATOR</p><h2>Pair touchscreen</h2></div>
+      <button id="closeOperatorDialog" class="dialog-close" type="button" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+      <p id="operatorMessage" class="operator-message">Checking operator-session availability…</p>
+      <div id="operatorPairingForm" class="operator-pairing-form hidden">
+        <label for="operatorPairingToken">6-digit pairing PIN</label>
+        <input id="operatorPairingToken" type="password" inputmode="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Pairing token">
+        <button id="operatorPairButton" class="touch-button primary" type="button">Pair</button>
+      </div>
+      <div id="operatorLogoutWrap" class="operator-logout hidden">
+        <button id="operatorLogoutButton" class="touch-button secondary" type="button">End operator session</button>
+      </div>
+      <p class="boundary-note">The touchscreen uses the same short-lived operator session and server-side control gates as the main dashboard.</p>
+    </div>
+  </dialog>
+
+  <dialog id="exitDashboardDialog" class="touch-dialog exit-dialog">
+    <div class="dialog-header">
+      <div><p class="eyebrow">RECOVERY</p><h2>Exit dashboard?</h2></div>
+      <button id="closeExitDialog" class="dialog-close" type="button" aria-label="Cancel">×</button>
+    </div>
+    <div class="dialog-body">
+      <p class="operator-message">This closes Chromium kiosk mode and returns to the Raspberry Pi desktop. Project iOt keeps running in the background.</p>
+      <div class="exit-actions">
+        <button id="cancelExitButton" class="touch-button secondary" type="button">Stay in dashboard</button>
+        <button id="confirmExitButton" class="touch-button danger" type="button">Exit to desktop</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="touchToast" class="touch-toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/operator.js" defer></script>
+  <script src="/static/touch.js" defer></script>
+</body>
+</html>

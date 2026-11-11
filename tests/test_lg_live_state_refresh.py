@@ -31,7 +31,7 @@ def status(configured):
 def test_lg_refresh_is_dormant_without_credentials(monkeypatch):
     app = importlib.import_module("iot_discovery.app")
     monkeypatch.setattr(app, "registry", FakeRegistry(device()))
-    monkeypatch.setattr(app, "current_lg_webos_credential_status", lambda: status(False))
+    monkeypatch.setattr(app, "current_lg_webos_credential_status", lambda item=None: status(False))
     result = asyncio.run(app._refresh_lg_live_state_internal("test"))
     assert result["configured"] is False
     assert result["eligible"] == 1
@@ -44,7 +44,7 @@ def test_lg_refresh_publishes_read_only_values(monkeypatch):
     store = LiveStateStore()
     monkeypatch.setattr(app, "registry", FakeRegistry(target))
     monkeypatch.setattr(app, "live_state", store)
-    monkeypatch.setattr(app, "current_lg_webos_credential_status", lambda: status(True))
+    monkeypatch.setattr(app, "current_lg_webos_credential_status", lambda item=None: status(True))
 
     async def fake_read(item, provider_id, *, timeout=3.0):
         assert item is target
@@ -63,3 +63,43 @@ def test_lg_refresh_publishes_read_only_values(monkeypatch):
     assert snapshot.fields["media.volume"].value == 41
     assert snapshot.fields["media.volume"].source == "lg-webos-ssap"
     assert snapshot.fields["media.muted"].value is False
+
+
+def test_lg_refresh_skips_unconfigured_second_tv_without_provider_read(monkeypatch):
+    app = importlib.import_module("iot_discovery.app")
+    first = device()
+    first.id = "lg-1"
+    second = device()
+    second.id = "lg-2"
+
+    class TwoRegistry:
+        async def list_devices(self):
+            return [first, second]
+
+    monkeypatch.setattr(app, "registry", TwoRegistry())
+    monkeypatch.setattr(app, "live_state", LiveStateStore())
+    monkeypatch.setattr(
+        app,
+        "current_lg_webos_credential_status",
+        lambda item=None: status(item is not None and item.id == "lg-1"),
+    )
+    calls = []
+
+    async def fake_read(item, provider_id, *, timeout=3.0):
+        calls.append(item.id)
+        return StateProviderRead(
+            provider_id=provider_id,
+            state=LGWebOSState(verified=True, registered=True, volume=5),
+            normalized_values={"media.volume": 5},
+            replace_source=False,
+        )
+
+    monkeypatch.setattr(app, "read_state_provider", fake_read)
+    result = asyncio.run(app._refresh_lg_live_state_internal("test"))
+    assert calls == ["lg-1"]
+    assert result["eligible"] == 2
+    assert result["configured_devices"] == 1
+    assert result["attempted"] == 1
+    assert result["updated"] == 1
+    assert result["unavailable"] == 1
+    assert result["errors"]["lg-2"]["reason"] == "device_credentials_not_configured"

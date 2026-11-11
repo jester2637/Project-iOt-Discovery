@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IOT_DISCOVERY_AUTO_SCAN: '0'
+      IOT_DISCOVERY_CONTROL_ENABLED: '0'
+      IOT_DISCOVERY_KASA_WRITE_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install test dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Python regression suite
+        run: python -m pytest -q
+      - name: Touchscreen behavior
+        run: node tests/test_touch_behavior.cjs
+      - name: Phone controls behavior
+        run: node tests/test_quick_behavior.cjs

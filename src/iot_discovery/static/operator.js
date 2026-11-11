@@ -103,7 +103,11 @@ async function refreshOperatorStatus() {
     operatorUi.session = sessionResponse.ok
       ? await sessionResponse.json()
       : {authenticated: false, reason: "Operator session unavailable."};
-    if (sessionResponse.ok && operatorUi.session?.authenticated !== true) storeOperatorCsrf(null);
+    if (sessionResponse.ok && operatorUi.session?.authenticated === true && operatorUi.session?.csrf_token) {
+      storeOperatorCsrf(operatorUi.session.csrf_token);
+    } else if (sessionResponse.ok && operatorUi.session?.authenticated !== true) {
+      storeOperatorCsrf(null);
+    }
   } catch (_) {
     operatorUi.supported = false;
     operatorUi.policy = null;
@@ -135,7 +139,7 @@ function renderOperatorDialog() {
     logout?.classList.remove("hidden");
     return;
   }
-  message.textContent = "Enter the short-lived one-time pairing token generated locally on the appliance.";
+  message.textContent = "Enter the 6-digit one-time pairing PIN generated locally on the appliance.";
   pairing?.classList.remove("hidden");
 }
 
@@ -154,8 +158,8 @@ async function pairOperator() {
     message.textContent = "HTTPS is required for LAN pairing.";
     return;
   }
-  if (token.length < 20) {
-    message.textContent = "Enter a valid one-time pairing token.";
+  if (!/^[0-9]{6}$/.test(token)) {
+    message.textContent = "Enter a valid 6-digit pairing PIN.";
     token = "";
     return;
   }
