@@ -233,3 +233,49 @@ regression in Project IoT discovery, Home Assistant, Siri or the Pi kiosk.
   post-restart fresh-state verification, 24-hour stability observations
   and a final non-destructive retention/size trend.
 
+
+## Post-restart acceptance — November 11, 2026, 18:09 ET
+
+Owner performed the elevated Project IoT service restart. Live checks show:
+
+- `systemctl`: **active/running**, entered at **18:04:09 EST**;
+  `Result=success`, `NRestarts=0`; source checkout is `cb72c97`.
+- `/health`: **OK**, auto live-state polling enabled, interval **120 s**,
+  stale threshold **300 s**.
+- **Kasa local: all 24/24 state fields fresh**, with a verifiable change in
+  per-provider observation timestamps between successive checks:
+  - 18:07:52 sample: all Kasa fields observed around **18:06:12–18:06:16**.
+  - 18:08:52 sample: all Kasa fields observed around **18:08:18–18:08:23**.
+  Thus the 120-second automatic Kasa refresh is now executing, not merely
+  reporting previously persisted states. This is distinct from the slower
+  900-second metadata-reconciliation path.
+- Whole inventory: **34/40 state fields fresh**. Remaining stale states:
+  **five UPnP AV** and **one Samsung TV**; defer device-specific diagnostics
+  from the Kasa fix. The Samsung value was last observed on **Oct 2** and
+  must not be treated as current.
+- `/registry-integrity`: **OK**, no issues;
+  `/device-identity-integrity`: **OK**, 112 devices, zero errors/warnings.
+- Retention: at 18:05:30 all expired raw and daily-summary backlog was
+  **zero**, no recorded cleanup error, ~3.36 GB reusable SQLite pages;
+  no VACUUM or manual purge required.
+- Home Assistant HTTP **200**, HomeKit listener port **21063**, and
+  Project IoT service active after restart. No hardware switching,
+  HomeKit configuration edits or Wi-Fi changes.
+- The read-only `phase1_audit.py` now reports aggregate per-provider
+  oldest/newest observation timestamps for refresh-cycle verification.
+  Regression tests for this addition passed on the Pi (6/6);
+  the related GitHub Actions jobs passed.
+
+An independent **one-time 24-hour post-restart check** is scheduled for
+November 12 at approximately 18:09 EST. Its acceptance criteria require
+a continuously unchanged service start time/restart count, fresh Kasa
+states, identity/registry integrity, bounded retention, service reachability,
+and no functional regressions. A check the next day is not equivalent to
+continuous instrumentation; interpret findings accordingly.
+
+**Still pending before Phase 1 exit:** complete the one-day stability
+interval, document any service/restart deviation, and determine whether
+the six non-Kasa stale fields reflect sleeping/unreachable devices or
+failed state-provider integration. The local backup remains on the
+same physical Pi storage; off-device disaster recovery is not yet
+established and requires a separately authorized storage destination.
