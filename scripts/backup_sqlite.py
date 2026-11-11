@@ -14,6 +14,11 @@ def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: fl
     if destination.exists():
         raise FileExistsError(destination)
     src=sqlite3.connect(f"file:{source}?mode=ro",uri=True,timeout=30)
+    # Pin a consistent WAL read snapshot before starting a potentially long
+    # incremental backup. Without this, concurrent producer writes may restart
+    # copy progress on every sqlite3_backup_step and cause starvation.
+    src.execute("BEGIN")
+    src.execute("SELECT count(*) FROM sqlite_master").fetchone()
     dst=sqlite3.connect(destination,timeout=30)
     # Backups contain private device/identity records. Protect immediately.
     destination.chmod(0o600)
@@ -33,6 +38,9 @@ def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: fl
             raise RuntimeError(f"Backup foreign_key_check failed: {fk[:3]}")
         tables=("devices","observations","identity_keys","control_audit","observation_daily_summaries")
         counts={t:scalar(dst,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
+        # End the pinned read snapshot before viewing live source counts.
+        # This changes no source rows; it only releases the WAL reader pin.
+        src.execute("ROLLBACK")
         source_counts={t:scalar(src,f'SELECT COUNT(*) FROM "{t}"') for t in tables}
         # Do NOT compare current source counts to the snapshot as an invariant.
         # The live retention loop may DELETE observations while this backup is
@@ -45,7 +53,9 @@ def backup(source: Path, destination: Path, *, pages: int=256, sleep_seconds: fl
                 "progress_calls":progress_state["calls"],
                 "pages_total":progress_state["total"],
                 "destination_bytes":destination.stat().st_size}
-    except Exception:
+    except BaseException:
+        # Clean up a partial, unverified backup even for SIGINT/KeyboardInterrupt.
+        # Never remove the source; the destination is a newly created path only.
         dst.close(); src.close()
         destination.unlink(missing_ok=True)
         raise
