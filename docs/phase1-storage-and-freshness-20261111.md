@@ -182,3 +182,54 @@ Verify the resulting report indicates `quick_check=ok` and
 **Exit:** bounded data growth; retention catch-up and warnings understood;
 a verified restore path; reproducible, healthy state reporting; and no
 regression in Project IoT discovery, Home Assistant, Siri or the Pi kiosk.
+
+## Verified recovery and hotfix checkpoint — November 11, 2026, 17:14 ET
+
+- **Verified SQLite online snapshot:** `/home/iotuser/iot-backups/phase1-20261111T220626Z.sqlite3`.
+  - 4,360,933,376 bytes, mode 0600, `PRAGMA quick_check=ok`,
+    `PRAGMA foreign_key_check` returned zero errors.
+  - Snapshot contains 112 devices, 917,058 raw observations,
+    4,109 identity keys, 3,856 observation-summary rows and 40
+    control audit entries.
+  - Live Project IoT and Home Assistant remained available throughout.
+  - A first, unverified incremental attempt was stopped and **only its own
+    partial destination was removed**. The improved pinned-WAL read
+    snapshot successfully completed and does not alter the source.
+
+- **Full isolated restore drill passed:** The verified snapshot was copied
+  into a new, private, nonproduction restore file via the SQLite backup API.
+  Integrity check was `ok`, foreign-key error count was zero, and every
+  high-value table count matched the original snapshot. The throwaway
+  restored file was deleted after successful verification; the original
+  snapshot remains intact.
+
+- **Full regression:** 887 tests passed in the independent GitHub Actions
+  run `43109009170`; 46 focused tests passed on the Pi before backup,
+  and 5 focused tests passed in the production checkout after source staging.
+
+- **Kasa source hotfix staged:** `feature/vendor-cloud-provider-framework-v36`
+  was fast-forwarded from `0f6a6de` to `cb72c97` with the one-line
+  `status.configured` fix and a non-hardware regression test.
+  The active service **has not been restarted**. The user must run the
+  privileged restart as a deliberate gate:
+
+  ```sh
+  sudo systemctl restart iot-discovery.service
+  ```
+
+  Afterward, verify `systemctl is-active iot-discovery.service`,
+  `/health`, `/live-state/stats` after at least one ~120-second
+  refresh cycle, HA and HomeKit status, and check for Kasa refresh
+  exceptions before closing the bug.
+
+- **Retention assessment:** Backlog increased from ~355 to ~1,639 rows
+  between checks while no new retention pass was scheduled; the last
+  successful pass was 16:53 ET and the configured normal interval is
+  3,600 seconds. Thus a small temporary backlog accumulating between
+  hourly passes is not, by itself, evidence of a stalled maintenance
+  loop. No manual purge, VACUUM or retention change applied.
+
+- **Remaining Phase 1 gates:** Controlled service restart by owner,
+  post-restart fresh-state verification, 24-hour stability observations
+  and a final non-destructive retention/size trend.
+
