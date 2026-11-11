@@ -87,6 +87,12 @@ def test_read_only_expiry_and_freshness_are_correct(tmp_path):
     assert result["state_fields_fresh"] == 1
     assert result["state_fields_stale"] == 1
     assert result["state_fields_invalid_time"] == 1
+    assert result["state_time_windows_by_source"]["kasa-local"]["newest_observed_at"] == (
+        NOW - timedelta(seconds=30)
+    ).isoformat()
+    assert result["state_time_windows_by_source"]["lg-webos-ssap"]["oldest_observed_at"] == (
+        NOW - timedelta(days=3)
+    ).isoformat()
     assert result["raw_counts_by_source"] == [
         {"source": "kasa", "count": 1},
         {"source": "mdns", "count": 1},
