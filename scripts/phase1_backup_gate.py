@@ -88,7 +88,10 @@ def main() -> int:
         os.umask(0o077)
         destination = Path(status["backup_destination"])
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        result = backup(Path(status["live_database"]), destination)
+        # Phase 1 uses larger bounded pages and minimal throttling because the
+        # 4 GiB allocated database remains writable during this snapshot.
+        result = backup(Path(status["live_database"]), destination,
+                        pages=2048, sleep_seconds=0.003)
         print(json.dumps({
             **status, "mode": "executed", "backup_created": True,
             "verification": result,
