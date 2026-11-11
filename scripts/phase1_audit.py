@@ -138,6 +138,16 @@ def audit(
                 )
             }
         freshness = _source_freshness(db, current)
+        state_time_windows = {
+            str(source_name): {
+                "oldest_observed_at": oldest_at,
+                "newest_observed_at": newest_at,
+            }
+            for source_name, oldest_at, newest_at in db.execute(
+                "SELECT source, MIN(observed_at), MAX(observed_at) "
+                "FROM live_state_fields GROUP BY source ORDER BY source"
+            )
+        }
         result: dict[str, Any] = {
             "read_only": True,
             "collected_at_utc": current.isoformat(),
@@ -162,6 +172,7 @@ def audit(
             "retention_last_error": metadata.get("retention_last_error"),
             "observations_pruned_total": metadata.get("observations_pruned_total"),
             "state_fields_by_source": freshness,
+            "state_time_windows_by_source": state_time_windows,
             "state_fields_total": sum(sum(v.values()) for v in freshness.values()),
             "state_fields_fresh": sum(v["fresh"] for v in freshness.values()),
             "state_fields_stale": sum(v["stale"] for v in freshness.values()),
