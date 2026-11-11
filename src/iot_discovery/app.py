@@ -440,7 +440,7 @@ async def _refresh_kasa_live_state_internal(trigger: str) -> dict[str, Any]:
         "configured": status.configured, "eligible": len(devices),
         "attempted": 0, "updated": 0, "errors": {},
     }
-    if not configured:
+    if not status.configured:
         return result
     async with kasa_read_lock:
         await events.publish("state.refresh_started", {"provider": "kasa", "trigger": trigger})
