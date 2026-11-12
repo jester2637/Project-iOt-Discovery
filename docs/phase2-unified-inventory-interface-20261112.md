@@ -98,6 +98,49 @@ policy and service health. Never print HA `core.config_entries`,
 private session cookies, pairing PINs, or service environment secrets.
 Do not copy HA `.storage` into Git.
 
+## Live Pi preflight — 2026-11-12, 11:37–11:40 ET
+
+CP-Server was reconnected and authorized Pi SSH succeeded. On the Pi,
+the detached Phase 2 checkout was updated to `8efd8e0`; **36 targeted
+tests passed**. The read-only `phase2_unified_preflight.py` compared the
+new UI projection against the independent exact-MAC crosswalk.
+
+**All seven checks passed:** confirmed, ambiguous, unmatched-MAC,
+missing-MAC, Project IoT totals, HA device totals and HA entity totals.
+The current live source snapshot showed:
+
+| Metric | Live count |
+|---|---:|
+| Project IoT devices | 112 |
+| HA devices | 58 |
+| HA entities | 216 |
+| Confirmed exact one-to-one matches | **21** |
+| Confirmed with at least one enabled HA entity | 20 |
+| Ambiguous matches | **0** |
+| HA MAC-bearing unmatched | 2 |
+| HA with no usable MAC | 35 |
+
+These totals differ from the original Nov 11 inventory (57 HA devices,
+181 HA entities); they are **current live registry counts**, not a
+regression or claim of additional physical matching.
+
+The running systemd service is `iot-discovery.service` under account
+`iotuser`. Both required HA registry files are readable by that account
+without sudo, and the HA `config` directory remains private to
+`iotuser`. Current Project IoT operator sessions are enabled with a
+15-minute expiry and HTTPS transport requirement. Home Assistant HTTP
+returned 200; Project IoT `/health` returned OK. Kasa-derived 24/24
+state fields were fresh. The Project IoT service still reports
+`NRestarts=0` and `ActiveEnterTimestamp=2026-11-11 18:04:09 EST`.
+
+No production branch change, service restart, Home Assistant write,
+HomeKit change, device command or registry mutation occurred. The
+production service still runs commit `cb72c97`; the secure inventory
+API is **not yet activated**.
+
+Latest cloud CI for commit `8efd8e0` passed both the privacy/identity
+job and the full Project IoT regression suite (910 tests).
+
 ## Production activation: held pending owner authorization
 
 The new API/view is included in the Phase 2 branch, **not** the current
