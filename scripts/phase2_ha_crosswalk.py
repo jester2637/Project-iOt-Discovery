@@ -134,6 +134,7 @@ def crosswalk(
     ha_no_mac = 0
     matched_project_ids = set()
     matched_platforms = collections.Counter()
+    matched_devices_by_platform = collections.Counter()
     for ha_id in sorted(ha_by_id):
         ha = ha_by_id[ha_id]
         possible = candidates[ha_id]
@@ -155,9 +156,14 @@ def crosswalk(
             confirmed += 1
             project_id = next(iter(possible))
             matched_project_ids.add(project_id)
+            confirmed_platforms = set()
             for entity in entity_index[ha_id]:
                 if not entity.get("disabled_by"):
-                    matched_platforms[str(entity.get("platform") or "unknown")] += 1
+                    platform = str(entity.get("platform") or "unknown")
+                    matched_platforms[platform] += 1
+                    confirmed_platforms.add(platform)
+            for platform in confirmed_platforms:
+                matched_devices_by_platform[platform] += 1
         entries = entity_index[ha_id]
         detailed.append({
             "status": status,
@@ -201,6 +207,7 @@ def crosswalk(
         "project_devices_without_confirmed_ha_match": len(project_devices) - len(matched_project_ids),
         "project_mac_collisions": sum(1 for owners in mac_to_project.values() if len(owners) > 1),
         "confirmed_ha_entity_platforms": dict(sorted(matched_platforms.items())),
+        "confirmed_ha_devices_by_platform": dict(sorted(matched_devices_by_platform.items())),
         "ha_status_counts": dict(sorted(status_counts.items())),
         "physical_controls_exercised": 0,
         "registries_mutated": False,
