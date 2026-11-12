@@ -190,3 +190,17 @@ def test_missing_db_cannot_create_file_or_overwrite(tmp_path):
     )
     assert result.returncode != 0
     assert not missing.exists()
+
+
+def test_explicit_ha_child_links_to_confirmed_parent_without_identity_merge():
+    parent=ha("h1", ("mac", "1c:61:b4:aa:01:0f"))
+    child=ha("child", name="Child of parent")
+    child["via_device_id"]="h1"
+    data=cross.crosswalk([project("p1", "1c:61:b4:aa:01:0f")],
+                         [parent, child], [entity("child", "sensor.child", "tplink")])
+    byid={x["ha_device_id"]:x for x in data["devices"]}
+    assert data["summary"]["confirmed_matches"]==1
+    assert data["summary"]["ha_child_records_linked_via_confirmed_parent"]==1
+    assert byid["child"]["via_confirmed_ha_parent"] is True
+    assert byid["child"]["status"]=="ha_missing_mac"
+    assert byid["child"]["project_candidate_ids"]==[]
