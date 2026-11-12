@@ -205,6 +205,13 @@ def crosswalk(
         item["via_confirmed_ha_parent"] = related
         if related:
             related_children += 1
+    no_mac_by_entity_platform = collections.Counter()
+    for item in detailed:
+        if item["status"] != "ha_missing_mac":
+            continue
+        platforms = set(item["entity_platforms"]) or {"(no_entities)"}
+        for platform in platforms:
+            no_mac_by_entity_platform[platform] += 1
     summary = {
         "read_only": True,
         "matching_policy": "full_mac_48bit_unique_in_both_registries; no_name_or_ip_fallback",
@@ -218,6 +225,9 @@ def crosswalk(
         "ambiguous_ha_devices": conflict,
         "ha_mac_without_project_match": ha_mac_no_match,
         "ha_without_valid_mac": ha_no_mac,
+        "ha_without_valid_mac_by_entity_platform": dict(
+            sorted(no_mac_by_entity_platform.items())
+        ),
         "project_devices_without_confirmed_ha_match": len(project_devices) - len(matched_project_ids),
         "project_mac_collisions": sum(1 for owners in mac_to_project.values() if len(owners) > 1),
         "ha_child_records_linked_via_confirmed_parent": related_children,
