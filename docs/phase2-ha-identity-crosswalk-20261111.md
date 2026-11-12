@@ -69,11 +69,14 @@ devices as a **Home Assistant HomeBridge** and an **Apple HomePod**. Those are
 not unexplained Kasa integration failures. One matched `V3_HUB` record
 has no enabled HA entity; identity success does not imply physical control.
 
-Of 34 HA device records without usable MAC connections, 19 report
-manufacturer TP-LINK, 2 Resideo, 2 Samsung Electronics, 2 LGE, with the
-remainder other categories. They may be secondary representations or
-cloud-based integrations; **no same-device conclusion is permitted without
-additional verified evidence**. Two no-MAC records use HA
+Of 34 HA device records without usable MAC connections, **26 are
+associated with SmartThings entities**, 3 with Cast, and the rest with
+platforms such as Sun, Backup, Met.no, Google Translate or no entities.
+19 of those MAC-less records report manufacturer TP-LINK, 2 Resideo,
+2 Samsung Electronics, 2 LGE, with the remainder other categories.
+These are likely a mixture of cloud/secondary representations, but
+**no same-device conclusion is permitted without additional verified
+evidence**. Two no-MAC records use HA
 `via_device_id` relationships to a MAC-confirmed parent; those relationships
 remain advisory only.
 
@@ -113,8 +116,9 @@ permissions and outputs only **aggregate** metrics to stdout. Never upload
 the detailed report into GitHub or a public issue; it contains household
 device names, stable identifiers and MACs. The initial private report is
 located on the Pi at
-`/home/iotuser/iot-backups/phase2-identity-crosswalk-20261111.json`
-(approx. 47 KiB, `0600`).
+`/home/iotuser/iot-backups/phase2-identity-crosswalk-20261111-v2.json`
+(approx. 51 KiB, `0600`; source-read-only report prior to the expanded
+SmartThings platform totals).
 
 ## Next development gates
 
