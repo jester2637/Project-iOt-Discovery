@@ -253,6 +253,10 @@ def write_private_report(path: Path, result: dict[str, Any]) -> None:
         raise ValueError("Private report parent must be an existing directory")
     if parent == _PROJECT_ROOT or _PROJECT_ROOT in parent.parents:
         raise ValueError("Private report must be outside the Git repository")
+    # Do not accidentally save a private household inventory in a different
+    # repository/worktree (such as the running core or HA deployment repo).
+    if any((folder / ".git").exists() for folder in (parent, *parent.parents)):
+        raise ValueError("Private report cannot be placed in any Git checkout")
     dest = parent / destination.name
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
