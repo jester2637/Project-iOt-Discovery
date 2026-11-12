@@ -7,15 +7,27 @@ on:
     paths:
       - "scripts/phase2_ha_crosswalk.py"
       - "scripts/phase2_smartthings_review.py"
+      - "src/iot_discovery/unified_inventory.py"
+      - "src/iot_discovery/app.py"
+      - "src/iot_discovery/static/unified-inventory.html"
+      - "src/iot_discovery/static/unified-inventory.js"
+      - "src/iot_discovery/static/unified-inventory.css"
       - "tests/test_phase2_ha_crosswalk.py"
       - "tests/test_phase2_smartthings_review.py"
+      - "tests/test_unified_inventory_api.py"
       - ".github/workflows/phase2-ha-crosswalk.yml"
   pull_request:
     paths:
       - "scripts/phase2_ha_crosswalk.py"
       - "scripts/phase2_smartthings_review.py"
+      - "src/iot_discovery/unified_inventory.py"
+      - "src/iot_discovery/app.py"
+      - "src/iot_discovery/static/unified-inventory.html"
+      - "src/iot_discovery/static/unified-inventory.js"
+      - "src/iot_discovery/static/unified-inventory.css"
       - "tests/test_phase2_ha_crosswalk.py"
       - "tests/test_phase2_smartthings_review.py"
+      - "tests/test_unified_inventory_api.py"
 
 permissions:
   contents: read
@@ -33,9 +45,9 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Synthetic identity and no-write safety tests
-        run: python -m pytest -q tests/test_phase2_ha_crosswalk.py tests/test_phase2_smartthings_review.py
+        run: python -m pytest -q tests/test_phase2_ha_crosswalk.py tests/test_phase2_smartthings_review.py tests/test_unified_inventory_api.py
       - name: Python compile safety
-        run: python -m py_compile scripts/phase2_ha_crosswalk.py scripts/phase2_smartthings_review.py
+        run: python -m py_compile scripts/phase2_ha_crosswalk.py scripts/phase2_smartthings_review.py src/iot_discovery/unified_inventory.py
 
   full-core-regression:
     runs-on: ubuntu-latest
