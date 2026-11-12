@@ -1,0 +1,48 @@
+name: Phase 2 HA inventory crosswalk
+
+on:
+  push:
+    branches:
+      - feature/phase2-ha-identity-crosswalk-20261111
+    paths:
+      - "scripts/phase2_ha_crosswalk.py"
+      - "tests/test_phase2_ha_crosswalk.py"
+      - ".github/workflows/phase2-ha-crosswalk.yml"
+  pull_request:
+    paths:
+      - "scripts/phase2_ha_crosswalk.py"
+      - "tests/test_phase2_ha_crosswalk.py"
+
+permissions:
+  contents: read
+
+jobs:
+  identity-and-privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Synthetic identity and no-write safety tests
+        run: python -m pytest -q tests/test_phase2_ha_crosswalk.py
+      - name: Python compile safety
+        run: python -m py_compile scripts/phase2_ha_crosswalk.py
+
+  full-core-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Full Project IoT test suite
+        run: python -m pytest -q
