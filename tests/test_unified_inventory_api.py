@@ -113,7 +113,9 @@ def test_names_and_ips_never_prove_identity():
 def test_sensitive_label_scrubbing():
     for raw in (
         MAC1, MAC1.replace(":", ""), "Physical Device " + MAC1,
-        UUID1, "Thing " + UUID1, "192.168.99.129",
+        UUID1, "Thing " + UUID1, UUID1.replace("-", ""),
+        "Thing " + UUID1.replace("-", ""), MAC1.replace(":", "") + " device",
+        "192.168.99.129",
         "Camera at 192.168.99.129",
         "https://camera.local/token=secret",
     ):
