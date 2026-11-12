@@ -79,6 +79,9 @@ def test_same_names_and_ips_are_not_identity_evidence():
     assert a["summary"]["confirmed_matches"] == 0
     assert a["summary"]["ha_mac_without_project_match"] == 1
     assert a["summary"]["ha_without_valid_mac"] == 1
+    assert a["summary"]["ha_without_valid_mac_by_entity_platform"] == {
+        "(no_entities)": 1
+    }
 
 
 def test_duplicate_project_mac_fails_closed():
@@ -204,3 +207,16 @@ def test_explicit_ha_child_links_to_confirmed_parent_without_identity_merge():
     assert byid["child"]["via_confirmed_ha_parent"] is True
     assert byid["child"]["status"]=="ha_missing_mac"
     assert byid["child"]["project_candidate_ids"]==[]
+
+
+def test_no_mac_platform_breakdown_is_distinct_from_confirmed_identity():
+    data=cross.crosswalk(
+        [project("p1", "1c:61:b4:aa:01:0f")],
+        [ha("ha1", ("mac", "1c:61:b4:aa:01:0f")), ha("cloud1")],
+        [entity("cloud1", "switch.smartthings", "smartthings"),
+         entity("cloud1", "sensor.smartthings", "smartthings")],
+    )
+    assert data["summary"]["confirmed_matches"]==1
+    assert data["summary"]["ha_without_valid_mac_by_entity_platform"]=={
+        "smartthings": 1
+    }
