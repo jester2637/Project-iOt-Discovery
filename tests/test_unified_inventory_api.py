@@ -216,3 +216,47 @@ def test_expired_or_insecure_operator_session_not_accepted(monkeypatch, tmp_path
         # Reuse cookie on insecure different origin; forbidden regardless of content.
         http.cookies.update(client.cookies)
         assert http.get("/operator/unified-inventory").status_code == 403
+
+
+def test_browser_script_cannot_render_raw_html_or_call_control_endpoints():
+    static = Path(__file__).resolve().parents[1] / "src" / "iot_discovery" / "static"
+    script = (static / "unified-inventory.js").read_text(encoding="utf-8")
+    html = (static / "unified-inventory.html").read_text(encoding="utf-8")
+    assert 'fetch("/operator/unified-inventory"' in script
+    assert '.textContent =' in script
+    assert ".innerHTML =" not in script
+    assert "POST" not in script and "PUT" not in script and "DELETE" not in script
+    assert "/execute" not in script and "/quick-control" not in script
+    assert "<script src=" in html
+    assert "type=\"password\"" not in html
+    assert "Confirmed local-to-Home Assistant identity links" in html
+
+
+def test_unified_inventory_get_only_and_no_credential_fallback(monkeypatch, tmp_path):
+    _paired_operator(monkeypatch, tmp_path)
+    with TestClient(module.app, base_url="https://iot.test") as client:
+        assert client.post("/operator/pair", json={"token": "482731"}).status_code == 200
+        assert client.post("/operator/unified-inventory", json={}).status_code == 405
+        assert client.get("/operator/unified-inventory").status_code == 200
+        # Removing the HA storage path makes the route fail closed even though
+        # the operator session remains valid. No magic fallback to HA secrets.
+        monkeypatch.delenv("IOT_DISCOVERY_HA_STORAGE_DIR", raising=False)
+        response = client.get("/operator/unified-inventory")
+        assert response.status_code == 503
+        assert "iot-backups" not in response.text
+        assert "private-project-id" not in response.text
+
+
+def test_matching_ha_parent_does_not_confirm_unidentified_child():
+    data = build_unified_inventory(
+        [project("p1", MAC1)],
+        [
+            ha("parent", MAC1),
+            {"id": "child", "connections": [], "via_device_id": "parent",
+             "name": "Parent attached child"},
+        ],
+        [entity("child", "sensor.related")],
+    )
+    assert data["counts"]["confirmed"] == 1
+    assert data["counts"]["ha_without_mac"] == 1
+    assert all(d["name"] != "Parent attached child" for d in data["devices"])
