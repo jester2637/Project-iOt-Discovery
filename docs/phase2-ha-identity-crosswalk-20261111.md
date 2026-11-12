@@ -116,9 +116,9 @@ permissions and outputs only **aggregate** metrics to stdout. Never upload
 the detailed report into GitHub or a public issue; it contains household
 device names, stable identifiers and MACs. The initial private report is
 located on the Pi at
-`/home/iotuser/iot-backups/phase2-identity-crosswalk-20261111-v2.json`
-(approx. 51 KiB, `0600`; source-read-only report prior to the expanded
-SmartThings platform totals).
+`/home/iotuser/iot-backups/phase2-identity-crosswalk-20261111-final.json`
+(approx. 52 KiB, `0600`; contains confirmed matches, MAC-less
+SmartThings categorization, and advisory parent-child links).
 
 ## Next development gates
 
