@@ -17,6 +17,9 @@ from typing import Any, Mapping
 
 
 _MAC = re.compile(r"^(?:[a-fA-F0-9]{2}[:-]){5}[a-fA-F0-9]{2}$|^[a-fA-F0-9]{12}$")
+_UUID = re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_MAC_ANY = re.compile(r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}")
+_IPV4 = re.compile(r"(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])")
 MAX_REGISTRY_BYTES = 8 * 1024 * 1024
 POLICY = "exact_unique_unicast_mac_both_registries"
 
@@ -36,7 +39,8 @@ def _clean_label(value: object) -> str:
         return ""
     # No raw HTML, URL, hostname, token, MAC, or control codes in browser text.
     label = "".join(c for c in value.strip() if c.isprintable())
-    if "://" in label or _MAC.fullmatch(label):
+    if ("://" in label or _MAC.fullmatch(label) or _UUID.search(label)
+            or _MAC_ANY.search(label) or _IPV4.search(label)):
         return ""
     return label[:96]
 
