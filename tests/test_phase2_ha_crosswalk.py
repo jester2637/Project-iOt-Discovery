@@ -220,3 +220,20 @@ def test_no_mac_platform_breakdown_is_distinct_from_confirmed_identity():
     assert data["summary"]["ha_without_valid_mac_by_entity_platform"]=={
         "smartthings": 1
     }
+
+
+def test_private_output_rejects_other_git_checkout(tmp_path):
+    dbpath, store = fixture_files(tmp_path)
+    other_git = tmp_path / "other-repository"
+    other_git.mkdir()
+    (other_git / ".git").mkdir()
+    report_dir = other_git / "reports"
+    report_dir.mkdir()
+    destination = report_dir / "private.json"
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--project-db", str(dbpath),
+         "--ha-storage", str(store), "--private-output", str(destination)],
+        text=True, capture_output=True, check=False,
+    )
+    assert result.returncode != 0
+    assert not destination.exists()
