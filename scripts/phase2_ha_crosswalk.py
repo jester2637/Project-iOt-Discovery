@@ -170,6 +170,7 @@ def crosswalk(
             "ha_device_id": ha_id,
             "ha_name": ha.get("name_by_user") or ha.get("name"),
             "ha_disabled": bool(ha.get("disabled_by")),
+            "ha_via_device_id": ha.get("via_device_id"),
             "ha_mac_connections": sorted(macs),
             "project_candidate_ids": sorted(possible),
             "project_names": {
@@ -191,6 +192,19 @@ def crosswalk(
         })
 
     status_counts = collections.Counter(item["status"] for item in detailed)
+    confirmed_ha_ids = {
+        item["ha_device_id"] for item in detailed
+        if item["status"] == "confirmed_exact_mac_one_to_one"
+    }
+    related_children = 0
+    for item in detailed:
+        parent = item["ha_via_device_id"]
+        # HA's own explicit parent/child graph is useful context, but does NOT
+        # prove that the child has the same physical identity as the parent.
+        related = bool(parent and parent in confirmed_ha_ids)
+        item["via_confirmed_ha_parent"] = related
+        if related:
+            related_children += 1
     summary = {
         "read_only": True,
         "matching_policy": "full_mac_48bit_unique_in_both_registries; no_name_or_ip_fallback",
@@ -206,6 +220,7 @@ def crosswalk(
         "ha_without_valid_mac": ha_no_mac,
         "project_devices_without_confirmed_ha_match": len(project_devices) - len(matched_project_ids),
         "project_mac_collisions": sum(1 for owners in mac_to_project.values() if len(owners) > 1),
+        "ha_child_records_linked_via_confirmed_parent": related_children,
         "confirmed_ha_entity_platforms": dict(sorted(matched_platforms.items())),
         "confirmed_ha_devices_by_platform": dict(sorted(matched_devices_by_platform.items())),
         "ha_status_counts": dict(sorted(status_counts.items())),
