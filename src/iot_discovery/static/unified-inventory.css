@@ -1,0 +1,39 @@
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#07111b;color:#e7edf5}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(145deg,#0d2538 0,#07111b 53%,#0b1a28 100%)}
+.shell{max-width:1220px;padding:22px 24px 32px;margin:auto}
+.head{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:22px}
+.eyebrow{text-transform:uppercase;letter-spacing:.16em;font-size:11px;font-weight:700;color:#88abd1}
+h1{font-size:clamp(27px,4vw,37px);letter-spacing:-.04em;margin:6px 0 3px;font-weight:760}
+h2{font-size:17px;margin:0 0 5px}.subhead,.muted{color:#aab9cb;margin:4px 0;font-size:13px}
+.head-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{cursor:pointer;color:#e9f0fa;font:inherit;border:1px solid #3c6486;background:#183854;border-radius:10px;padding:9px 14px}
+button:hover{background:#264d70}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #7cb6e8;outline-offset:2px}
+button:disabled{opacity:.5;cursor:progress}
+.status-pill{border-radius:16px;background:#172e41;color:#9fbdd3;border:1px solid #3b5770;padding:7px 12px;font-size:12px;font-weight:600}
+.status-pill.ready{background:#12352f;color:#8ee6c1;border-color:#296d52}
+.status-pill.failed{background:#3e222c;color:#f0adb9;border-color:#864c5a}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.summary article{border:1px solid #29445c;background:rgba(20,39,57,.85);border-radius:14px;padding:16px 18px;min-height:114px;display:flex;flex-direction:column}
+.summary span{text-transform:uppercase;font-weight:650;font-size:11px;letter-spacing:.065em;color:#9fb5ca}
+.summary strong{font-size:30px;letter-spacing:-.04em;margin:4px 0;color:#eff7ff}
+.summary small{font-size:11px;color:#91a6ba}
+.list-panel{border:1px solid #2f506a;border-radius:15px;background:#102133;overflow:hidden}
+.list-head{padding:18px;display:flex;gap:18px;align-items:end;justify-content:space-between;border-bottom:1px solid #2b455c}
+.filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.filters label{font-size:11px;color:#a9c1d5;font-weight:600}
+input,select{font:inherit;font-size:13px;padding:9px 10px;background:#081723;color:#e5f1fe;border:1px solid #355a78;border-radius:9px}
+input{min-width:190px}select{min-width:115px}
+.table-scroller{overflow-x:auto;max-height:450px;overflow-y:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.03em;color:#92aec8;padding:12px 16px;background:#142b3e;position:sticky;top:0}
+td{padding:11px 16px;border-top:1px solid #223a50;vertical-align:middle}tbody tr:hover{background:#173047}
+.name{font-weight:660;color:#eff6fc}.secondary{font-size:11px;color:#99aec2;margin-top:3px}
+.chip{display:inline-block;background:#1e3e55;color:#c4dfee;border:1px solid #386883;border-radius:7px;padding:4px 7px;font-size:11px;margin:2px 5px 2px 0}
+.verified{font-size:11px;font-weight:700;color:#8be8be}
+.muted-status{color:#a8b5c7;font-size:11px}
+.empty{text-align:center;color:#aab9cb;padding:34px 14px}
+.table-meta{font-size:11px;color:#8ea3b8;padding:10px 18px;margin:0;border-top:1px solid #29445c}
+.error{margin:16px;padding:14px;border:1px solid #83485a;border-radius:10px;background:#38212a;color:#ffc2c8}
+footer{margin-top:14px;color:#91a6bb;font-size:11px;line-height:1.6}
+footer strong{color:#c5d5e5}.page-footer{display:block}
+@media(max-width:800px){.shell{padding:12px}.head{align-items:start;margin-bottom:14px}.summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.summary article{padding:9px;min-height:80px}.summary strong{font-size:22px}.summary span,.summary small{font-size:9px}.list-head{align-items:start;flex-direction:column;padding:12px}.filters{width:100%}th,td{padding:9px}.head-controls{justify-content:flex-end}}
+@media(max-width:590px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.head{flex-wrap:wrap}.head-controls{width:100%}input{min-width:145px;flex:1}}

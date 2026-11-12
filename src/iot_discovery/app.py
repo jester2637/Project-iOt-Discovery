@@ -115,6 +115,12 @@ from .control_sessions import (
     safe_control_profile_catalog, state_command, unlink_safe_control_profile,
 )
 from .auth import authorize
+from .unified_inventory import (
+    enabled as unified_inventory_enabled,
+    configured_storage as unified_inventory_storage,
+    read_ha_registries,
+    build_unified_inventory,
+)
 from .operator_sessions import (
     COOKIE_NAME as OPERATOR_COOKIE_NAME, CSRF_HEADER as OPERATOR_CSRF_HEADER,
     OperatorSessionError, OperatorSessionManager, current_operator_session_policy,
@@ -1633,6 +1639,54 @@ async def operator_pair(request: Request, response: Response, payload: OperatorP
         "csrf_token": issued.csrf_token,
         "csrf_header": OPERATOR_CSRF_HEADER,
     }
+
+
+def _require_unified_inventory_reader(request: Request) -> None:
+    # Feature is deliberately opt-in, with the same cookie, TLS, client binding
+    # and expiry protections as the existing operator session.
+    if not unified_inventory_enabled():
+        raise HTTPException(status_code=503, detail="Unified inventory is not enabled.")
+    state = operator_sessions.verify(
+        request.cookies.get(OPERATOR_COOKIE_NAME),
+        scheme=request.url.scheme,
+        client_host=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if not state.authenticated:
+        raise HTTPException(status_code=403, detail="An authenticated operator session is required.")
+
+
+@app.get("/operator/unified-inventory", response_model=None)
+async def unified_inventory_read(request: Request, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Vary"] = "Cookie"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    _require_unified_inventory_reader(request)
+    try:
+        ha_devices, ha_entities = read_ha_registries(unified_inventory_storage())
+        pi_devices = [d.model_dump(mode="json") for d in await registry.list_devices()]
+        return build_unified_inventory(pi_devices, ha_devices, ha_entities)
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError) as exc:
+        # Never leak local filesystem paths or registry content to the client.
+        raise HTTPException(status_code=503, detail="Unified inventory source unavailable.") from exc
+
+
+@app.get("/operator/unified-inventory/view", include_in_schema=False)
+async def unified_inventory_view(request: Request) -> FileResponse:
+    _require_unified_inventory_reader(request)
+    return FileResponse(
+        STATIC_DIR / "unified-inventory.html",
+        headers={
+            "Cache-Control": "no-store, private",
+            "Vary": "Cookie",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": (
+                "default-src 'none'; script-src 'self'; style-src 'self'; "
+                "connect-src 'self'; img-src 'self'; base-uri 'none'; "
+                "form-action 'none'; frame-ancestors 'none'"
+            ),
+        },
+    )
 
 
 @app.get("/operator/session")
