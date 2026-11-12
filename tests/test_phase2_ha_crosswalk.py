@@ -62,6 +62,7 @@ def test_exact_one_to_one_match_and_entity_enrichment():
     assert s["home_assistant_entities"] == 3
     assert s["ha_entities_unbound_or_orphaned"] == 1
     assert s["confirmed_ha_entity_platforms"] == {"tplink": 1}
+    assert s["confirmed_ha_devices_by_platform"] == {"tplink": 1}
     assert a["devices"][0]["status"] == "confirmed_exact_mac_one_to_one"
     assert a["devices"][0]["enabled_entity_ids"] == ["light.dimmer"]
     assert s["physical_controls_exercised"] == 0
