@@ -161,45 +161,6 @@ a { color: var(--accent); }
 .callout-value.bad { color: var(--danger); }
 .callout-value.accent { color: var(--accent); }
 
-/* Home photo (optional, loaded from the appliance's data folder) */
-.hero-photo-frame { position: relative; container-type: inline-size; border-radius: 26px; overflow: hidden; background: #050507; }
-.hero-photo-frame[hidden] { display: none; }
-.hero-photo { display: block; width: 100%; height: auto; }
-.hero-photo-frame::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background:
-    radial-gradient(ellipse 90% 80% at 50% 45%, transparent 55%, rgba(8,8,12,.55) 100%),
-    linear-gradient(to bottom, transparent 72%, rgba(8,8,12,.7) 100%);
-}
-.hero-pins { position: absolute; inset: 0; z-index: 1; }
-.hero-pin {
-  position: absolute; left: var(--x); top: var(--y);
-  display: grid; justify-items: center;
-  transform: translate(-50%, calc(-100% + 6px));
-  padding: 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer;
-}
-.hero-pin:disabled { cursor: default; }
-.pin-card {
-  display: grid; gap: 1px; justify-items: center;
-  padding: 6px 11px 7px; border-radius: 14px;
-  background: rgba(14,14,20,.62); border: 1px solid rgba(255,255,255,.12);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  white-space: nowrap; transition: border-color .15s ease, background .15s ease;
-}
-.hero-pin:not(:disabled):hover .pin-card,
-.hero-pin:focus-visible .pin-card { border-color: var(--accent); background: rgba(20,24,40,.78); }
-.pin-value { font-size: clamp(.72rem, 1.6cqw, 1rem); font-weight: 650; font-variant-numeric: tabular-nums; }
-.pin-value.good { color: var(--good); }
-.pin-value.muted { color: rgba(255,255,255,.55); font-weight: 600; }
-.pin-label { color: rgba(255,255,255,.62); font-size: clamp(.48rem, .95cqw, .6rem); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
-.pin-stem { width: 1px; height: clamp(10px, 3.2cqw, 30px); background: linear-gradient(rgba(255,255,255,.7), rgba(255,255,255,.2)); }
-.pin-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(91,140,255,.25), 0 0 16px rgba(91,140,255,.7); }
-.hero.has-photo .hero-stage { aspect-ratio: auto; }
-.hero.has-photo .hero-art { display: none; }
-.hero.has-photo .hero-callouts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 10px; padding: 16px 6px 0; }
-.hero.has-photo .callout { position: static; transform: none; white-space: normal; text-align: center; }
-.hero.has-photo .callout::after { display: none; }
-
 .quick-row { display: flex; justify-content: center; gap: 8px 30px; flex-wrap: wrap; margin: 6px 0 18px; }
 .quick-tile {
   display: grid; justify-items: center; gap: 6px; width: 92px;
@@ -572,12 +533,6 @@ pre { margin: 0; color: #c9c9d1; font: .68rem/1.55 ui-monospace, SFMono-Regular,
   .callout::after { display: none; }
   .callout-value { font-size: 1rem; }
   .callout-label { font-size: .54rem; }
-  .hero-photo-frame { border-radius: 18px; }
-  .hero.has-photo .hero-callouts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .pin-card { padding: 4px 8px 5px; border-radius: 10px; }
-  .pin-value { font-size: .7rem; }
-  .pin-label { font-size: .46rem; letter-spacing: .1em; }
-  .pin-dot { width: 9px; height: 9px; }
   .quick-row { flex-wrap: nowrap; justify-content: flex-start; gap: 4px; margin: 14px -16px 14px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
   .quick-row::-webkit-scrollbar { display: none; }
   .quick-tile { flex: none; width: 78px; }

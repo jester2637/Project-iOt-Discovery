@@ -6,8 +6,6 @@ const state = {
   sort: {key: null, dir: 1},
   selected: null,
   liveState: {},
-  homeHero: null,
-  homePhotoFailed: false,
   socket: null,
   operatorStatus: null,
   safeControlPlan: null,
@@ -860,73 +858,6 @@ function homeChip({icon, title, detail = "", tone = "", view = ""}) {
   return `<${tag} class="status-chip ${tone}"${attrs}><svg aria-hidden="true"><use href="#i-${icon}"/></svg><span><strong>${escapeHtml(title)}</strong>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span>${view ? '<svg class="chip-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>' : ""}</${tag}>`;
 }
 
-// ---- Home photo: optional local picture with pins on doors and windows --
-function heroPinStatus(spot) {
-  if (spot.device_id) {
-    const device = state.devices.find((item) => item.id === spot.device_id);
-    return device ? [displayName(device), "good", "device"] : ["Device not found", "muted", ""];
-  }
-  if (spot.area) {
-    const wanted = spot.area.toLowerCase();
-    const area = (state.areaInventory?.areas || []).find((item) => String(item.name || "").toLowerCase() === wanted);
-    if (area) {
-      const count = area.device_count || 0;
-      return [`${count} ${count === 1 ? "device" : "devices"}`, count ? "good" : "muted", "area"];
-    }
-    return ["No devices yet", "muted", ""];
-  }
-  return ["Not linked", "muted", ""];
-}
-
-function renderHomeHero() {
-  const hero = state.homeHero;
-  const block = $("heroBlock");
-  const frame = $("heroPhotoFrame");
-  const pins = $("heroPins");
-  if (!block || !frame || !pins) return;
-  const usePhoto = Boolean(hero?.photo_url) && !state.homePhotoFailed;
-  block.classList.toggle("has-photo", usePhoto);
-  frame.hidden = !usePhoto;
-  if (!usePhoto) { pins.innerHTML = ""; return; }
-  const photo = $("heroPhoto");
-  if (photo.getAttribute("src") !== hero.photo_url) photo.setAttribute("src", hero.photo_url);
-  const markup = (hero.hotspots || []).map((spot) => {
-    const [value, tone, target] = heroPinStatus(spot);
-    const data = target === "device"
-      ? ` data-pin-device="${escapeHtml(spot.device_id)}"`
-      : target === "area" ? ` data-pin-area="${escapeHtml(spot.area)}"` : " disabled";
-    return `<button type="button" class="hero-pin" style="--x:${Number(spot.x)}%;--y:${Number(spot.y)}%"${data}>
-      <span class="pin-card"><strong class="pin-value ${tone}">${escapeHtml(value)}</strong><span class="pin-label">${escapeHtml(spot.label)}</span></span>
-      <span class="pin-stem" aria-hidden="true"></span><span class="pin-dot" aria-hidden="true"></span>
-    </button>`;
-  }).join("");
-  if (pins.dataset.markup !== markup) { pins.innerHTML = markup; pins.dataset.markup = markup; }
-}
-
-async function loadHomeHero() {
-  try {
-    const response = await fetch("/api/home/hero");
-    state.homeHero = response.ok ? await response.json() : null;
-  } catch {
-    state.homeHero = null;
-  }
-  renderHomeHero();
-}
-
-$("heroPhoto")?.addEventListener("error", () => { state.homePhotoFailed = true; renderHomeHero(); });
-$("heroPins")?.addEventListener("click", (event) => {
-  const pin = event.target.closest(".hero-pin");
-  if (!pin || pin.disabled) return;
-  if (pin.dataset.pinDevice) { showDevice(pin.dataset.pinDevice); return; }
-  const wanted = (pin.dataset.pinArea || "").toLowerCase();
-  const area = (state.areaInventory?.areas || []).find((item) => String(item.name || "").toLowerCase() === wanted);
-  if (!area) return;
-  state.filter = `area:${area.name}`;
-  document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
-  renderControlCenter(); renderAreas(); renderDevices();
-  window.iotShowView?.("devices");
-});
-
 function renderShell() {
   const stats = state.stats || {};
   const known = stats.devices ?? state.devices.length;
@@ -956,7 +887,6 @@ function renderShell() {
   setCallout("heroBle", `${ble} NEARBY`, "accent");
   const share = known ? Math.round((classified / known) * 100) : 0;
   setCallout("heroClassified", `${share}%`, share >= 75 ? "good" : "warm");
-  renderHomeHero();
 
   const problems = [...(els.activity?.children || [])].filter((node) => node.dataset.kind === "problem").length;
   setText("homeSummary", !state.live
@@ -1558,7 +1488,6 @@ $("copyJson").addEventListener("click", async () => {
     addActivity({type: "scan.loop_error", payload: {error: String(error)}, timestamp: new Date().toISOString()});
   }
   connectEvents();
-  loadHomeHero();
   renderActivityFilters();
   setInterval(renderShell, 60000);
 })();

@@ -46,31 +46,6 @@ The dashboard shows registry totals, LAN/BLE counts, multi-source correlations, 
 
 Interactive API documentation remains available at `/docs`.
 
-### Home photo
-
-The Home view shows a built-in house illustration. To show a photo of your own home instead, copy it onto the appliance as:
-
-```text
-<data dir>/home/hero.jpg     (or hero.jpeg, hero.png, hero.webp)
-```
-
-The data dir is `IOT_DISCOVERY_DATA_DIR`, which the bundled service sets to `/home/iotuser/project-iot-discovery/data`. The repo ignores everything in `data/`, so the photo never goes into git. A front-facing shot at dusk or night, in landscape, looks closest to the dashboard's dark theme. Reload the dashboard after adding or replacing the photo.
-
-Anyone who can open the dashboard on your network can see the photo, so crop or blur house numbers and plates if that matters to you.
-
-Pins mark the porch, front door, garage, upstairs gable window and dormers, placed for a front view with the porch on the left and a single wide garage door on the right. Each pin shows how many devices are in the area of the same name (Porch, Front door, Garage, Upstairs, Dormers) and opens that area's devices. To move pins, rename them or tie one to a device, add `<data dir>/home/hero.json`:
-
-```json
-{
-  "hotspots": [
-    {"label": "Front door", "x": 39.8, "y": 66, "area": "Front door"},
-    {"label": "Garage", "x": 59, "y": 61, "device_id": "<device id from /devices>"}
-  ]
-}
-```
-
-`x` and `y` are percentages of the photo's width and height, measured from the top left. Up to 12 pins are used; a pin without a label, `x` or `y` is skipped, and a file that can't be read falls back to the default pins.
-
 ## API and events
 
 Key endpoints include:
