@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -55,5 +56,8 @@ def test_lightning_script_only_reads_from_the_appliance():
     script = (STATIC / "lightning.js").read_text(encoding="utf-8")
     assert '"/api/vehicles/lightning"' in script
     assert "method:" not in script  # every fetch is a plain GET
-    assert "ford.com" not in script  # the browser never talks to Ford directly
+    # The browser never talks to Ford directly: every fetch targets this app's own API.
+    fetch_targets = re.findall(r"fetch\(\s*([^,)]+)", script)
+    assert fetch_targets == ['"/api/vehicles/lightning"']
+    assert "api.vehicle.ford.com" not in script
     assert "innerHTML" in script and "esc(" in script
