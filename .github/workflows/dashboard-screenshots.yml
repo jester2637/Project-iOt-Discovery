@@ -1,0 +1,64 @@
+name: Dashboard screenshots
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out this change
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out the base branch for "before" shots
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: before
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the project and a headless browser
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" "playwright==1.66.0"
+          python -m playwright install --with-deps chromium
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Screenshot this change (sample data only)
+        run: |
+          python scripts/dashboard_screenshots.py serve --port 8765 > serve-after.log 2>&1 &
+          python scripts/dashboard_screenshots.py shoot --port 8765 --out shots/after --views
+
+      - name: Screenshot the base branch (sample data only)
+        if: github.event_name == 'pull_request'
+        run: |
+          python scripts/dashboard_screenshots.py serve --port 8766 --src before/src > serve-before.log 2>&1 &
+          python scripts/dashboard_screenshots.py shoot --port 8766 --out shots/before
+
+      - name: Show server logs
+        if: failure()
+        run: cat serve-*.log || true
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-screenshots
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 14
