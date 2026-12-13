@@ -6,32 +6,23 @@
     "light.set_brightness": "light.brightness",
     "media.set_volume": "media.volume",
   };
-  const view = {inventory: null, error: "", busy: new Set(), timer: null, structure: ""};
+  const view = {inventory: null, error: "", busy: new Set(), timer: null, structure: "", failed: null};
   const $q = (id) => document.getElementById(id);
   const esc = (value) => (typeof escapeHtml === "function" ? escapeHtml(value) : String(value));
 
   function operator() { return window.iotOperator; }
   function paired() { return operator()?.getStatus?.().session?.authenticated === true; }
 
-  // ---- view switching -------------------------------------------------
-  function remember(name) {
-    try { localStorage.setItem("iot_dashboard_view", name); } catch (_) { /* optional */ }
-  }
-  function remembered() {
-    try { return localStorage.getItem("iot_dashboard_view"); } catch (_) { return null; }
+  // ---- view switching (owned by shell.js) -----------------------------
+  // Controls and the Home quick-row both need the inventory; poll while either shows.
+  function onView(name) {
+    const wanted = name === "controls" || name === "home";
+    if (wanted) refreshInventory();
+    schedulePolling(wanted);
   }
 
-  function showView(name, persist = true) {
-    const controls = name === "controls";
-    $q("controlsView").classList.toggle("hidden", !controls);
-    $q("devicesView").classList.toggle("hidden", controls);
-    for (const [id, active] of [["tabControls", controls], ["tabDevices", !controls]]) {
-      $q(id).setAttribute("aria-selected", String(active));
-      $q(id).classList.toggle("active", active);
-    }
-    if (persist) remember(name);
-    if (controls) refreshInventory();
-    schedulePolling(controls);
+  function visibleView() {
+    return typeof window.iotCurrentView === "function" ? window.iotCurrentView() : "";
   }
 
   function schedulePolling(on) {
@@ -64,6 +55,12 @@
   }
 
   function render() {
+    renderHomeRow();
+    renderNavStatus();
+    renderPanel();
+  }
+
+  function renderPanel() {
     const root = $q("quickControls");
     if (!operator()) return emptyMessage("Operator support is not loaded.");
     const status = operator().getStatus();
@@ -95,6 +92,61 @@
     }
     for (const device of inventory.devices) syncCard(device);
     $q("quickControlStatus").textContent = view.error || "";
+  }
+
+  // ---- Home quick-row: big round tiles under the hero --------------------
+  const ICON = (name) => `<svg class="tile-icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+  function homeTile({label, sub = "", icon, attrs = "", on = false}) {
+    return `<button type="button" class="quick-tile${on ? " is-on" : ""}" ${attrs}>
+      <span class="tile-disc">${ICON(icon)}</span><span class="tile-label">${esc(label)}</span>${sub ? `<small class="tile-sub">${esc(sub)}</small>` : ""}
+    </button>`;
+  }
+
+  function renderHomeRow() {
+    const row = $q("homeQuickRow");
+    if (!row) return;
+    const op = operator();
+    const status = op?.getStatus?.();
+    const inventory = view.inventory;
+    const tiles = [];
+    if (!op || !status?.supported || status.policy?.operator_sessions_enabled !== true) {
+      tiles.push(homeTile({label: "Controls off", sub: "Operator sessions disabled", icon: "lock", attrs: 'data-home-view="controls"'}));
+    } else if (!paired()) {
+      tiles.push(homeTile({label: "Pair", sub: "to control", icon: "lock", attrs: "data-home-pair"}));
+    } else if (inventory?.enabled && inventory.devices.length) {
+      for (const device of inventory.devices.filter((d) => hasOp(d, "power.set")).slice(0, 5)) {
+        const on = device.state?.["power.on"] === true;
+        const busy = view.busy.has(device.device_id);
+        tiles.push(homeTile({
+          label: device.name,
+          sub: busy ? "Sending…" : view.failed === device.device_id ? "Didn't respond" : on ? "On" : device.state?.["power.on"] === false ? "Off" : "Unknown",
+          icon: device.kind === "tv" ? "tv" : "bulb",
+          on,
+          attrs: `data-home-power="${esc(device.device_id)}" role="switch" aria-checked="${on}" aria-label="${esc(device.name)} power"`,
+        }));
+      }
+    }
+    const lit = (inventory?.devices || []).filter((d) => d.state?.["power.on"] === true).length;
+    tiles.push(homeTile({label: lit ? `${lit} on` : "Lights & TVs", sub: "All controls", icon: "grid", on: lit > 0, attrs: 'data-home-view="controls"'}));
+    tiles.push(homeTile({label: "Devices", sub: "Registry", icon: "devices", attrs: 'data-home-view="devices"'}));
+    const html = tiles.join("");
+    if (row.innerHTML !== html) row.innerHTML = html;
+  }
+
+  function renderNavStatus() {
+    const node = $q("navControlsStatus");
+    if (!node) return;
+    const status = operator()?.getStatus?.();
+    const inventory = view.inventory;
+    if (!status?.supported || status.policy?.operator_sessions_enabled !== true) node.textContent = "Unavailable";
+    else if (!paired()) node.textContent = "Pair to control";
+    else if (!inventory) node.textContent = view.error ? "Couldn't load" : "Loading…";
+    else if (!inventory.enabled) node.textContent = "Turned off on the appliance";
+    else {
+      const lit = inventory.devices.filter((d) => d.state?.["power.on"] === true).length;
+      node.textContent = `${lit} on · ${inventory.devices.length} controls`;
+    }
   }
 
   function renderGroups(devices) {
@@ -201,12 +253,13 @@
   async function send(deviceId, op, value) {
     const entry = deviceEntry(deviceId);
     const card = cardFor(deviceId);
-    if (!entry || !card || view.busy.has(deviceId)) return;
+    if (!entry || view.busy.has(deviceId)) return;
     const stateKey = STATE_KEY[op];
     const previous = stateKey ? entry.state?.[stateKey] : undefined;
     view.busy.add(deviceId);
     if (stateKey) entry.state = {...entry.state, [stateKey]: value};
     syncCard(entry);
+    renderHomeRow();
     say(card, "Sending…");
     try {
       await operator().quickControl(deviceId, op, parametersFor(op, value));
@@ -217,9 +270,13 @@
     } catch (error) {
       if (stateKey) entry.state = {...entry.state, [stateKey]: previous};
       say(card, String(error?.message || error), true);
+      view.failed = deviceId;
+      setTimeout(() => { if (view.failed === deviceId) { view.failed = null; renderHomeRow(); } }, 4000);
     } finally {
       view.busy.delete(deviceId);
       syncCard(entry);
+      renderHomeRow();
+      renderNavStatus();
       if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) { /* optional */ } }
       setTimeout(() => { if (view.busy.size === 0) refreshInventory(); }, 1200);
     }
@@ -247,12 +304,21 @@
     if (range) send(range.closest(".qc-card").dataset.device, range.dataset.op, Number(range.value));
   });
 
-  $q("tabControls").addEventListener("click", () => showView("controls"));
-  $q("tabDevices").addEventListener("click", () => showView("devices"));
-  window.addEventListener("iot-operator-status", () => {
-    if (!$q("controlsView").classList.contains("hidden")) refreshInventory();
+  $q("homeQuickRow")?.addEventListener("click", (event) => {
+    const tile = event.target.closest(".quick-tile");
+    if (!tile) return;
+    if (tile.hasAttribute("data-home-pair")) return $q("operatorButton")?.click();
+    if (tile.dataset.homeView) return window.iotShowView?.(tile.dataset.homeView);
+    if (tile.dataset.homePower) {
+      const entry = deviceEntry(tile.dataset.homePower);
+      if (entry) send(entry.device_id, "power.set", entry.state?.["power.on"] !== true);
+    }
   });
 
-  const phone = window.matchMedia("(max-width: 640px)").matches;
-  showView(remembered() || (phone ? "controls" : "devices"), false);
+  window.addEventListener("iot-view-change", (event) => onView(event.detail?.view));
+  window.addEventListener("iot-operator-status", () => {
+    const current = visibleView();
+    if (current === "controls" || current === "home") refreshInventory();
+    else render();
+  });
 })();

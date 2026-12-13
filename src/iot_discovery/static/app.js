@@ -19,6 +19,11 @@ const state = {
   areaInventory: null,
   operatorLeaseDeadlineMs: null,
   operatorLeaseTimer: null,
+  stats: {},
+  live: false,
+  storage: null,
+  lastActivity: null,
+  activityFilter: "all",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -388,6 +393,7 @@ window.addEventListener("iot-operator-status", (event) => {
   state.operatorStatus = event.detail || null;
   updateSafeControlActionState();
   updateAreaEditState();
+  renderShell();
 });
 
 function renderOperatorControlReadiness(payload, operatorStatus, plan, message = "") {
@@ -644,6 +650,7 @@ function renderControlCenter() {
       document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
       renderControlCenter();
       renderDevices();
+      window.iotShowView?.("devices");
     });
   });
   root.querySelectorAll("[data-control-reviewed]").forEach((button) => {
@@ -652,6 +659,7 @@ function renderControlCenter() {
       document.querySelectorAll(".filter").forEach((item) => item.classList.toggle("active", item.dataset.filter === "reviewed_control"));
       renderControlCenter();
       renderDevices();
+      window.iotShowView?.("devices");
     });
   });
 }
@@ -682,6 +690,7 @@ function renderAreas() {
       state.filter = `area:${button.dataset.areaName}`;
       document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
       renderControlCenter(); renderAreas(); renderDevices();
+      window.iotShowView?.("devices");
     });
   });
   root.querySelectorAll("[data-area-unassigned]").forEach((button) => {
@@ -689,6 +698,7 @@ function renderAreas() {
       state.filter = "area_unassigned";
       document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
       renderControlCenter(); renderAreas(); renderDevices();
+      window.iotShowView?.("devices");
     });
   });
 }
@@ -793,6 +803,7 @@ function deviceRow(device) {
 }
 
 function renderStats(stats) {
+  state.stats = stats || {};
   $("deviceCount").textContent = stats.devices ?? 0;
   $("ipCount").textContent = stats.with_ip ?? 0;
   $("bleCount").textContent = stats.with_ble ?? 0;
@@ -804,7 +815,109 @@ function renderStats(stats) {
   $("reviewedControlCount").textContent = state.controlInventory?.devices_with_reviewed_control ?? 0;
   $("areaCount").textContent = state.areaInventory?.area_count ?? 0;
   $("unassignedAreaCount").textContent = state.areaInventory?.unassigned_devices ?? 0;
+  renderShell();
 }
+
+// ---- App shell: sidebar, Home hero and status chips --------------------
+function setText(id, value) {
+  const node = $(id);
+  if (node && node.textContent !== String(value)) node.textContent = String(value);
+}
+
+function setCallout(id, value, tone = "") {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = value;
+  node.classList.remove("good", "warm", "bad", "accent");
+  if (tone) node.classList.add(tone);
+}
+
+function relativeTime(timestamp) {
+  const ms = Date.parse(timestamp || "");
+  if (!ms) return "just now";
+  const minutes = Math.round((Date.now() - ms) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
+
+function operatorHeroState() {
+  const status = state.operatorStatus;
+  if (!status?.supported) return ["UNAVAILABLE", ""];
+  if (status.policy?.operator_sessions_enabled !== true) return ["OFF", ""];
+  if (!status.secure) return ["HTTPS NEEDED", "warm"];
+  if (status.session?.authenticated === true) return ["PAIRED", "good"];
+  return ["LOCKED", "accent"];
+}
+
+function homeChip({icon, title, detail = "", tone = "", view = ""}) {
+  const tag = view ? "button" : "div";
+  const attrs = view ? ` type="button" data-chip-view="${escapeHtml(view)}"` : "";
+  return `<${tag} class="status-chip ${tone}"${attrs}><svg aria-hidden="true"><use href="#i-${icon}"/></svg><span><strong>${escapeHtml(title)}</strong>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span>${view ? '<svg class="chip-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>' : ""}</${tag}>`;
+}
+
+function renderShell() {
+  const stats = state.stats || {};
+  const known = stats.devices ?? state.devices.length;
+  const lan = stats.with_ip ?? 0;
+  const ble = stats.with_ble ?? 0;
+  const classified = state.devices.filter((d) => d.category && d.category !== "unknown").length;
+  const areas = state.areaInventory?.area_count ?? 0;
+  const unassigned = state.areaInventory?.unassigned_devices ?? 0;
+  const logical = state.controlInventory?.devices_with_logical_controls ?? 0;
+  const reviewed = state.controlInventory?.devices_with_reviewed_control ?? 0;
+
+  setText("sideDeviceCount", known);
+  setText("sideDeviceSub", `devices · LAN ${lan} · BLE ${ble}`);
+  setText("sideDate", new Date().toLocaleDateString([], {weekday: "long", month: "long", day: "numeric"}));
+
+  setText("navHomeStatus", state.live ? "Live · discovery running" : "Offline · reconnecting");
+  setText("navDevicesStatus", `${known} known · ${classified} classified`);
+  setText("navAreasStatus", `${areas} ${areas === 1 ? "area" : "areas"} · ${unassigned} unassigned`);
+  setText("navCenterStatus", `${logical} logical · ${reviewed} reviewed`);
+  if (state.lastActivity) setText("navActivityStatus", `${state.lastActivity.title} · ${relativeTime(state.lastActivity.timestamp)}`);
+
+  setCallout("heroLive", state.live ? "LIVE" : "OFFLINE", state.live ? "good" : "bad");
+  const [operatorLabel, operatorTone] = operatorHeroState();
+  setCallout("heroOperator", operatorLabel, operatorTone);
+  setCallout("heroKnown", `${known}`, "");
+  setCallout("heroLan", `${lan} ONLINE`, lan ? "good" : "");
+  setCallout("heroBle", `${ble} NEARBY`, "accent");
+  const share = known ? Math.round((classified / known) * 100) : 0;
+  setCallout("heroClassified", `${share}%`, share >= 75 ? "good" : "warm");
+
+  const problems = [...(els.activity?.children || [])].filter((node) => node.dataset.kind === "problem").length;
+  setText("homeSummary", !state.live
+    ? "The live event stream is reconnecting"
+    : problems
+      ? `${problems} discovery ${problems === 1 ? "problem" : "problems"} in recent activity`
+      : "Everything is online and discovering");
+
+  const chips = [];
+  if (state.storage) {
+    const info = state.storage;
+    const warnings = info.warnings || [];
+    chips.push(homeChip({
+      icon: warnings.length ? "alert" : "db",
+      title: warnings.length ? "Storage needs attention" : `${(info.disk_free_bytes / (1024 ** 3)).toFixed(1)} GB free`,
+      detail: warnings.length ? warnings[0] : `${(info.database_bytes / (1024 * 1024)).toFixed(1)} MB database`,
+      tone: warnings.length ? "warm" : "",
+      view: "devices",
+    }));
+  }
+  if (unassigned) chips.push(homeChip({icon: "pin", title: `${unassigned} without an area`, detail: "Assign rooms", tone: "warm", view: "areas"}));
+  if (state.lastActivity) chips.push(homeChip({icon: "bell", title: state.lastActivity.title, detail: relativeTime(state.lastActivity.timestamp), tone: state.lastActivity.kind === "problem" ? "bad" : "accent", view: "activity"}));
+  const chipRoot = $("homeChips");
+  const chipHtml = chips.join("");
+  if (chipRoot && chipRoot.innerHTML !== chipHtml) chipRoot.innerHTML = chipHtml;
+}
+
+document.getElementById("homeChips")?.addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-chip-view]");
+  if (chip) window.iotShowView?.(chip.dataset.chipView);
+});
 
 async function refresh() {
   refreshStorage();
@@ -834,6 +947,8 @@ async function refreshStorage() {
     const response = await fetch("/storage");
     if (!response.ok) throw new Error("Storage status unavailable");
     const info = await response.json();
+    state.storage = info;
+    renderShell();
     const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
     summary.textContent = `${info.retention_enabled ? `${info.raw_retention_days}-day detail retention` : "Retention disabled"} · ${info.summary_retention_days}-day summaries · ${mb(info.database_bytes)} MB database · ${(info.disk_free_bytes / (1024 ** 3)).toFixed(1)} GB free. ${info.summarized_observations.toLocaleString()} older observations summarized. Cleanup: ${info.last_cleanup_at ? new Date(info.last_cleanup_at).toLocaleString() : "awaiting first run"}.`;
     warning.textContent = (info.warnings || []).join(" ");
@@ -858,23 +973,65 @@ function eventText(event) {
   return [event.type, ""];
 }
 
+const ACTIVITY_KINDS = [
+  ["all", "All", "bell"],
+  ["scan", "Scans", "scan"],
+  ["state", "Live state", "bulb"],
+  ["system", "Service", "devices"],
+  ["problem", "Problems", "alert"],
+];
+
+function activityKind(type) {
+  if (type.includes("failed") || type.includes("error")) return "problem";
+  if (type.startsWith("scan.")) return "scan";
+  if (type.startsWith("state.")) return "state";
+  return "system";
+}
+
 function addActivity(event, prepend = true) {
   if (!event || event.type === "snapshot") return;
   const [title, detail] = eventText(event);
-  const bad = event.type.includes("failed") || event.type.includes("error");
+  const kind = activityKind(event.type);
+  const bad = kind === "problem";
   const good = event.type === "scan.completed" || event.type === "service.started";
   const node = document.createElement("div");
   node.className = `activity-item ${bad ? "bad" : good ? "good" : ""}`;
-  const stamp = event.timestamp ? new Date(event.timestamp).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "now";
-  node.innerHTML = `<strong>${escapeHtml(title)}</strong><span>${escapeHtml(detail)}<br>${escapeHtml(stamp)}</span>`;
+  node.dataset.kind = kind;
+  const stamp = event.timestamp ? new Date(event.timestamp).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit"}) : "now";
+  node.innerHTML = `<i class="activity-dot" aria-hidden="true"></i><div class="activity-body"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(detail)}</span></div><time>${escapeHtml(stamp)}</time>`;
   prepend ? els.activity.prepend(node) : els.activity.append(node);
   while (els.activity.children.length > 40) els.activity.lastElementChild.remove();
+  if (prepend || !state.lastActivity) state.lastActivity = {title, kind, timestamp: event.timestamp || new Date().toISOString()};
+  renderActivityFilters();
+  renderShell();
 }
 
+function renderActivityFilters() {
+  const root = $("activityFilters");
+  if (!root) return;
+  const items = [...els.activity.children];
+  const counts = {all: items.length};
+  for (const item of items) counts[item.dataset.kind] = (counts[item.dataset.kind] || 0) + 1;
+  root.innerHTML = ACTIVITY_KINDS.map(([kind, label, icon]) => `<button type="button" class="timeline-filter kind-${kind}${state.activityFilter === kind ? " active" : ""}" data-activity-kind="${kind}" aria-pressed="${state.activityFilter === kind}">
+    <svg aria-hidden="true"><use href="#i-${icon}"/></svg><span>${label}</span><small>${counts[kind] || 0}</small>
+  </button>`).join("");
+  els.activity.dataset.kind = state.activityFilter;
+  setText("activitySummary", `${items.length} recent ${items.length === 1 ? "event" : "events"} from discovery and live state`);
+}
+
+document.getElementById("activityFilters")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-activity-kind]");
+  if (!button) return;
+  state.activityFilter = button.dataset.activityKind;
+  renderActivityFilters();
+});
+
 function setLive(online, label) {
+  state.live = online;
   els.live.classList.toggle("online", online);
   els.live.classList.toggle("offline", !online);
   els.live.querySelector("span").textContent = label;
+  renderShell();
 }
 
 function connectEvents() {
@@ -1028,7 +1185,14 @@ async function showDevice(id) {
   const safeControlSummary = safeProfile
     ? `<div class="safe-control-intro"><strong>${escapeHtml(safeProfile.display_name)}</strong><span>${escapeHtml(safeProfile.operation)} ${escapeHtml(compactJson(safeProfile.target_parameters))}</span><small>Pinned: ${escapeHtml(safeProfile.expected_model || "model")}, ${escapeHtml(safeProfile.expected_ip || "IP")}, ${escapeHtml(safeProfile.expected_mac || "MAC")}</small><div class="safe-control-actions"><button id="planSafeControlButton" class="secondary">Plan safe-control session</button><button id="executeSafeControlButton" class="secondary operator-control-action" disabled>Execute reviewed target</button></div><small id="safeControlOperatorHint" class="safe-control-operator-hint">Plan the reviewed safe-control session first.</small><div id="safeControlOutput" class="safe-control-output">Not planned</div></div>`
     : '<span class="subtext">No reviewed safe-control profile is registered for this device.</span>';
-  els.detail.innerHTML = `<div class="detail-grid">
+  const protocolCount = protocolLabels(device).length;
+  const detailHero = `<div class="detail-hero">
+    <div class="detail-stat"><strong>${Math.round((device.confidence || 0) * 100)}%</strong><span>Confidence</span></div>
+    <div class="detail-stat"><strong>${protocolCount}</strong><span>${protocolCount === 1 ? "Protocol" : "Protocols"}</span></div>
+    <div class="detail-stat"><strong class="recency-${escapeHtml(recency.label.toLowerCase())}">${escapeHtml(recency.label)}</strong><span>Seen ${escapeHtml(recency.age)}</span></div>
+    <div class="detail-stat"><strong>${escapeHtml(primaryAddress(device) || "—")}</strong><span>${escapeHtml(categoryLabel(device.category))}</span></div>
+  </div>`;
+  els.detail.innerHTML = `${detailHero}<div class="detail-grid">
     <div class="detail-card"><label>Vendor</label><div>${escapeHtml(device.vendor || "Unknown")}</div></div>
     <div class="detail-card"><label>Category</label><div>${escapeHtml(categoryLabel(device.category))} · ${Math.round((device.category_confidence || 0) * 100)}%</div></div>
     <div class="detail-card area-detail-card"><label>Area</label><div><strong id="deviceAreaCurrent">${escapeHtml(device.area || "Unassigned")}</strong><div class="area-edit-row"><input id="deviceAreaInput" list="deviceAreaOptions" maxlength="80" value="${escapeHtml(device.area || "")}" placeholder="Room or zone"><datalist id="deviceAreaOptions">${areaOptions}</datalist><button id="saveDeviceAreaButton" class="secondary" type="button">Save area</button></div><small id="deviceAreaHint" class="subtext">Pair an operator session to assign or clear this area.</small></div></div>
@@ -1324,4 +1488,6 @@ $("copyJson").addEventListener("click", async () => {
     addActivity({type: "scan.loop_error", payload: {error: String(error)}, timestamp: new Date().toISOString()});
   }
   connectEvents();
+  renderActivityFilters();
+  setInterval(renderShell, 60000);
 })();
