@@ -154,6 +154,7 @@ a { color: var(--accent); }
   height: calc(var(--len) * .1cqw);
   background: linear-gradient(rgba(255,255,255,.6), rgba(255,255,255,.1));
 }
+.callout.left { transform: translate(-100%, -100%); justify-items: end; text-align: right; }
 .callout-value { font-size: clamp(.86rem, 1.9cqw, 1.15rem); font-weight: 650; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
 .callout-label { color: rgba(255,255,255,.6); font-size: clamp(.52rem, 1.05cqw, .62rem); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
 .callout-value.good { color: var(--good); }
@@ -529,7 +530,7 @@ pre { margin: 0; color: #c9c9d1; font: .68rem/1.55 ui-monospace, SFMono-Regular,
   .hero-stage { aspect-ratio: auto; }
   .hero-art { height: auto; aspect-ratio: 800 / 460; }
   .hero-callouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; padding: 6px 8px 0; }
-  .callout { position: static; transform: none; white-space: normal; }
+  .callout, .callout.left { position: static; transform: none; white-space: normal; justify-items: start; text-align: left; }
   .callout::after { display: none; }
   .callout-value { font-size: 1rem; }
   .callout-label { font-size: .54rem; }
