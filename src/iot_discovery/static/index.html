@@ -94,8 +94,12 @@
             <p id="homeSummary" class="view-subtitle">Connecting to the appliance…</p>
           </header>
 
-          <div class="hero" aria-label="Appliance status">
+          <div id="heroBlock" class="hero" aria-label="Appliance status">
             <div class="hero-stage">
+              <div id="heroPhotoFrame" class="hero-photo-frame" hidden>
+                <img id="heroPhoto" class="hero-photo" alt="Your home" decoding="async">
+                <div id="heroPins" class="hero-pins" aria-label="Places on your home"></div>
+              </div>
               <svg class="hero-art" viewBox="0 0 800 460" role="img" aria-label="Illustration of a home">
                 <defs>
                   <radialGradient id="heroGround" cx="50%" cy="50%" r="50%">

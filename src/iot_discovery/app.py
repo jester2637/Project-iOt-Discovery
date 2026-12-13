@@ -46,6 +46,7 @@ from .quick_control import (
     QUICK_STATE_KEYS, describe_quick_controls, quick_control_authorization, quick_control_blockers,
 )
 from .areas import build_area_inventory
+from .home_hero import find_photo, home_hero_config
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
@@ -814,6 +815,19 @@ app.mount("/mcp", mcp_proxy, name="mcp")
 @app.get("/", include_in_schema=False)
 async def dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/home/photo", include_in_schema=False)
+async def home_photo() -> FileResponse:
+    photo = find_photo(DATA_DIR)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="No home photo configured")
+    return FileResponse(photo, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/home/hero")
+async def home_hero() -> dict[str, object]:
+    return home_hero_config(DATA_DIR)
 
 
 @app.get("/api/info")
