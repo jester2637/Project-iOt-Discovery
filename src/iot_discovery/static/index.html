@@ -3,124 +3,308 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#081018">
+  <meta name="theme-color" content="#0b0b0e">
   <title>Project iOt Discovery</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#devices">Skip to devices</a>
-  <header class="topbar">
-    <div>
-      <p class="eyebrow">LOCAL DEVICE CONTROL PLANE</p>
-      <h1>Project <span>iOt</span> Discovery</h1>
-    </div>
-    <div class="top-actions">
-      <div id="liveState" class="status-pill offline"><i></i><span>Connecting</span></div>
-      <button id="operatorButton" class="operator-trigger" type="button" aria-haspopup="dialog" aria-controls="operatorDialog">
-        <span id="operatorState" class="status-pill operator-disabled"><i></i><span>Operator unavailable</span></span>
-      </button>
-      <button id="scanButton" class="primary">Scan now</button>
-    </div>
-  </header>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-  <main>
-    <nav class="view-tabs" role="tablist" aria-label="Dashboard view">
-      <button id="tabControls" class="view-tab" role="tab" aria-selected="false" aria-controls="controlsView" type="button">Controls</button>
-      <button id="tabDevices" class="view-tab" role="tab" aria-selected="true" aria-controls="devicesView" type="button">Devices</button>
-    </nav>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11 12 4l8.5 7M6 9.5V20h12V9.5M10 20v-5.5h4V20"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.7 10.7c.7.6 1.2 1.4 1.2 2.3h5c0-.9.5-1.7 1.2-2.3A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-devices" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1.6"/><rect x="4" y="13.5" width="16" height="6" rx="1.6"/><path d="M7.5 7.5h.01M7.5 16.5h.01M11 7.5h5M11 16.5h5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.7-6.5-11a6.5 6.5 0 0 1 13 0c0 5.3-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.2c0 4.4 3 8.2 7 9.8 4-1.6 7-5.4 7-9.8V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16v-5a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="m12 12 6-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8.5 20.5h7"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0M12 19.5h.01"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-docs" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  </svg>
 
-    <section id="controlsView" class="controls-view hidden" role="tabpanel" aria-labelledby="tabControls">
-      <div class="section-heading controls-heading">
-        <div><p class="eyebrow">QUICK CONTROL</p><h2>Lights &amp; TVs</h2></div>
-        <small id="quickControlStatus" role="status" aria-live="polite"></small>
-      </div>
-      <div id="quickControls" class="qc-list"><p class="qc-empty">Loading controls…</p></div>
-    </section>
-
-    <div id="devicesView" role="tabpanel" aria-labelledby="tabDevices">
-    <section class="metric-grid" aria-label="Discovery summary">
-      <article class="metric-primary"><p>Known devices</p><strong id="deviceCount">—</strong><small>persistent identities</small></article>
-      <article class="metric-primary"><p>LAN devices</p><strong id="ipCount">—</strong><small>IP-discovered</small></article>
-      <article class="metric-primary"><p>BLE devices</p><strong id="bleCount">—</strong><small>advertisers seen</small></article>
-      <article class="metric-primary"><p>Classified</p><strong id="classifiedCount">—</strong><small>evidence-backed categories</small></article>
-    </section>
-    <details class="metric-more">
-      <summary>More metrics <span class="metric-more-hint">correlation · controls · areas · observations</span></summary>
-      <section class="metric-grid metric-grid-secondary" aria-label="Additional metrics">
-        <article><p>Multi-source</p><strong id="multiCount">—</strong><small>correlated evidence</small></article>
-        <article><p>Possible matches</p><strong id="candidateCount">—</strong><small>reviewable identity links</small></article>
-        <article><p>Observations</p><strong id="observationCount">—</strong><small>retained detailed evidence</small></article>
-        <article><p>Logical controls</p><strong id="logicalControlCount">&mdash;</strong><small>planner-backed devices</small></article>
-        <article><p>Reviewed control</p><strong id="reviewedControlCount">&mdash;</strong><small>safe-profile devices</small></article>
-        <article><p>Areas</p><strong id="areaCount">&mdash;</strong><small>assigned rooms / zones</small></article>
-        <article><p>Unassigned</p><strong id="unassignedAreaCount">&mdash;</strong><small>devices needing an area</small></article>
-      </section>
-    </details>
-
-    <section class="storage-strip" aria-label="Observation storage">
-      <span class="storage-label">Storage</span>
-      <p id="storageSummary">Loading storage status…</p>
-      <p id="storageWarning" role="status"></p>
-    </section>
-
-    <section class="control-center-panel" aria-label="Control center overview">
-      <div class="section-heading control-center-heading">
-        <div><p class="eyebrow">CONTROL CENTER</p><h2>Logical control domains</h2></div>
-        <small>Read-only inventory · reviewed execution remains separately gated</small>
-      </div>
-      <div id="controlDomainCards" class="control-domain-grid">
-        <span class="subtext">Loading control inventory…</span>
-      </div>
-    </section>
-
-    <section class="areas-panel" aria-label="Device areas">
-      <div class="section-heading control-center-heading">
-        <div><p class="eyebrow">AREAS</p><h2>Rooms & zones</h2></div>
-        <small>User-assigned registry metadata · physical control authority unchanged</small>
-      </div>
-      <div id="areaCards" class="area-grid">
-        <span class="subtext">Loading areas…</span>
-      </div>
-    </section>
-
-    <section class="toolbar" aria-label="Search and filters">
-      <div class="search-wrap">
-        <input id="searchInput" type="search" placeholder="Search name, IP, vendor, model, protocol…  ( / )" aria-label="Search devices" autocomplete="off">
-      </div>
-      <div class="filters" role="toolbar" aria-label="Device filters"><div class="filter-group" role="group" aria-label="Source"><button class="filter active" data-filter="all" aria-pressed="true">All</button><button class="filter" data-filter="lan" aria-pressed="false">LAN</button><button class="filter" data-filter="ble" aria-pressed="false">BLE</button></div><div class="filter-group" role="group" aria-label="Category"><button class="filter" data-filter="network" aria-pressed="false">Network</button><button class="filter" data-filter="media" aria-pressed="false">Media</button><button class="filter" data-filter="computer" aria-pressed="false">Computers</button><button class="filter" data-filter="smart_home" aria-pressed="false">Smart home</button><button class="filter" data-filter="unknown" aria-pressed="false">Unknown</button></div><div class="filter-group" role="group" aria-label="Control"><button class="filter" data-filter="logical_control" aria-pressed="false">Logical controls</button><button class="filter" data-filter="reviewed_control" aria-pressed="false">Reviewed control</button></div></div>
-      <span id="scanStatus" class="scan-status" role="status" aria-live="polite">Ready</span>
-    </section>
-
-    <section class="control-review-card" aria-label="Control review">
-      <h2>Control review</h2>
-      <p id="controlReviewSummary">Loading review evidence…</p>
-      <p>Open a device to see its review evidence.</p>
-    </section>
-
-    <section class="content-grid">
-      <div class="device-panel" id="devices">
-        <div class="section-heading">
-          <div><p class="eyebrow">REGISTRY</p><h2>Discovered devices</h2></div>
-          <span id="visibleCount" class="count-badge">0</span>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Appliance">
+      <div class="brand">
+        <div class="brand-row">
+          <h1>Project <span>iOt</span> Discovery</h1>
+          <div id="liveState" class="status-pill mode-badge offline"><i></i><span>Connecting</span></div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="name">Device<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="vendor">Vendor / Model<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="address">Address<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="protocols">Protocols<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="seen">Last seen<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="confidence">Confidence<i aria-hidden="true"></i></button></th></tr></thead>
-            <tbody id="deviceRows"></tbody>
-          </table>
+        <div class="brand-hero">
+          <strong id="sideDeviceCount">—</strong>
+          <div class="brand-hero-meta">
+            <span id="sideDeviceSub">devices · LAN — · BLE —</span>
+            <span id="sideDate"></span>
+          </div>
         </div>
-        <div id="emptyState" class="empty hidden">No devices match this view.</div>
       </div>
 
-      <aside class="activity-panel">
-        <div class="section-heading"><div><p class="eyebrow">LIVE</p><h2>Discovery activity</h2></div></div>
-        <div id="activity" class="activity-list" role="log" aria-live="off"></div>
-      </aside>
-    </section>
-    </div>
-  </main>
+      <nav class="side-nav" role="tablist" aria-orientation="vertical" aria-label="Dashboard view">
+        <button id="tabHome" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="homeView" data-view="home" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-home"/></svg>
+          <span class="nav-text"><strong>Home</strong><small id="navHomeStatus">Connecting…</small></span>
+        </button>
+        <button id="tabControls" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="controlsView" data-view="controls" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-bulb"/></svg>
+          <span class="nav-text"><strong>Lights &amp; TVs</strong><small id="navControlsStatus">Quick control</small></span>
+        </button>
+        <button id="tabDevices" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="devicesView" data-view="devices" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-devices"/></svg>
+          <span class="nav-text"><strong>Devices</strong><small id="navDevicesStatus">Loading registry…</small></span>
+        </button>
+        <button id="tabAreas" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="areasView" data-view="areas" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-pin"/></svg>
+          <span class="nav-text"><strong>Areas</strong><small id="navAreasStatus">Rooms &amp; zones</small></span>
+        </button>
+        <button id="tabCenter" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="controlCenterView" data-view="center" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-shield"/></svg>
+          <span class="nav-text"><strong>Control center</strong><small id="navCenterStatus">Domains &amp; review</small></span>
+        </button>
+        <button id="tabActivity" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="activityView" data-view="activity" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-bell"/></svg>
+          <span class="nav-text"><strong>Timeline</strong><small id="navActivityStatus">Discovery activity</small></span>
+        </button>
+      </nav>
 
-  <dialog id="deviceDialog">
+      <footer class="side-footer">
+        <a href="/docs" target="_blank" rel="noreferrer"><svg aria-hidden="true"><use href="#i-docs"/></svg>API docs</a>
+        <span>Local-first • SQLite persistence • Hailo-ready</span>
+      </footer>
+    </aside>
+
+    <div class="app-main">
+      <div class="top-actions" role="toolbar" aria-label="Appliance actions">
+        <button id="operatorButton" class="operator-trigger" type="button" aria-haspopup="dialog" aria-controls="operatorDialog">
+          <span id="operatorState" class="status-pill operator-disabled"><i></i><span>Operator unavailable</span></span>
+        </button>
+        <button id="scanButton" class="primary scan-button" type="button">Scan now</button>
+      </div>
+
+      <main id="main" tabindex="-1">
+        <!-- Home: status hero ------------------------------------------------>
+        <section id="homeView" class="view home-view hidden" role="tabpanel" aria-labelledby="tabHome">
+          <header class="view-header">
+            <h2 class="view-title">Home</h2>
+            <p id="homeSummary" class="view-subtitle">Connecting to the appliance…</p>
+          </header>
+
+          <div class="hero" aria-label="Appliance status">
+            <div class="hero-stage">
+              <svg class="hero-art" viewBox="0 0 800 460" role="img" aria-label="Illustration of a home">
+                <defs>
+                  <radialGradient id="heroGround" cx="50%" cy="50%" r="50%">
+                    <stop offset="0" stop-color="#ffffff" stop-opacity=".09"/>
+                    <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="heroPool" cx="50%" cy="50%" r="50%">
+                    <stop offset="0" stop-color="#ffc56b" stop-opacity=".34"/>
+                    <stop offset="1" stop-color="#ffc56b" stop-opacity="0"/>
+                  </radialGradient>
+                  <linearGradient id="heroWindow" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#ffe0a3"/>
+                    <stop offset="1" stop-color="#e59a3c"/>
+                  </linearGradient>
+                  <linearGradient id="heroWallL" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#2a2a31"/>
+                    <stop offset="1" stop-color="#17171b"/>
+                  </linearGradient>
+                  <linearGradient id="heroWallR" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#1f1f25"/>
+                    <stop offset="1" stop-color="#101013"/>
+                  </linearGradient>
+                  <filter id="heroGlow" x="-50%" y="-50%" width="200%" height="200%">
+                    <feGaussianBlur stdDeviation="6"/>
+                  </filter>
+                </defs>
+                <g class="hero-stars" fill="#fff">
+                  <circle cx="90" cy="60" r="1"/><circle cx="170" cy="120" r=".8"/><circle cx="660" cy="70" r="1"/>
+                  <circle cx="720" cy="150" r=".8"/><circle cx="540" cy="40" r=".7"/><circle cx="250" cy="45" r=".7"/>
+                </g>
+                <ellipse cx="400" cy="400" rx="340" ry="62" fill="url(#heroGround)"/>
+                <ellipse cx="330" cy="420" rx="90" ry="22" fill="url(#heroPool)"/>
+                <polygon points="200,260 400,350 400,450 200,360" fill="url(#heroWallL)"/>
+                <polygon points="400,350 600,260 600,360 400,450" fill="url(#heroWallR)"/>
+                <polygon points="200,260 300,195 500,105 400,170" fill="#26262c"/>
+                <polygon points="300,195 500,105 600,260 400,350" fill="#1c1c21"/>
+                <polygon points="200,260 400,350 300,195" fill="#2e2e35"/>
+                <g fill="none" stroke="#ffffff" stroke-opacity=".09" stroke-width="1.2">
+                  <polygon points="200,260 400,350 400,450 200,360"/>
+                  <polygon points="400,350 600,260 600,360 400,450"/>
+                  <polyline points="200,260 300,195 400,350"/>
+                  <polyline points="300,195 500,105 600,260"/>
+                </g>
+                <g filter="url(#heroGlow)" opacity=".7">
+                  <polygon points="240,300 290,322.5 290,362.5 240,340" fill="#ffb956"/>
+                  <polygon points="285,250 315,263.5 315,288.5 285,275" fill="#ffb956"/>
+                </g>
+                <polygon points="240,300 290,322.5 290,362.5 240,340" fill="url(#heroWindow)"/>
+                <polygon points="285,250 315,263.5 315,288.5 285,275" fill="url(#heroWindow)"/>
+                <polygon points="322,338 356,353.3 356,413.3 322,398" fill="#3a2f22" stroke="#ffcf87" stroke-opacity=".35"/>
+                <polygon points="450,380 565,328 565,372 450,424" fill="#24242a" stroke="#ffffff" stroke-opacity=".08"/>
+                <g stroke="#000" stroke-opacity=".45">
+                  <line x1="450" y1="391" x2="565" y2="339"/><line x1="450" y1="402" x2="565" y2="350"/><line x1="450" y1="413" x2="565" y2="361"/>
+                </g>
+                <rect x="578" y="300" width="9" height="16" rx="2" fill="#2b2b31"/>
+                <circle cx="582.5" cy="305" r="2.2" fill="#5b8cff"/>
+                <circle cx="582.5" cy="305" r="7" fill="#5b8cff" opacity=".25" filter="url(#heroGlow)"/>
+              </svg>
+
+              <div class="hero-callouts">
+                <div class="callout" style="--x:14%;--y:66%;--len:86">
+                  <strong id="heroLive" class="callout-value">—</strong>
+                  <span class="callout-label">Event stream</span>
+                </div>
+                <div class="callout" style="--x:42%;--y:82%;--len:150">
+                  <strong id="heroOperator" class="callout-value">—</strong>
+                  <span class="callout-label">Operator session</span>
+                </div>
+                <div class="callout" style="--x:56%;--y:46%;--len:118">
+                  <strong id="heroKnown" class="callout-value">—</strong>
+                  <span class="callout-label">Known devices</span>
+                </div>
+                <div class="callout" style="--x:63%;--y:84%;--len:92">
+                  <strong id="heroLan" class="callout-value">—</strong>
+                  <span class="callout-label">LAN · IP discovered</span>
+                </div>
+                <div class="callout" style="--x:74%;--y:68%;--len:150">
+                  <strong id="heroBle" class="callout-value">—</strong>
+                  <span class="callout-label">Bluetooth LE</span>
+                </div>
+                <div class="callout" style="--x:86%;--y:84%;--len:58">
+                  <strong id="heroClassified" class="callout-value">—</strong>
+                  <span class="callout-label">Classified</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="homeQuickRow" class="quick-row" aria-label="Quick controls"></div>
+          <div id="homeChips" class="chip-row" aria-label="Appliance notices"></div>
+        </section>
+
+        <!-- Lights & TVs ---------------------------------------------------->
+        <section id="controlsView" class="view controls-view hidden" role="tabpanel" aria-labelledby="tabControls">
+          <header class="view-header controls-heading">
+            <div><h2 class="view-title">Lights &amp; TVs</h2><p class="view-subtitle">Quick control for the devices you enabled</p></div>
+            <small id="quickControlStatus" role="status" aria-live="polite"></small>
+          </header>
+          <div id="quickControls" class="qc-list"><p class="qc-empty">Loading controls…</p></div>
+        </section>
+
+        <!-- Devices --------------------------------------------------------->
+        <div id="devicesView" class="view hidden" role="tabpanel" aria-labelledby="tabDevices">
+          <header class="view-header">
+            <h2 class="view-title">Devices</h2>
+            <p class="view-subtitle">Every identity the appliance has discovered</p>
+          </header>
+          <section class="metric-grid" aria-label="Discovery summary">
+            <article class="metric-primary"><strong id="deviceCount">—</strong><p>Known devices</p><small>persistent identities</small></article>
+            <article class="metric-primary"><strong id="ipCount">—</strong><p>LAN devices</p><small>IP-discovered</small></article>
+            <article class="metric-primary"><strong id="bleCount">—</strong><p>BLE devices</p><small>advertisers seen</small></article>
+            <article class="metric-primary"><strong id="classifiedCount">—</strong><p>Classified</p><small>evidence-backed categories</small></article>
+          </section>
+          <details class="metric-more">
+            <summary>More metrics <span class="metric-more-hint">correlation · controls · areas · observations</span></summary>
+            <section class="metric-grid metric-grid-secondary" aria-label="Additional metrics">
+              <article><strong id="multiCount">—</strong><p>Multi-source</p><small>correlated evidence</small></article>
+              <article><strong id="candidateCount">—</strong><p>Possible matches</p><small>reviewable identity links</small></article>
+              <article><strong id="observationCount">—</strong><p>Observations</p><small>retained detailed evidence</small></article>
+              <article><strong id="logicalControlCount">&mdash;</strong><p>Logical controls</p><small>planner-backed devices</small></article>
+              <article><strong id="reviewedControlCount">&mdash;</strong><p>Reviewed control</p><small>safe-profile devices</small></article>
+              <article><strong id="areaCount">&mdash;</strong><p>Areas</p><small>assigned rooms / zones</small></article>
+              <article><strong id="unassignedAreaCount">&mdash;</strong><p>Unassigned</p><small>devices needing an area</small></article>
+            </section>
+          </details>
+
+          <section class="storage-strip" aria-label="Observation storage">
+            <svg class="storage-icon" aria-hidden="true"><use href="#i-db"/></svg>
+            <span class="storage-label">Storage</span>
+            <p id="storageSummary">Loading storage status…</p>
+            <p id="storageWarning" role="status"></p>
+          </section>
+
+          <section class="toolbar" aria-label="Search and filters">
+            <div class="search-wrap">
+              <input id="searchInput" type="search" placeholder="Search name, IP, vendor, model, protocol…  ( / )" aria-label="Search devices" autocomplete="off">
+            </div>
+            <div class="filters" role="toolbar" aria-label="Device filters"><div class="filter-group" role="group" aria-label="Source"><button class="filter active" data-filter="all" aria-pressed="true">All</button><button class="filter" data-filter="lan" aria-pressed="false">LAN</button><button class="filter" data-filter="ble" aria-pressed="false">BLE</button></div><div class="filter-group" role="group" aria-label="Category"><button class="filter" data-filter="network" aria-pressed="false">Network</button><button class="filter" data-filter="media" aria-pressed="false">Media</button><button class="filter" data-filter="computer" aria-pressed="false">Computers</button><button class="filter" data-filter="smart_home" aria-pressed="false">Smart home</button><button class="filter" data-filter="unknown" aria-pressed="false">Unknown</button></div><div class="filter-group" role="group" aria-label="Control"><button class="filter" data-filter="logical_control" aria-pressed="false">Logical controls</button><button class="filter" data-filter="reviewed_control" aria-pressed="false">Reviewed control</button></div></div>
+            <span id="scanStatus" class="scan-status" role="status" aria-live="polite">Ready</span>
+          </section>
+
+          <section class="device-panel" id="devices">
+            <div class="section-heading">
+              <div><p class="eyebrow">REGISTRY</p><h2>Discovered devices</h2></div>
+              <span id="visibleCount" class="count-badge">0</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="name">Device<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="vendor">Vendor / Model<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="address">Address<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="protocols">Protocols<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="seen">Last seen<i aria-hidden="true"></i></button></th><th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="confidence">Confidence<i aria-hidden="true"></i></button></th></tr></thead>
+                <tbody id="deviceRows"></tbody>
+              </table>
+            </div>
+            <div id="emptyState" class="empty hidden">No devices match this view.</div>
+          </section>
+        </div>
+
+        <!-- Areas ----------------------------------------------------------->
+        <section id="areasView" class="view areas-view hidden" role="tabpanel" aria-labelledby="tabAreas">
+          <header class="view-header">
+            <h2 class="view-title">Areas</h2>
+            <p class="view-subtitle">Rooms &amp; zones · user-assigned registry metadata · physical control authority unchanged</p>
+          </header>
+          <section class="areas-panel" aria-label="Device areas">
+            <div id="areaCards" class="area-grid">
+              <span class="subtext">Loading areas…</span>
+            </div>
+          </section>
+        </section>
+
+        <!-- Control center -------------------------------------------------->
+        <section id="controlCenterView" class="view hidden" role="tabpanel" aria-labelledby="tabCenter">
+          <header class="view-header">
+            <h2 class="view-title">Control center</h2>
+            <p class="view-subtitle">Read-only inventory · reviewed execution remains separately gated</p>
+          </header>
+          <section class="control-center-panel" aria-label="Control center overview">
+            <div class="section-heading control-center-heading">
+              <div><p class="eyebrow">CONTROL CENTER</p><h2>Logical control domains</h2></div>
+            </div>
+            <div id="controlDomainCards" class="control-domain-grid">
+              <span class="subtext">Loading control inventory…</span>
+            </div>
+          </section>
+          <section class="control-review-card" aria-label="Control review">
+            <h2>Control review</h2>
+            <p id="controlReviewSummary">Loading review evidence…</p>
+            <p>Open a device to see its review evidence.</p>
+          </section>
+        </section>
+
+        <!-- Timeline -------------------------------------------------------->
+        <section id="activityView" class="view timeline-view hidden" role="tabpanel" aria-labelledby="tabActivity">
+          <header class="view-header">
+            <h2 class="view-title">Timeline</h2>
+            <p id="activitySummary" class="view-subtitle">Live discovery activity</p>
+          </header>
+          <div class="timeline-layout">
+            <div id="activityFilters" class="timeline-filters" role="toolbar" aria-label="Timeline filters"></div>
+            <aside class="activity-panel">
+              <p class="timeline-day">Recent</p>
+              <div id="activity" class="activity-list" role="log" aria-live="off" data-kind="all"></div>
+            </aside>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="deviceDialog" class="sheet">
     <div class="dialog-header">
       <div><p class="eyebrow">DEVICE EVIDENCE</p><h2 id="detailName">Device</h2></div>
       <button id="closeDialog" class="icon-button" aria-label="Close">×</button>
@@ -132,10 +316,10 @@
     </div>
   </dialog>
 
-  <dialog id="operatorDialog" class="operator-dialog">
+  <dialog id="operatorDialog" class="operator-dialog sheet">
     <div class="dialog-header">
       <div><p class="eyebrow">LOCAL OPERATOR SESSION</p><h2>Pair this dashboard</h2></div>
-      <button id="closeOperatorDialog" class="icon-button" aria-label="Close">x</button>
+      <button id="closeOperatorDialog" class="icon-button" aria-label="Close">×</button>
     </div>
     <div class="operator-dialog-body">
       <p id="operatorMessage" class="operator-message">Checking operator-session availability...</p>
@@ -151,13 +335,9 @@
     </div>
   </dialog>
 
-  <footer>
-    <span>Local-first • SQLite persistence • Hailo-ready</span>
-    <a href="/docs" target="_blank" rel="noreferrer">API docs</a>
-  </footer>
-
   <script src="/static/app.js" defer></script>
   <script src="/static/operator.js" defer></script>
   <script src="/static/quick.js" defer></script>
+  <script src="/static/shell.js" defer></script>
 </body>
 </html>
