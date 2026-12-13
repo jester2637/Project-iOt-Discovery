@@ -47,6 +47,7 @@ from .quick_control import (
 )
 from .areas import build_area_inventory
 from .home_hero import find_photo, home_hero_config
+from .ford_lightning import SAMPLE_INFO, LightningService, normalize_telemetry, sample_telemetry
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
@@ -141,6 +142,8 @@ KASA_METADATA_RECONCILE = os.environ.get("IOT_DISCOVERY_KASA_METADATA_RECONCILE"
 KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL", "900")))
 LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
+FORD_LIGHTNING_ENABLED = os.environ.get("IOT_DISCOVERY_FORD_ENABLED", "1") != "0"
+FORD_LIGHTNING_SAMPLE = os.environ.get("IOT_DISCOVERY_FORD_SAMPLE", "0") == "1"
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 RETENTION_POLICY = RetentionPolicy.from_env()
@@ -718,6 +721,11 @@ async def _lg_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+lightning = LightningService(DATA_DIR)
+if FORD_LIGHTNING_SAMPLE:
+    lightning.use_sample(normalize_telemetry(sample_telemetry()), dict(SAMPLE_INFO))
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
@@ -781,6 +789,8 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(_auto_discovery_loop()))
             if KASA_METADATA_RECONCILE:
                 tasks.append(asyncio.create_task(_kasa_metadata_loop()))
+            if FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+                tasks.append(asyncio.create_task(lightning.run()))
             if LIVE_STATE_AUTO_REFRESH:
                 tasks.append(asyncio.create_task(_kasa_live_state_loop()))
                 tasks.append(asyncio.create_task(_upnp_live_state_loop()))
@@ -828,6 +838,12 @@ async def home_photo() -> FileResponse:
 @app.get("/api/home/hero")
 async def home_hero() -> dict[str, object]:
     return home_hero_config(DATA_DIR)
+
+
+@app.get("/api/vehicles/lightning")
+async def lightning_status() -> dict[str, object]:
+    """Read-only status of the Ford F-150 Lightning (FordConnect Query)."""
+    return lightning.snapshot()
 
 
 @app.get("/api/info")

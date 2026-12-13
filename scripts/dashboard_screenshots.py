@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VIEWS = ("home", "controls", "devices", "areas", "center", "activity")
+VIEWS = ("home", "controls", "lightning", "devices", "areas", "center", "activity")
 VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844)}
 
 SAMPLE_DEVICES = [
@@ -44,6 +44,7 @@ def serve(port: int, src: str | None) -> None:
         "IOT_DISCOVERY_AUTO_SCAN": "0",
         "IOT_DISCOVERY_KASA_METADATA_RECONCILE": "0",
         "IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH": "0",
+        "IOT_DISCOVERY_FORD_SAMPLE": "1",
     })
     if src:
         sys.path.insert(0, str(Path(src).resolve()))
