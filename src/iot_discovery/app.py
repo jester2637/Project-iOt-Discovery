@@ -827,8 +827,21 @@ async def dashboard() -> FileResponse:
 
 
 @app.get("/api/vehicles/lightning")
-async def lightning_status() -> dict[str, object]:
-    """Read-only status of the Ford F-150 Lightning (FordConnect Query)."""
+async def lightning_status(request: Request, response: Response) -> dict[str, object]:
+    """Sensitive read-only status; require a paired operator over HTTPS or loopback."""
+    headers = {"Cache-Control": "no-store, private"}
+    response.headers.update(headers)
+    if not FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+        raise HTTPException(status_code=503, detail="Lightning integration is disabled.", headers=headers)
+    # Only the explicit, synthetic screenshot/demo mode may serve sample data publicly.
+    if not (FORD_LIGHTNING_SAMPLE and lightning.state.sample):
+        status = operator_sessions.verify(
+            request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
+            client_host=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        if not status.authenticated:
+            raise HTTPException(status_code=403, detail="Pair an operator to view vehicle status.", headers=headers)
     return lightning.snapshot()
 
 

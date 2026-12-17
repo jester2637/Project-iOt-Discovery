@@ -2,7 +2,9 @@
 // Reads /api/vehicles/lightning from this appliance only. The appliance talks to
 // Ford on its own schedule, so polling this endpoint never adds calls to Ford.
 (() => {
-  const REFRESH_MS = 60_000;
+  const REFRESH_MS = 15_000; // also detect expired operator sessions promptly
+  let requestSequence = 0;
+  let operatorAuthenticated = null;
   const $ = (id) => document.getElementById(id);
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -37,6 +39,14 @@
   }
 
   const NOTICES = {
+    private: {
+      title: "Vehicle status is private",
+      steps: ["Pair an operator using the operator button. HTTPS is required for remote access."],
+    },
+    disabled: {
+      title: "Lightning integration is disabled",
+      steps: ["Enable the Ford integration on the appliance to view vehicle status."],
+    },
     not_configured: {
       title: "Set up your Lightning",
       steps: [
@@ -119,7 +129,16 @@
     const body = $("lightningBody");
     const vehicle = data.vehicle;
     body.hidden = !vehicle;
-    if (!vehicle) return;
+    if (!vehicle) {
+      // Clear previously viewed private data on logout, unlink or a failed read.
+      for (const id of ["lightningPercent", "lightningRange", "lightningCharge", "lightningLocation", "lightningTires", "lightningVehicle"]) {
+        $(id).textContent = "";
+      }
+      $("lightningBarFill").style.width = "0%";
+      $("lightningMeter").removeAttribute("aria-valuenow");
+      for (const id of ["lightningChargeChip", "lightningLockChip", "lightningUpdatedChip"]) chip(id, "—", "");
+      return;
+    }
 
     const battery = vehicle.battery || {};
     const percent = battery.percent;
@@ -130,6 +149,7 @@
     fill.className = percent !== null && percent !== undefined && percent < 20 ? "low" : (vehicle.charging?.active ? "charging" : "");
     const meter = $("lightningMeter");
     if (percent !== null && percent !== undefined) meter.setAttribute("aria-valuenow", String(percent));
+    else meter.removeAttribute("aria-valuenow");
 
     const charging = vehicle.charging || {};
     chip("lightningChargeChip", charging.active ? charging.label : charging.plug_label || "—",
@@ -138,7 +158,9 @@
     const openDoors = vehicle.open_doors || [];
     chip("lightningLockChip", openDoors.length ? `${openDoors.length} open` : locks.label || "—",
       openDoors.length || locks.state === "unlocked" ? "warm" : "");
-    chip("lightningUpdatedChip", ago(vehicle.updated || data.fetched_at), data.state === "stale" ? "warm" : "");
+    chip("lightningUpdatedChip", data.sample ? "Sample" :
+      data.state !== "ok" ? `Last known · ${ago(vehicle.updated)}` : ago(vehicle.updated),
+      !data.sample && data.state !== "ok" ? "warm" : "");
 
     list($("lightningCharge"), [
       ["Status", charging.label, charging.fault ? "bad" : charging.active ? "accent" : ""],
@@ -159,14 +181,28 @@
     ]);
   }
 
+  function unavailable(state, headline, message) {
+    render({state, headline, message, vehicle: null, info: null});
+  }
+
   async function load() {
+    const sequence = ++requestSequence;
     try {
-      const response = await fetch("/api/vehicles/lightning", {headers: {Accept: "application/json"}});
+      const response = await fetch("/api/vehicles/lightning", {headers: {Accept: "application/json"}, cache: "no-store"});
+      if (sequence !== requestSequence) return;
+      if (response.status === 403) {
+        unavailable("private", "Operator required", "Pair an operator to view vehicle data.");
+        return;
+      }
+      if (response.status === 503) {
+        unavailable("disabled", "Disabled", "Lightning integration disabled.");
+        return;
+      }
       if (!response.ok) throw new Error(String(response.status));
-      render(await response.json());
+      const data = await response.json();
+      if (sequence === requestSequence) render(data);
     } catch (_) {
-      const nav = $("navLightningStatus");
-      if (nav) nav.textContent = "Offline";
+      if (sequence === requestSequence) unavailable("error", "Offline", "Vehicle status unavailable.");
     }
   }
 
@@ -174,5 +210,15 @@
   setInterval(load, REFRESH_MS);
   window.addEventListener("iot-view-change", (event) => {
     if (event.detail?.view === "lightning") load();
+  });
+  window.addEventListener("iot-operator-status", (event) => {
+    const authenticated = event.detail?.session?.authenticated === true;
+    if (operatorAuthenticated === authenticated) return;
+    operatorAuthenticated = authenticated;
+    if (!authenticated) {
+      ++requestSequence;
+      unavailable("private", "Operator required", "Pair an operator to view vehicle data.");
+    }
+    load();
   });
 })();

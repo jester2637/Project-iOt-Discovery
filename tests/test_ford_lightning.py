@@ -1,6 +1,7 @@
 import asyncio
 import json
 import stat
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -50,6 +51,12 @@ class Clock:
 
     def __call__(self):
         return self.now
+
+
+def fresh_telemetry(now=1_000_000.0):
+    # Keep source timestamps aligned with the deterministic test clock.
+    stamp = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
+    return json.loads(json.dumps(sample_telemetry()).replace("2026-12-13T12:40:00Z", stamp))
 
 
 def ok(body, headers=None):
@@ -165,7 +172,7 @@ def test_exchange_code_saves_tokens(tmp_path):
 
 def test_client_only_reads(tmp_path):
     linked(tmp_path)
-    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(sample_telemetry())]})
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]})
     client = FordClient(load_config(tmp_path), tmp_path, fake, Clock())
     asyncio.run(client.garage())
     asyncio.run(client.telemetry())
@@ -180,7 +187,7 @@ def test_expired_access_token_is_refreshed_first(tmp_path):
     linked(tmp_path, expires_at=1_000_010.0)  # inside the early-refresh window
     fake = FakeFord({
         "token": [ok({"access_token": "access-2", "expires_in": 1200})],  # Ford may omit a new refresh token
-        "telemetry": [ok(sample_telemetry())],
+        "telemetry": [ok(fresh_telemetry())],
     })
     client = FordClient(load_config(tmp_path), tmp_path, fake, Clock())
     asyncio.run(client.telemetry())
@@ -193,7 +200,7 @@ def test_expired_access_token_is_refreshed_first(tmp_path):
 def test_401_triggers_one_refresh_and_retry(tmp_path):
     linked(tmp_path)
     fake = FakeFord({
-        "telemetry": [(401, {}, None), ok(sample_telemetry())],
+        "telemetry": [(401, {}, None), ok(fresh_telemetry())],
         "token": [ok({"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 1200})],
     })
     client = FordClient(load_config(tmp_path), tmp_path, fake, Clock())
@@ -285,7 +292,7 @@ def test_service_states_without_setup(tmp_path):
 
 def test_service_happy_path_then_stale(tmp_path):
     linked(tmp_path)
-    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(sample_telemetry()), (503, {}, None)]})
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry()), (503, {}, None)]})
     service = LightningService(tmp_path, transport=fake, clock=Clock())
     assert asyncio.run(service.refresh()) == fl.DEFAULT_POLL_SECONDS
     snap = service.snapshot()
@@ -319,14 +326,14 @@ def test_service_stops_calling_ford_until_relinked(tmp_path):
     asyncio.run(service.refresh())
     assert len(fake.calls) == calls  # no hammering Ford with a dead sign-in
     save_tokens(tmp_path, Tokens("fresh", "refresh-new", 2_000_000.0))
-    fake.routes = {"garage": [ok(GARAGE)], "telemetry": [ok(sample_telemetry())]}
+    fake.routes = {"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]}
     asyncio.run(service.refresh())
     assert service.snapshot()["state"] == "ok"
 
 
 def test_snapshot_never_exposes_tokens_or_full_vin(tmp_path):
     linked(tmp_path)
-    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(sample_telemetry())]})
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]})
     service = LightningService(tmp_path, transport=fake, clock=Clock())
     asyncio.run(service.refresh())
     text = json.dumps(service.snapshot())
@@ -336,7 +343,7 @@ def test_snapshot_never_exposes_tokens_or_full_vin(tmp_path):
 
 def test_run_loop_polls_then_waits_and_cancels_cleanly(tmp_path):
     linked(tmp_path)
-    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(sample_telemetry())]})
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]})
     service = LightningService(tmp_path, transport=fake, clock=Clock())
 
     async def scenario():
@@ -352,3 +359,86 @@ def test_run_loop_polls_then_waits_and_cancels_cleanly(tmp_path):
     asyncio.run(scenario())
     assert service.snapshot()["state"] == "ok"
     assert len([call for call in fake.calls if call[1].endswith("/telemetry")]) == 1
+
+
+def test_forget_clears_cache_and_stops_polling(tmp_path):
+    linked(tmp_path)
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]})
+    service = LightningService(tmp_path, fake, Clock())
+    asyncio.run(service.refresh())
+    assert service.snapshot()["vehicle"] is not None
+    fl.forget_tokens(tmp_path)
+    snap = service.snapshot()
+    assert snap["state"] == "not_linked"
+    assert snap["vehicle"] is None and snap["info"] is None and snap["fetched_at"] is None
+    calls = len(fake.calls)
+    asyncio.run(service.refresh())
+    assert len(fake.calls) == calls
+
+
+def test_forget_during_token_refresh_cannot_restore_tokens(tmp_path):
+    linked(tmp_path, expires_at=0)
+    async def transport(method, url, **kwargs):
+        assert method == "POST"
+        fl.forget_tokens(tmp_path)
+        return HttpResponse(200, {}, json.dumps({"access_token": "new", "refresh_token": "new", "expires_in": 1200}).encode())
+    service = LightningService(tmp_path, transport, Clock())
+    asyncio.run(service.refresh())
+    assert load_tokens(tmp_path) is None
+    assert service.snapshot()["state"] == "not_linked"
+    assert service.snapshot()["vehicle"] is None
+
+
+def test_forget_during_get_discards_response(tmp_path):
+    linked(tmp_path)
+    async def transport(method, url, **kwargs):
+        fl.forget_tokens(tmp_path)
+        return HttpResponse(200, {}, json.dumps(GARAGE).encode())
+    service = LightningService(tmp_path, transport, Clock())
+    asyncio.run(service.refresh())
+    assert service.snapshot()["state"] == "not_linked"
+    assert service.snapshot()["vehicle"] is None and service.snapshot()["info"] is None
+
+
+def test_relink_during_refresh_does_not_overwrite_new_tokens(tmp_path):
+    linked(tmp_path, expires_at=0)
+    replacement = Tokens("fresh", "fresh-refresh", 2_000_000)
+    async def transport(method, url, **kwargs):
+        save_tokens(tmp_path, replacement)
+        return HttpResponse(200, {}, json.dumps({"access_token": "old", "refresh_token": "old", "expires_in": 1200}).encode())
+    service = LightningService(tmp_path, transport, Clock())
+    asyncio.run(service.refresh())
+    assert load_tokens(tmp_path) == replacement
+    assert service.snapshot()["state"] == "waiting"
+
+
+def test_successful_fetch_does_not_make_old_telemetry_live(tmp_path):
+    linked(tmp_path)
+    clock = Clock()
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry(clock.now - 3600))]})
+    service = LightningService(tmp_path, fake, clock)
+    asyncio.run(service.refresh())
+    snap = service.snapshot()
+    assert snap["state"] == "stale" and snap["freshness"] == "stale"
+    assert snap["headline"].startswith("Last known")
+    assert snap["vehicle"]["battery"]["percent"] == 78
+
+
+def test_snapshot_ages_out_without_another_poll(tmp_path):
+    linked(tmp_path)
+    clock = Clock()
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok(fresh_telemetry())]})
+    service = LightningService(tmp_path, fake, clock)
+    asyncio.run(service.refresh())
+    assert service.snapshot()["freshness"] == "fresh"
+    clock.now += 901
+    assert service.snapshot()["state"] == "stale"
+
+
+def test_unknown_source_timestamp_is_never_live(tmp_path):
+    linked(tmp_path)
+    fake = FakeFord({"garage": [ok(GARAGE)], "telemetry": [ok({"metrics": {}})]})
+    service = LightningService(tmp_path, fake, Clock())
+    asyncio.run(service.refresh())
+    assert service.snapshot()["freshness"] == "unknown"
+    assert service.snapshot()["state"] == "stale"

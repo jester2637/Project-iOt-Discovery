@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from iot_discovery.ford_lightning import (  # noqa: E402
     CREDENTIALS_NAME,
     DEFAULT_REDIRECT_URI,
-    TOKENS_NAME,
+    forget_tokens,
     FordApiError,
     FordAuthError,
     FordClient,
@@ -116,9 +116,9 @@ def main() -> None:
         status(base)
         return
     if args.forget:
-        path = ford_dir(base) / TOKENS_NAME
-        path.unlink(missing_ok=True)
-        print("Tokens deleted. The dashboard will show the truck as not linked.")
+        forget_tokens(base)
+        print("Local tokens deleted. The dashboard will show the truck as not linked. "
+              "Revoke access in Ford's account settings too if you want to withdraw Ford-side consent.")
         return
     try:
         asyncio.run(link(base))

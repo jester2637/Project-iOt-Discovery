@@ -25,6 +25,7 @@ import math
 import os
 import secrets
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,6 +40,8 @@ DEFAULT_REDIRECT_URI = "http://localhost/fordconnect"
 DEFAULT_POLL_SECONDS = 300.0
 MIN_POLL_SECONDS = 120.0
 MAX_BACKOFF_SECONDS = 3600.0
+MIN_TELEMETRY_FRESH_SECONDS = 900.0
+MAX_CLOCK_SKEW_SECONDS = 60.0
 NOT_LINKED_RECHECK_SECONDS = 60.0
 TOKEN_EARLY_REFRESH_SECONDS = 90.0
 REQUEST_TIMEOUT_SECONDS = 20.0
@@ -53,6 +56,10 @@ TOKENS_NAME = "tokens.json"
 
 class FordAuthError(Exception):
     """The sign-in no longer works and the truck has to be linked again."""
+
+
+class FordLinkChanged(FordAuthError):
+    """The local linkage changed while a request was in flight."""
 
 
 class FordRateLimited(Exception):
@@ -216,8 +223,37 @@ def load_tokens(data_dir: Path) -> Tokens | None:
     return Tokens(access_token=access or "", refresh_token=refresh, expires_at=expires_at)
 
 
+@contextmanager
+def _token_lock(data_dir: Path):
+    """Serialize token writes/unlink across the Linux appliance and CLI."""
+    import fcntl
+
+    folder = ford_dir(data_dir)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(folder / ".tokens.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def save_tokens(data_dir: Path, tokens: Tokens) -> None:
-    write_private_json(ford_dir(data_dir) / TOKENS_NAME, tokens.to_json())
+    with _token_lock(data_dir):
+        write_private_json(ford_dir(data_dir) / TOKENS_NAME, tokens.to_json())
+
+
+def forget_tokens(data_dir: Path) -> None:
+    """Unlink locally; an older in-flight refresh cannot recreate the token file."""
+    with _token_lock(data_dir):
+        (ford_dir(data_dir) / TOKENS_NAME).unlink(missing_ok=True)
+
+
+def replace_tokens(data_dir: Path, expected: Tokens, tokens: Tokens) -> None:
+    with _token_lock(data_dir):
+        if load_tokens(data_dir) != expected:
+            raise FordLinkChanged("Ford linkage changed during token refresh")
+        write_private_json(ford_dir(data_dir) / TOKENS_NAME, tokens.to_json())
 
 
 # ---------------------------------------------------------------------------
@@ -340,27 +376,32 @@ class FordClient:
         save_tokens(self.data_dir, self.tokens)
         return self.tokens
 
-    async def refresh(self) -> Tokens:
-        if self.tokens is None:
-            raise FordAuthError("The truck is not linked yet")
-        payload = await self._token_request({
-            "grant_type": "refresh_token",
-            "refresh_token": self.tokens.refresh_token,
-        })
-        self.tokens = Tokens.from_token_response(payload, self.clock(), self.tokens.refresh_token)
-        save_tokens(self.data_dir, self.tokens)
+    def _require_current_link(self) -> Tokens:
+        if self.tokens is None or load_tokens(self.data_dir) != self.tokens:
+            raise FordLinkChanged("Ford linkage has changed or was removed")
         return self.tokens
 
+    async def refresh(self) -> Tokens:
+        previous = self._require_current_link()
+        payload = await self._token_request({
+            "grant_type": "refresh_token",
+            "refresh_token": previous.refresh_token,
+        })
+        updated = Tokens.from_token_response(payload, self.clock(), previous.refresh_token)
+        replace_tokens(self.data_dir, previous, updated)
+        self.tokens = updated
+        return updated
+
     async def _get(self, path: str) -> Any:
-        if self.tokens is None:
-            raise FordAuthError("The truck is not linked yet")
-        if self.tokens.needs_refresh(self.clock()):
+        if self._require_current_link().needs_refresh(self.clock()):
             await self.refresh()
         for attempt in range(2):
+            current = self._require_current_link()
             response = await self.transport(
                 "GET", f"{self.config.api_base}/{path.lstrip('/')}",
-                headers={"Accept": "application/json", "Authorization": f"Bearer {self.tokens.access_token}"},
+                headers={"Accept": "application/json", "Authorization": f"Bearer {current.access_token}"},
             )
+            self._require_current_link()  # discard a response after unlink/relink
             if response.status == 401 and attempt == 0:
                 await self.refresh()
                 continue
@@ -713,15 +754,29 @@ class LightningService:
         self.state.state = state
         self.state.message = MESSAGES.get(state, "") if message is None else message
 
-    def _client_for(self, config: FordConfig) -> FordClient:
-        if self._client is None or self._client.config != config:
+    def _reset(self, state: str) -> None:
+        self.state = LightningState(state=state, message=MESSAGES[state],
+                                    next_poll_at=self.state.next_poll_at)
+
+    def _client_for(self, config: FordConfig) -> FordClient | None:
+        """Treat the token file as authoritative, including its removal."""
+        if not config.configured:
+            self._client = None
+            self._reset("not_configured")
+            return None
+        stored = load_tokens(self.data_dir)
+        if stored is None:
+            self._client = None
+            self._reset("not_linked")
+            return None
+        if self._client is None or self._client.config != config or self._client.tokens != stored:
             self._client = FordClient(config, self.data_dir, self.transport, self.clock)
-        else:
-            stored = load_tokens(self.data_dir)
-            current = self._client.tokens
-            if stored and (current is None or stored.refresh_token != current.refresh_token):
-                self._client.tokens = stored  # re-linked by scripts/ford_link.py
+            self._reset("waiting")
         return self._client
+
+    def _link_current(self, client: FordClient) -> bool:
+        return (self._client is client and client.config == load_config(self.data_dir)
+                and client.tokens is not None and client.tokens == load_tokens(self.data_dir))
 
     async def refresh(self) -> float:
         """Poll Ford once and return how many seconds to wait before the next poll."""
@@ -729,34 +784,38 @@ class LightningService:
             if self.state.sample:
                 return poll_interval()
             config = load_config(self.data_dir)
-            if not config.configured:
-                self._set("not_configured")
-                return NOT_LINKED_RECHECK_SECONDS
             client = self._client_for(config)
-            if client.tokens is None:
-                self._set("not_linked")
+            if client is None or client.tokens is None:
                 return NOT_LINKED_RECHECK_SECONDS
             if self.state.state == "relink_needed" and self.state.extra.get("refresh_token") == client.tokens.refresh_token:
                 return NOT_LINKED_RECHECK_SECONDS
             interval = poll_interval()
             try:
-                if self.state.info is None:
+                info = self.state.info
+                if info is None:
                     try:
-                        self.state.info = vehicle_from_garage(await client.garage())
+                        info = vehicle_from_garage(await client.garage())
                     except FordApiError:
-                        self.state.info = None  # the page still works without the model name
+                        info = None  # the page still works without the model name
                 vehicle = normalize_telemetry(await client.telemetry())
+                if not self._link_current(client):
+                    raise FordLinkChanged("Ford linkage changed during polling")
+            except FordLinkChanged:
+                self._client_for(load_config(self.data_dir))
+                return NOT_LINKED_RECHECK_SECONDS
             except FordRateLimited as exc:
                 self.state.failures += 1
                 wait = exc.retry_after if exc.retry_after is not None else interval * (2 ** min(self.state.failures, 4))
                 self._set("rate_limited")
                 self.state.error = "rate_limited"
                 return min(MAX_BACKOFF_SECONDS, max(interval, wait))
-            except FordAuthError as exc:
-                self.state.failures += 1
-                self.state.extra["refresh_token"] = client.tokens.refresh_token if client.tokens else None
-                self.state.error = str(exc)[:200]
-                self._set("relink_needed")
+            except FordAuthError:
+                if not self._link_current(client):
+                    self._client_for(load_config(self.data_dir))
+                    return NOT_LINKED_RECHECK_SECONDS
+                self._reset("relink_needed")
+                self.state.extra["refresh_token"] = client.tokens.refresh_token
+                self.state.error = "authorization_failed"
                 return NOT_LINKED_RECHECK_SECONDS
             except (FordApiError, OSError, asyncio.TimeoutError) as exc:
                 self.state.failures += 1
@@ -768,6 +827,7 @@ class LightningService:
                 self.state.error = type(exc).__name__
                 self._set("stale" if self.state.vehicle else "error")
                 return min(MAX_BACKOFF_SECONDS, interval * (2 ** min(self.state.failures, 4)))
+            self.state.info = info
             self.state.vehicle = vehicle
             self.state.fetched_at = self.clock()
             self.state.failures = 0
@@ -796,19 +856,23 @@ class LightningService:
         self.state = LightningState(state="ok", vehicle=vehicle, info=info, fetched_at=self.clock(), sample=True)
 
     def snapshot(self) -> dict[str, Any]:
+        if not self.state.sample:
+            self._client_for(load_config(self.data_dir))
         state = self.state
-        if state.state in ("not_configured", "not_linked") and not state.sample:
-            # Reflect files written by the link script without waiting for the poller.
-            config = load_config(self.data_dir)
-            if not config.configured:
-                self._set("not_configured")
-            elif load_tokens(self.data_dir) is None:
-                self._set("not_linked")
-            else:
-                self._set("waiting")
         vehicle = state.vehicle
+        freshness = telemetry_freshness(vehicle, self.clock()) if vehicle else "unknown"
+        effective_state = state.state
+        message = state.message
+        if state.sample:
+            freshness = "sample"
+        elif state.state == "ok" and (freshness != "fresh" or not state.fetched_at
+                                      or self.clock() - state.fetched_at > telemetry_max_age()):
+            effective_state = "stale"
+            message = "Ford returned old or undated vehicle data. This is last known status, not live telemetry."
         if vehicle:
             line = headline(vehicle)
+            if effective_state != "ok":
+                line = "Last known · " + line
         else:
             line = {
                 "not_configured": "Not set up",
@@ -816,19 +880,47 @@ class LightningService:
                 "waiting": "Waiting for Ford",
                 "relink_needed": "Sign in again",
                 "rate_limited": "Waiting for Ford",
-            }.get(state.state, "Offline")
+            }.get(effective_state, "Offline")
         return {
-            "state": state.state,
-            "message": state.message,
+            "state": effective_state,
+            "message": message,
             "headline": line,
             "read_only": True,
             "sample": state.sample,
+            "freshness": freshness,
             "info": state.info,
             "vehicle": vehicle,
             "fetched_at": _iso(state.fetched_at),
             "next_poll_at": _iso(state.next_poll_at),
             "error": state.error,
         }
+
+
+def telemetry_max_age() -> float:
+    return max(MIN_TELEMETRY_FRESH_SECONDS, 2 * poll_interval())
+
+
+def telemetry_freshness(vehicle: dict[str, Any], now: float) -> str:
+    """Source time, not successful HTTP retrieval, determines freshness."""
+    timestamps = [vehicle.get("updated")]
+    battery = vehicle.get("battery") or {}
+    if battery.get("percent") is not None or battery.get("range_mi") is not None:
+        timestamps.append(battery.get("updated"))
+    ages = []
+    for value in timestamps:
+        if not isinstance(value, str):
+            return "unknown"
+        try:
+            timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                return "unknown"
+            age = now - timestamp.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return "unknown"
+        if not math.isfinite(age) or age < -MAX_CLOCK_SKEW_SECONDS:
+            return "unknown"
+        ages.append(age)
+    return "stale" if max(ages) > telemetry_max_age() else "fresh"
 
 
 SAMPLE_INFO = {"name": "Lightning", "make": "Ford", "model": "F-150 Lightning", "year": "2024",
