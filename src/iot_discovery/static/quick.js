@@ -263,7 +263,7 @@
   async function send(deviceId, op, value) {
     const entry = deviceEntry(deviceId);
     const card = cardFor(deviceId);
-    if (!entry || view.busy.has(deviceId)) return;
+    if (!entry || view.busy.has(deviceId) || !paired()) return;
     view.busy.add(deviceId);
     ++view.refreshSequence; // Invalidate any inventory read started before this command.
     syncCard(entry);

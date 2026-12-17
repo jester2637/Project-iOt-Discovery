@@ -6,8 +6,15 @@
   <meta name="theme-color" content="#071018">
   <title>Project iOt Touch</title>
   <link rel="stylesheet" href="/static/touch.css">
+  <link rel="stylesheet" href="/static/lightning.css">
 </head>
 <body>
+  <svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;overflow:hidden">
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.5 13.5h5.5L10 21l7.5-10.5H12z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0M12 19.5h.01"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M2.5 15.5V11l2.2-1.2L7 6.5h6.5l2.3 3.3 4.7 1.2v4.5H19M2.5 15.5H5M9.5 15.5h5"/><circle cx="7.2" cy="15.8" r="2"/><circle cx="16.8" cy="15.8" r="2"/><path d="M8 9.8h7"/></symbol>
+  </svg>
   <div id="touchApp" class="touch-shell">
     <header class="touch-topbar">
       <button class="brand-button" type="button" data-view-target="home" aria-label="Home">
@@ -115,11 +122,59 @@
         </div>
         <button id="systemScanButton" class="touch-button primary wide" type="button">Run discovery scan</button>
       </section>
+        <section id="lightningView" class="touch-view lightning-view" data-view="lightning" aria-label="Lightning">
+          <header class="view-heading">
+            <div>
+              <h2 id="lightningTitle" >Lightning</h2>
+              <p id="lightningSubtitle" class="lightning-subtitle">Checking the truck…</p>
+            </div>
+          </header>
+
+          <div id="lightningNotice" class="lightning-notice" role="status" hidden></div>
+
+          <div id="lightningBody" class="lightning-body" hidden>
+            <section class="lightning-hero" aria-label="Battery">
+              <div class="lightning-soc">
+                <strong id="lightningPercent">—</strong>
+                <span id="lightningRange">— mi</span>
+              </div>
+              <div class="lightning-bar" role="meter" aria-label="Battery charge" aria-valuemin="0" aria-valuemax="100" id="lightningMeter">
+                <i id="lightningBarFill"></i>
+              </div>
+              <div class="chip-row lightning-chips">
+                <span id="lightningChargeChip" class="status-chip"><svg aria-hidden="true"><use href="#i-bolt"/></svg><span><strong>—</strong><small>Charging</small></span></span>
+                <span id="lightningLockChip" class="status-chip"><svg aria-hidden="true"><use href="#i-lock"/></svg><span><strong>—</strong><small>Doors</small></span></span>
+                <span id="lightningUpdatedChip" class="status-chip"><svg aria-hidden="true"><use href="#i-wifi"/></svg><span><strong>—</strong><small>Last update</small></span></span>
+              </div>
+            </section>
+
+            <div class="lightning-grid">
+              <article class="lightning-card" aria-labelledby="lightningChargeHeading">
+                <h3 id="lightningChargeHeading" class="eyebrow">Charging</h3>
+                <dl id="lightningCharge" class="lightning-list"></dl>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningLocationHeading">
+                <h3 id="lightningLocationHeading" class="eyebrow">Location</h3>
+                <div id="lightningLocation" class="lightning-location"></div>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningTiresHeading">
+                <h3 id="lightningTiresHeading" class="eyebrow">Tire pressure</h3>
+                <div id="lightningTires" class="lightning-tires"></div>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningVehicleHeading">
+                <h3 id="lightningVehicleHeading" class="eyebrow">Vehicle</h3>
+                <dl id="lightningVehicle" class="lightning-list"></dl>
+              </article>
+            </div>
+            <p class="lightning-footnote">Read-only through FordConnect Query. The dashboard can't lock, unlock or start the truck.</p>
+          </div>
+        </section>
     </main>
 
     <nav class="touch-nav" aria-label="Primary">
       <button class="nav-button active" type="button" data-view-target="home"><span aria-hidden="true">⌂</span><small>Home</small></button>
       <button class="nav-button" type="button" data-view-target="controls"><span aria-hidden="true">◉</span><small>Controls</small></button>
+      <button class="nav-button" type="button" data-view-target="lightning"><svg aria-hidden="true" class="nav-truck"><use href="#i-truck"/></svg><small>Lightning</small></button>
       <button class="nav-button" type="button" data-view-target="devices"><span aria-hidden="true">▦</span><small>Devices</small></button>
       <button class="nav-button" type="button" data-view-target="system"><span aria-hidden="true">⚙</span><small>System</small></button>
     </nav>
@@ -162,5 +217,6 @@
 
   <script src="/static/operator.js" defer></script>
   <script src="/static/touch.js" defer></script>
+  <script src="/static/lightning.js" defer></script>
 </body>
 </html>

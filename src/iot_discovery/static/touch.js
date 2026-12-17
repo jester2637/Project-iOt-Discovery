@@ -53,6 +53,7 @@
     if (name === "controls") refreshControls();
     if (name === "devices") renderDevices();
     if (name === "system") renderSystem();
+    window.dispatchEvent(new CustomEvent("iot-view-change", {detail: {view: name}}));
   }
 
   function updateClock() {

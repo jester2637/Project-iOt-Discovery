@@ -46,6 +46,30 @@ The dashboard shows registry totals, LAN/BLE counts, multi-source correlations, 
 
 Interactive API documentation remains available at `/docs`.
 
+### Ford F-150 Lightning page
+
+The **Lightning** page shows the truck's battery, range, charging status and rate, plug state, location, door locks, tire pressures, odometer and more, with a one-line status beside it in the sidebar. It uses Ford's FordConnect Query API and is read-only: the appliance only ever reads from Ford, and the dashboard has no lock, unlock, start or climate controls.
+
+One-time setup:
+
+1. Sign in at [developer.ford.com](https://developer.ford.com) and create an application for personal use. Tick all vehicle types and all available data categories, and register this redirect URL exactly: `http://localhost/fordconnect`. Copy the Client ID and Client Secret it shows.
+2. On the Pi, as the service user, run `.venv/bin/python scripts/ford_link.py` from the project folder. Paste the Client ID and Secret, open the sign-in address it prints, sign in with the Ford account the truck is on, and approve access. Your browser then lands on an error page at `http://localhost/fordconnect?code=...`; copy that whole address back into the script within a few minutes.
+3. Pair an operator session in the dashboard (HTTPS for non-loopback access). The page fills in on the next successful poll. Nothing needs restarting.
+
+Secrets stay in `<data dir>/ford/` (`credentials.json` and `tokens.json`, owner-read-only and git-ignored). `IOT_DISCOVERY_FORD_CLIENT_ID` / `IOT_DISCOVERY_FORD_CLIENT_SECRET` / `IOT_DISCOVERY_FORD_REDIRECT_URI`, or systemd credentials named `ford_client_id`, `ford_client_secret` and `ford_redirect_uri`, override the file. `scripts/ford_link.py --status` shows what is set without contacting Ford, and `--forget` securely removes the local link, clears cached vehicle data on the next dashboard request, and prevents an in-flight token refresh from restoring the old link. This is local unlinking; withdraw consent in Ford account settings if you also want Ford-side revocation.
+
+The appliance asks Ford for new data every 5 minutes (`IOT_DISCOVERY_FORD_POLL_INTERVAL`, minimum 120 seconds), backs off when Ford is slow or asks it to wait, refreshes the sign-in on its own, and shows the last reading marked as stale when Ford doesn't answer or the source timestamps are missing or older than 15 minutes or twice the configured poll interval, whichever is longer. A successful HTTP response is not proof that the truck has reported fresh telemetry. If Ford revokes the sign-in, the page asks you to run the link script again and the appliance stops calling Ford until you do. Set `IOT_DISCOVERY_FORD_ENABLED=0` to turn the poller off.
+
+Ford's FordConnect Query documentation is only visible to signed-in developers, so the default endpoints come from working open-source clients. If Ford's portal lists different ones, set `IOT_DISCOVERY_FORD_AUTH_URL`, `IOT_DISCOVERY_FORD_TOKEN_URL` or `IOT_DISCOVERY_FORD_API_BASE`. Metrics the truck doesn't report show as "Not reported"; `/api/vehicles/lightning` lists the metric names Ford sent, which helps match any that are named differently. The endpoint requires a paired operator session and HTTPS (or local loopback), with responses marked private and no-store. Only explicit synthetic sample mode is exempt. The ordinary MCP endpoint never exposes vehicle telemetry. For AI clients, enable the dedicated authenticated vehicle MCP service described below. The dashboard requests cached data only; this does not increase the Ford request rate.
+
+### Authenticated vehicle MCP for Jarvis and other clients
+
+The separate **/vehicle-mcp/** Streamable HTTP endpoint is disabled by default, has one read-only tool (get_lightning_energy_status), and verifies a dedicated bearer token on **every** request. It requires HTTPS or a loopback client and does not publish location, lock state, VIN or credentials. The tool reports Ford source times, fetch time and current_energy_data; agents must not treat last-known or synthetic telemetry as current.
+
+Enable it deliberately with the service drop-in at deploy/vehicle-mcp.conf.example. Generate a random URL-safe token of at least 32 characters in a private owner-only file (0600) at the configured path. The systemd credential vehicle_mcp_token takes precedence when present. Deliver the secret to the intended client through a secure local credential store, not source code, browser JavaScript, a public MCP route or chat. Use the header Authorization: Bearer [token] and the certificate-validated HTTPS URL ending in /vehicle-mcp/. Deleting the token or disabling the feature blocks future requests, with no change to the ordinary /mcp/ endpoint.
+
+The dedicated /touch kiosk includes the same Lightning page as the web dashboard, and retains its existing local exit and keyboard controls. Existing Home Assistant kiosk selection remains unchanged. The authenticated unified inventory is linked from the dashboard when enabled and paired.
+
 ## API and events
 
 Key endpoints include:

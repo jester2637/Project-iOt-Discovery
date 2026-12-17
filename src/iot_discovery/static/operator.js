@@ -18,6 +18,8 @@ function operatorSnapshot() {
 
 function publishOperatorStatus() {
   renderOperatorIndicator();
+  const unified = op("unifiedInventoryLink");
+  if (unified) unified.hidden = !(operatorUi.policy?.unified_inventory_enabled && operatorUi.session?.authenticated);
   window.dispatchEvent(new CustomEvent("iot-operator-status", {detail: operatorSnapshot()}));
   return operatorSnapshot();
 }

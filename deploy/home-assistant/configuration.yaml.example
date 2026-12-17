@@ -1,0 +1,41 @@
+# HomeKit: only physical devices separately confirmed by the user are exported.
+# Office HS200 and three native TP-Link dimmers passed physical on/off testing.
+# The three dimmers also passed brightness control verification.
+# Other switches, motion controllers, TV and thermostats remain excluded.
+default_config:
+
+input_boolean:
+  project_iot_bridge_test:
+    name: Project IoT Bridge Test
+    icon: mdi:toggle-switch-outline
+
+homekit:
+  - name: Project IoT Bridge
+    port: 21063
+    filter:
+      include_entities:
+        - input_boolean.project_iot_bridge_test
+        - switch.office_office
+        - light.master_bedroom_master_bedroom_spotlight_dimmer
+        - light.stairs_stairs_2
+        - light.hallway_upstairs_hallway_lights_2
+    entity_config:
+      switch.office_office:
+        name: Office
+      light.master_bedroom_master_bedroom_spotlight_dimmer:
+        name: Master Bedroom Spotlight
+      light.stairs_stairs_2:
+        name: Stairs
+      light.hallway_upstairs_hallway_lights_2:
+        name: Upstairs Hallway Lights
+
+# Extra room-oriented dashboard; the normal HA Overview stays in storage/UI mode.
+lovelace:
+  mode: storage
+  dashboards:
+    project-iot:
+      mode: yaml
+      filename: project-iot-dashboard.yaml
+      title: Project IoT
+      icon: mdi:home-automation
+      show_in_sidebar: true

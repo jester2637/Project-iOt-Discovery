@@ -47,6 +47,7 @@ from .quick_control import (
     QUICK_STATE_KEYS, describe_quick_controls, quick_control_authorization, quick_control_blockers,
 )
 from .areas import build_area_inventory
+from .ford_lightning import SAMPLE_INFO, LightningService, normalize_telemetry, sample_telemetry
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
@@ -137,6 +138,7 @@ from .models import DeviceRecord, Observation, utcnow
 from .persistence import SQLiteStore
 from .registry import DeviceRegistry
 from .mcp_api import create_mcp_server
+from .vehicle_mcp import VehicleMCPGateway, create_vehicle_mcp_server
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -147,6 +149,8 @@ KASA_METADATA_RECONCILE = os.environ.get("IOT_DISCOVERY_KASA_METADATA_RECONCILE"
 KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL", "900")))
 LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
+FORD_LIGHTNING_ENABLED = os.environ.get("IOT_DISCOVERY_FORD_ENABLED", "1") != "0"
+FORD_LIGHTNING_SAMPLE = os.environ.get("IOT_DISCOVERY_FORD_SAMPLE", "0") == "1"
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
 BACKGROUND_TASK_SHUTDOWN_TIMEOUT_SECONDS = 4.0
 BACKGROUND_TASK_SECOND_CANCEL_TIMEOUT_SECONDS = 1.0
@@ -369,6 +373,7 @@ class RestartableMCPApp:
 
 
 mcp_proxy = RestartableMCPApp()
+vehicle_mcp_proxy = VehicleMCPGateway(lambda: FORD_LIGHTNING_ENABLED)
 
 
 async def _reconcile_kasa_metadata_internal(trigger: str) -> dict[str, Any]:
@@ -783,6 +788,10 @@ async def _cancel_background_tasks(
         )
     return remaining
 
+lightning = LightningService(DATA_DIR)
+if FORD_LIGHTNING_SAMPLE:
+    lightning.use_sample(normalize_telemetry(sample_telemetry()), dict(SAMPLE_INFO))
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -823,9 +832,15 @@ async def lifespan(_: FastAPI):
         stateless_http=True,
         host="0.0.0.0",
     )
+    vehicle_server = create_vehicle_mcp_server(lambda: lightning.snapshot())
+    vehicle_http_app = vehicle_server.streamable_http_app(
+        streamable_http_path="/", json_response=True, stateless_http=True, host="0.0.0.0",
+    )
     mcp_proxy.app = mcp_http_app
+    vehicle_mcp_proxy.app = vehicle_http_app
     try:
-        async with mcp_http_app.router.lifespan_context(mcp_http_app):
+        async with (mcp_http_app.router.lifespan_context(mcp_http_app),
+                    vehicle_http_app.router.lifespan_context(vehicle_http_app)):
             await events.publish(
                 "service.started",
                 {
@@ -857,6 +872,8 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(
                     _kasa_metadata_loop(), name="kasa-metadata-reconcile"
                 ))
+            if FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+                tasks.append(asyncio.create_task(lightning.run(), name="ford-lightning"))
             if LIVE_STATE_AUTO_REFRESH:
                 tasks.append(asyncio.create_task(
                     _kasa_live_state_loop(), name="kasa-live-state"
@@ -883,6 +900,7 @@ async def lifespan(_: FastAPI):
         camera_stream_permits.clear()
         clear_linked_safe_control_profiles()
         mcp_proxy.app = None
+        vehicle_mcp_proxy.app = None
 
 
 app = FastAPI(
@@ -893,6 +911,7 @@ app = FastAPI(
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/mcp", mcp_proxy, name="mcp")
+app.mount("/vehicle-mcp", vehicle_mcp_proxy, name="vehicle-mcp")
 
 
 @app.get("/", include_in_schema=False)
@@ -969,6 +988,24 @@ async def touch_keyboard(request: Request, action: str) -> dict[str, object]:
     if proc.returncode != 0:
         raise HTTPException(status_code=503, detail=stderr.decode("utf-8", "ignore").strip() or "Squeekboard unavailable")
     return {"status": "ok", "visible": visible}
+
+@app.get("/api/vehicles/lightning")
+async def lightning_status(request: Request, response: Response) -> dict[str, object]:
+    """Sensitive read-only status; require a paired operator over HTTPS or loopback."""
+    headers = {"Cache-Control": "no-store, private"}
+    response.headers.update(headers)
+    if not FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+        raise HTTPException(status_code=503, detail="Lightning integration is disabled.", headers=headers)
+    # Only the explicit, synthetic screenshot/demo mode may serve sample data publicly.
+    if not (FORD_LIGHTNING_SAMPLE and lightning.state.sample):
+        status = operator_sessions.verify(
+            request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
+            client_host=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        if not status.authenticated:
+            raise HTTPException(status_code=403, detail="Pair an operator to view vehicle status.", headers=headers)
+    return lightning.snapshot()
 
 
 @app.get("/api/info")
@@ -1579,6 +1616,7 @@ async def security_policy() -> dict[str, object]:
         "control_requires_explicit_adapter_scope": True,
         "control_requires_explicit_operation_scope": True,
         "mcp_mutating_control_exposed": False,
+        "unified_inventory_enabled": unified_inventory_enabled(),
         "operator_sessions_enabled": operator_policy.enabled,
         "operator_session_ttl_seconds": operator_policy.ttl_seconds,
         "operator_pairing_ttl_seconds": operator_policy.pairing_ttl_seconds,

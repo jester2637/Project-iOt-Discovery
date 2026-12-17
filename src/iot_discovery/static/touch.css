@@ -457,7 +457,7 @@ button.home-card:active { transform: scale(.985); background: rgba(73,214,198,.0
 
 .touch-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border-top: 1px solid var(--line);
   background: rgba(7,16,24,.98);
   padding-bottom: env(safe-area-inset-bottom);
@@ -571,4 +571,32 @@ button.home-card:active { transform: scale(.985); background: rgba(73,214,198,.0
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
+}
+
+
+/* The vehicle panel shares the web dashboard's source and uses the kiosk palette. */
+.touch-view.lightning-view {
+  --radius: 16px;
+  --surface: var(--panel);
+  --surface-2: var(--panel-2);
+  --faint: var(--muted);
+  --warm: var(--warn);
+}
+.nav-truck { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.lightning-view .lightning-subtitle { color: var(--muted); font-size: .78rem; margin: 4px 0 0; }
+.lightning-view .lightning-soc strong { font-size: clamp(2.8rem, 8vw, 4rem); }
+.lightning-view .lightning-hero { gap: 8px; margin-bottom: 14px; }
+.lightning-view .lightning-grid { gap: 8px; }
+.lightning-view .lightning-card { padding: 12px; border-radius: 15px; }
+.lightning-view .lightning-chips { gap: 8px; }
+.lightning-view .status-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); padding: 8px; border-radius: 10px; }
+.lightning-view .status-chip svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.lightning-view .status-chip span { display: grid; min-width: 0; }
+.lightning-view .status-chip small { font-size: .62rem; color: var(--muted); }
+.lightning-view .status-chip.accent { color: var(--accent); }
+.lightning-view .status-chip.warm { color: var(--warn); }
+.lightning-view .status-chip.bad { color: var(--danger); }
+.lightning-view .lightning-map { color: var(--accent); padding: 8px 0; }
+@media (max-width: 570px) {
+  .lightning-view .lightning-grid { grid-template-columns: 1fr; }
 }
