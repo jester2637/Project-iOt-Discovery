@@ -26,6 +26,9 @@
     <symbol id="i-docs" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol>
     <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2h.01"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M2.5 15.5V11l2.2-1.2L7 6.5h6.5l2.3 3.3 4.7 1.2v4.5H19M2.5 15.5H5M9.5 15.5h5"/><circle cx="7.2" cy="15.8" r="2"/><circle cx="16.8" cy="15.8" r="2"/><path d="M8 9.8h7"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.5 13.5h5.5L10 21l7.5-10.5H12z"/></symbol>
+    <symbol id="i-tire" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v5M12 15.5v5M3.5 12h5M15.5 12h5"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
   </svg>
 
@@ -53,6 +56,10 @@
         <button id="tabControls" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="controlsView" data-view="controls" type="button">
           <svg class="nav-icon" aria-hidden="true"><use href="#i-bulb"/></svg>
           <span class="nav-text"><strong>Lights &amp; TVs</strong><small id="navControlsStatus">Quick control</small></span>
+        </button>
+        <button id="tabLightning" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="lightningView" data-view="lightning" type="button">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-truck"/></svg>
+          <span class="nav-text"><strong>Lightning</strong><small id="navLightningStatus">Checking…</small></span>
         </button>
         <button id="tabDevices" class="nav-row view-tab" role="tab" aria-selected="false" aria-controls="devicesView" data-view="devices" type="button">
           <svg class="nav-icon" aria-hidden="true"><use href="#i-devices"/></svg>
@@ -422,6 +429,55 @@
           </section>
         </section>
 
+        <!-- Lightning: read-only truck status (FordConnect Query) ----------->
+        <section id="lightningView" class="view lightning-view hidden" role="tabpanel" aria-labelledby="tabLightning">
+          <header class="view-header">
+            <div>
+              <h2 id="lightningTitle" class="view-title">Lightning</h2>
+              <p id="lightningSubtitle" class="view-subtitle">Checking the truck…</p>
+            </div>
+          </header>
+
+          <div id="lightningNotice" class="lightning-notice" role="status" hidden></div>
+
+          <div id="lightningBody" class="lightning-body" hidden>
+            <section class="lightning-hero" aria-label="Battery">
+              <div class="lightning-soc">
+                <strong id="lightningPercent">—</strong>
+                <span id="lightningRange">— mi</span>
+              </div>
+              <div class="lightning-bar" role="meter" aria-label="Battery charge" aria-valuemin="0" aria-valuemax="100" id="lightningMeter">
+                <i id="lightningBarFill"></i>
+              </div>
+              <div class="chip-row lightning-chips">
+                <span id="lightningChargeChip" class="status-chip"><svg aria-hidden="true"><use href="#i-bolt"/></svg><span><strong>—</strong><small>Charging</small></span></span>
+                <span id="lightningLockChip" class="status-chip"><svg aria-hidden="true"><use href="#i-lock"/></svg><span><strong>—</strong><small>Doors</small></span></span>
+                <span id="lightningUpdatedChip" class="status-chip"><svg aria-hidden="true"><use href="#i-wifi"/></svg><span><strong>—</strong><small>Last update</small></span></span>
+              </div>
+            </section>
+
+            <div class="lightning-grid">
+              <article class="lightning-card" aria-labelledby="lightningChargeHeading">
+                <h3 id="lightningChargeHeading" class="eyebrow">Charging</h3>
+                <dl id="lightningCharge" class="lightning-list"></dl>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningLocationHeading">
+                <h3 id="lightningLocationHeading" class="eyebrow">Location</h3>
+                <div id="lightningLocation" class="lightning-location"></div>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningTiresHeading">
+                <h3 id="lightningTiresHeading" class="eyebrow">Tire pressure</h3>
+                <div id="lightningTires" class="lightning-tires"></div>
+              </article>
+              <article class="lightning-card" aria-labelledby="lightningVehicleHeading">
+                <h3 id="lightningVehicleHeading" class="eyebrow">Vehicle</h3>
+                <dl id="lightningVehicle" class="lightning-list"></dl>
+              </article>
+            </div>
+            <p class="lightning-footnote">Read-only through FordConnect Query. The dashboard can't lock, unlock or start the truck.</p>
+          </div>
+        </section>
+
         <!-- Timeline -------------------------------------------------------->
         <section id="activityView" class="view timeline-view hidden" role="tabpanel" aria-labelledby="tabActivity">
           <header class="view-header">
@@ -474,6 +530,7 @@
   <script src="/static/app.js" defer></script>
   <script src="/static/operator.js" defer></script>
   <script src="/static/quick.js" defer></script>
+  <script src="/static/lightning.js" defer></script>
   <script src="/static/shell.js" defer></script>
 </body>
 </html>

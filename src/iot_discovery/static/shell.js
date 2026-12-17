@@ -4,6 +4,7 @@
   const VIEWS = {
     home: "homeView",
     controls: "controlsView",
+    lightning: "lightningView",
     devices: "devicesView",
     areas: "areasView",
     center: "controlCenterView",

@@ -46,6 +46,7 @@ from .quick_control import (
     QUICK_STATE_KEYS, describe_quick_controls, quick_control_authorization, quick_control_blockers,
 )
 from .areas import build_area_inventory
+from .ford_lightning import SAMPLE_INFO, LightningService, normalize_telemetry, sample_telemetry
 from .camera_inventory import build_camera_inventory
 from .camera_access import build_camera_access_inventory
 from .camera_access_verification import verify_camera_access as run_camera_access_verification
@@ -140,6 +141,8 @@ KASA_METADATA_RECONCILE = os.environ.get("IOT_DISCOVERY_KASA_METADATA_RECONCILE"
 KASA_METADATA_REFRESH_INTERVAL = max(300.0, float(os.environ.get("IOT_DISCOVERY_KASA_METADATA_REFRESH_INTERVAL", "900")))
 LIVE_STATE_AUTO_REFRESH = os.environ.get("IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH", "1") != "0"
 LIVE_STATE_REFRESH_INTERVAL = max(30.0, float(os.environ.get("IOT_DISCOVERY_LIVE_STATE_REFRESH_INTERVAL", "120")))
+FORD_LIGHTNING_ENABLED = os.environ.get("IOT_DISCOVERY_FORD_ENABLED", "1") != "0"
+FORD_LIGHTNING_SAMPLE = os.environ.get("IOT_DISCOVERY_FORD_SAMPLE", "0") == "1"
 LIVE_STATE_STALE_AFTER = max(90.0, LIVE_STATE_REFRESH_INTERVAL * 2.5)
 STORE = SQLiteStore(DATA_DIR / "iot_discovery.db")
 RETENTION_POLICY = RetentionPolicy.from_env()
@@ -717,6 +720,11 @@ async def _lg_live_state_loop() -> None:
         await asyncio.sleep(LIVE_STATE_REFRESH_INTERVAL)
 
 
+lightning = LightningService(DATA_DIR)
+if FORD_LIGHTNING_SAMPLE:
+    lightning.use_sample(normalize_telemetry(sample_telemetry()), dict(SAMPLE_INFO))
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     operator_sessions.clear()
@@ -780,6 +788,8 @@ async def lifespan(_: FastAPI):
                 tasks.append(asyncio.create_task(_auto_discovery_loop()))
             if KASA_METADATA_RECONCILE:
                 tasks.append(asyncio.create_task(_kasa_metadata_loop()))
+            if FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+                tasks.append(asyncio.create_task(lightning.run()))
             if LIVE_STATE_AUTO_REFRESH:
                 tasks.append(asyncio.create_task(_kasa_live_state_loop()))
                 tasks.append(asyncio.create_task(_upnp_live_state_loop()))
@@ -814,6 +824,25 @@ app.mount("/mcp", mcp_proxy, name="mcp")
 @app.get("/", include_in_schema=False)
 async def dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/vehicles/lightning")
+async def lightning_status(request: Request, response: Response) -> dict[str, object]:
+    """Sensitive read-only status; require a paired operator over HTTPS or loopback."""
+    headers = {"Cache-Control": "no-store, private"}
+    response.headers.update(headers)
+    if not FORD_LIGHTNING_ENABLED and not FORD_LIGHTNING_SAMPLE:
+        raise HTTPException(status_code=503, detail="Lightning integration is disabled.", headers=headers)
+    # Only the explicit, synthetic screenshot/demo mode may serve sample data publicly.
+    if not (FORD_LIGHTNING_SAMPLE and lightning.state.sample):
+        status = operator_sessions.verify(
+            request.cookies.get(OPERATOR_COOKIE_NAME), scheme=request.url.scheme,
+            client_host=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        if not status.authenticated:
+            raise HTTPException(status_code=403, detail="Pair an operator to view vehicle status.", headers=headers)
+    return lightning.snapshot()
 
 
 @app.get("/api/info")

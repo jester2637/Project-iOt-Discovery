@@ -20,8 +20,10 @@ import tempfile
 import time
 from pathlib import Path
 
-VIEWS = ("home", "controls", "devices", "areas", "center", "activity")
-VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844)}
+VIEWS = ("home", "controls", "lightning", "devices", "areas", "center", "activity")
+VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844),
+             "pi-7in-800x480": (800, 480), "pi-7in-720x1280": (720, 1280),
+             "pi-7in-1280x720": (1280, 720)}
 
 SAMPLE_DEVICES = [
     # (source, name, ip, mac, vendor, model, device_type, area)
@@ -44,6 +46,7 @@ def serve(port: int, src: str | None) -> None:
         "IOT_DISCOVERY_AUTO_SCAN": "0",
         "IOT_DISCOVERY_KASA_METADATA_RECONCILE": "0",
         "IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH": "0",
+        "IOT_DISCOVERY_FORD_SAMPLE": "1",
     })
     if src:
         sys.path.insert(0, str(Path(src).resolve()))
@@ -103,7 +106,7 @@ def shoot(port: int, out: Path, per_view: bool) -> None:
                     device_scale_factor=2,
                     color_scheme="dark",
                     is_mobile=size_name == "phone",
-                    has_touch=size_name == "phone",
+                    has_touch=size_name != "desktop",
                 )
                 if per_view:
                     context.add_init_script(f"localStorage.setItem('iot_dashboard_view', '{view}')")
