@@ -572,8 +572,12 @@ pre { margin: 0; color: #c9c9d1; font: .68rem/1.55 ui-monospace, SFMono-Regular,
   .detail-grid, .kasa-state-grid, .live-state-grid, .control-catalog-grid, .safe-control-grid { grid-template-columns: 1fr; }
   .area-edit-row, .operator-pairing-form { grid-template-columns: 1fr; }
   .qc-grid { grid-template-columns: 1fr; }
+  .lightning-grid { grid-template-columns: 1fr; }
+  .lightning-soc strong { font-size: 3.4rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.side-footer a[hidden] { display: none; }

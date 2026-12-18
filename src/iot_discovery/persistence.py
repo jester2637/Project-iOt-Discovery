@@ -277,6 +277,73 @@ class SQLiteStore:
             ).fetchall()
         return [DeviceRecord.model_validate_json(row["record_json"]) for row in rows]
 
+    def save_device_record(self, device: DeviceRecord) -> None:
+        """Persist current device state without inventing a discovery observation."""
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO devices(id, created_at, last_seen, record_json)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    last_seen = excluded.last_seen,
+                    record_json = excluded.record_json
+                """,
+                (device.id, device.created_at.isoformat(), device.last_seen.isoformat(), device.model_dump_json()),
+            )
+
+    def save_reconciled_ingest(
+        self,
+        device: DeviceRecord,
+        observation: Observation,
+        reconciled_devices: list[DeviceRecord],
+    ) -> None:
+        """Persist IP-owner corrections and their triggering observation atomically."""
+        timestamp = observation.observed_at.isoformat()
+        with self._connect() as connection:
+            for reconciled in reconciled_devices:
+                connection.execute(
+                    """
+                    INSERT INTO devices(id, created_at, last_seen, record_json)
+                    VALUES(?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        last_seen = excluded.last_seen,
+                        record_json = excluded.record_json
+                    """,
+                    (
+                        reconciled.id,
+                        reconciled.created_at.isoformat(),
+                        reconciled.last_seen.isoformat(),
+                        reconciled.model_dump_json(),
+                    ),
+                )
+            connection.execute(
+                """
+                INSERT INTO devices(id, created_at, last_seen, record_json)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    last_seen = excluded.last_seen,
+                    record_json = excluded.record_json
+                """,
+                (device.id, device.created_at.isoformat(), device.last_seen.isoformat(), device.model_dump_json()),
+            )
+            connection.execute(
+                """
+                INSERT INTO observations(device_id, source, observed_at, observation_json)
+                VALUES(?, ?, ?, ?)
+                """,
+                (device.id, observation.source.value, timestamp, observation.model_dump_json()),
+            )
+            for identity_key, kind in self._identity_rows(device):
+                connection.execute(
+                    """
+                    INSERT INTO identity_keys(identity_key, kind, device_id, first_seen, last_seen)
+                    VALUES(?, ?, ?, ?, ?)
+                    ON CONFLICT(identity_key, device_id) DO UPDATE SET
+                        last_seen = excluded.last_seen
+                    """,
+                    (identity_key, kind, device.id, timestamp, timestamp),
+                )
+
     def save_ingest(self, device: DeviceRecord, observation: Observation) -> None:
         timestamp = observation.observed_at.isoformat()
         with self._connect() as connection:

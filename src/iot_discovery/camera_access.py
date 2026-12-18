@@ -135,8 +135,15 @@ def _local_paths(camera: CameraInventoryItem) -> list[CameraAccessPath]:
 
 def _vendor_cloud_path(camera: CameraInventoryItem) -> CameraAccessPath | None:
     text = _camera_text(camera)
+    capabilities = {
+        value.lower()
+        for value in camera.capabilities
+    }
 
-    if "blink" in text:
+    if (
+        "camera.provider.blink" in capabilities
+        or "blink" in text
+    ):
         return CameraAccessPath(
             access_kind="vendor_cloud",
             protocol="blink-cloud",

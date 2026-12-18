@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from . import adapter_probes, command_planners, control_execution, discovery_registry, state_providers
+from . import adapter_probes, command_planners, control_execution, discovery_registry, state_providers, vendor_cloud_providers
 from .capabilities import adapter_catalog
 
 
@@ -22,6 +22,7 @@ def registry_integrity_report() -> dict[str, Any]:
     planner_rows = command_planners.command_planner_catalog()
     executor_rows = control_execution.control_executor_catalog()
     discovery_rows = discovery_registry.discovery_source_catalog()
+    vendor_cloud_rows = vendor_cloud_providers.vendor_cloud_provider_catalog()
 
     registries = {
         "probes": sorted(str(item["adapter_id"]) for item in probe_rows),
@@ -29,6 +30,7 @@ def registry_integrity_report() -> dict[str, Any]:
         "command_planners": sorted(str(item["adapter_id"]) for item in planner_rows),
         "control_executors": sorted(str(item["adapter_id"]) for item in executor_rows),
         "discovery_sources": sorted(str(item["source_id"]) for item in discovery_rows),
+        "vendor_cloud_providers": sorted(str(item.provider_id) for item in vendor_cloud_rows),
     }
     issues: list[dict[str, str]] = []
 
@@ -113,6 +115,42 @@ def registry_integrity_report() -> dict[str, Any]:
                 "registry": "state_providers",
                 "item_id": provider_id,
                 "detail": f"State provider must be read-only: {provider_id}",
+            })
+
+    for duplicate in _duplicates(registries["vendor_cloud_providers"]):
+        issues.append({
+            "severity": "error",
+            "code": "duplicate_vendor_cloud_provider",
+            "registry": "vendor_cloud_providers",
+            "item_id": duplicate,
+            "detail": f"Vendor-cloud provider ID is duplicated: {duplicate}",
+        })
+
+    for item in vendor_cloud_rows:
+        provider_id = str(item.provider_id)
+        if item.execution_surface_exposed:
+            issues.append({
+                "severity": "error",
+                "code": "vendor_cloud_execution_surface_exposed",
+                "registry": "vendor_cloud_providers",
+                "item_id": provider_id,
+                "detail": f"Vendor-cloud provider exposes an execution surface: {provider_id}",
+            })
+        if item.control_supported:
+            issues.append({
+                "severity": "error",
+                "code": "vendor_cloud_control_supported",
+                "registry": "vendor_cloud_providers",
+                "item_id": provider_id,
+                "detail": f"Vendor-cloud provider unexpectedly supports control: {provider_id}",
+            })
+        if item.raw_media_exposed:
+            issues.append({
+                "severity": "error",
+                "code": "vendor_cloud_raw_media_exposed",
+                "registry": "vendor_cloud_providers",
+                "item_id": provider_id,
+                "detail": f"Vendor-cloud provider unexpectedly exposes raw media: {provider_id}",
             })
 
     implemented = set().union(

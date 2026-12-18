@@ -354,3 +354,36 @@ def test_unauthenticated_session_status_never_reaches_executor(monkeypatch):
         response = c.post(f"/operator/quick-control/{DIMMER_ID}", headers=HEADERS,
                           json={"operation": "power.set", "parameters": {"on": True}})
     assert response.status_code == 403
+
+
+def test_quick_error_audit_preserves_kasa_failure_stage(monkeypatch):
+    from iot_discovery.kasa_runtime import KasaReadFailure
+    enable(monkeypatch)
+
+    async def fail(*args, **kwargs):
+        error = KasaReadFailure('timeout', 'device_timeout', 'Kasa device state request timed out.')
+        error.stage = 'state_confirmation'
+        raise error
+
+    audits = wire(monkeypatch, execute=fail)
+    with client() as c:
+        response = c.post(f'/operator/quick-control/{DIMMER_ID}', headers=HEADERS,
+                          json={'operation': 'power.set', 'parameters': {'on': True}})
+    assert response.status_code == 502
+    assert audits[-1]['detail']['failure']['stage'] == 'state_confirmation'
+    assert audits[-1]['outcome'] == 'operator_quick_error'
+
+
+@pytest.mark.parametrize('result', [SimpleNamespace(executed=False), SimpleNamespace()])
+def test_quick_control_never_reports_success_without_execution(monkeypatch, result):
+    enable(monkeypatch)
+
+    async def execute(*args, **kwargs):
+        return result
+
+    audits = wire(monkeypatch, read_value={'power.on': True}, execute=execute)
+    with client() as c:
+        response = c.post(f'/operator/quick-control/{DIMMER_ID}', headers=HEADERS,
+                          json={'operation': 'power.set', 'parameters': {'on': True}})
+    assert response.status_code == 502
+    assert [row['outcome'] for row in audits] == ['operator_quick_error']

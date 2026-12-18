@@ -17,7 +17,7 @@ from .persistence import SQLiteStore
 @dataclass(frozen=True)
 class RetentionPolicy:
     enabled: bool = True
-    raw_days: int = 30
+    raw_days: int = 7
     summary_days: int = 365
     batch_size: int = 1000
     batches_per_run: int = 20
@@ -45,7 +45,7 @@ class RetentionPolicy:
             raise ValueError("Observation retention enabled must be 0 or 1")
         return cls(
             enabled=enabled == "1",
-            raw_days=int(os.environ.get("IOT_DISCOVERY_OBSERVATION_RETENTION_DAYS", "30")),
+            raw_days=int(os.environ.get("IOT_DISCOVERY_OBSERVATION_RETENTION_DAYS", "7")),
             summary_days=int(os.environ.get("IOT_DISCOVERY_OBSERVATION_SUMMARY_DAYS", "365")),
             batch_size=int(
                 os.environ.get("IOT_DISCOVERY_OBSERVATION_RETENTION_BATCH_SIZE", "1000")

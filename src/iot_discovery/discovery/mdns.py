@@ -49,11 +49,12 @@ def _first(properties: dict[str, str], *keys: str) -> str | None:
     return None
 
 
-def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any]:
+def _fingerprint(service_type: str, properties: dict[str, str], instance_name: str | None = None) -> dict[str, Any]:
     service = service_type.lower()
     names: set[str] = set()
     capabilities: set[str] = set()
     service_ids: set[str] = set()
+    mac_addresses: set[str] = set()
     vendor = _first(properties, "manufacturer", "company")
     model = _first(properties, "model", "mn")
     device_type: str | None = None
@@ -110,6 +111,16 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
     elif service == "_dosvc._tcp.local.":
         device_type = "computer"
         capabilities.add("windows.delivery_optimization")
+    elif service == "_display._tcp.local.":
+        identity_mac = _first(properties, "mac")
+        if identity_mac and MAC_RE.match(identity_mac):
+            mac_addresses.add(identity_mac.lower())
+    elif service == "_workstation._tcp.local.":
+        match = re.search(r"\[([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\]\s*$", instance_name or "")
+        if match:
+            identity_mac = match.group(1).lower()
+            if identity_mac != "00:00:00:00:00:00":
+                mac_addresses.add(identity_mac)
     elif service in {
         "_rtsp._tcp.local.",
         "_onvif._tcp.local.",
@@ -134,7 +145,7 @@ def _fingerprint(service_type: str, properties: dict[str, str]) -> dict[str, Any
         "device_type": device_type,
         "capabilities": capabilities,
         "service_ids": service_ids,
-        "mac_addresses": set(),
+        "mac_addresses": mac_addresses,
     }
 
 
@@ -159,8 +170,9 @@ def _scan_sync(timeout: float) -> list[Observation]:
                 continue
 
             properties = _decode_properties(info.properties)
-            fingerprint = _fingerprint(type_, properties)
-            names = {_instance_name(type_, name)} | fingerprint["names"]
+            instance_name = _instance_name(type_, name)
+            fingerprint = _fingerprint(type_, properties, instance_name)
+            names = {instance_name} | fingerprint["names"]
             if info.server:
                 names.add(info.server.rstrip("."))
 
@@ -178,7 +190,7 @@ def _scan_sync(timeout: float) -> list[Observation]:
                     services=[
                         ServiceObservation(
                             service_type=type_,
-                            name=_instance_name(type_, name),
+                            name=instance_name,
                             host=info.server.rstrip(".") if info.server else None,
                             port=info.port,
                             properties=properties,

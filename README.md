@@ -46,6 +46,30 @@ The dashboard shows registry totals, LAN/BLE counts, multi-source correlations, 
 
 Interactive API documentation remains available at `/docs`.
 
+### Ford F-150 Lightning page
+
+The **Lightning** page shows the truck's battery, range, charging status and rate, plug state, location, door locks, tire pressures, odometer and more, with a one-line status beside it in the sidebar. It uses Ford's FordConnect Query API and is read-only: the appliance only ever reads from Ford, and the dashboard has no lock, unlock, start or climate controls.
+
+One-time setup:
+
+1. Sign in at [developer.ford.com](https://developer.ford.com) and create an application for personal use. Tick all vehicle types and all available data categories, and register this redirect URL exactly: `http://localhost/fordconnect`. Copy the Client ID and Client Secret it shows.
+2. On the Pi, as the service user, run `.venv/bin/python scripts/ford_link.py` from the project folder. Paste the Client ID and Secret, open the sign-in address it prints, sign in with the Ford account the truck is on, and approve access. Your browser then lands on an error page at `http://localhost/fordconnect?code=...`; copy that whole address back into the script within a few minutes.
+3. Pair an operator session in the dashboard (HTTPS for non-loopback access). The page fills in on the next successful poll. Nothing needs restarting.
+
+Secrets stay in `<data dir>/ford/` (`credentials.json` and `tokens.json`, owner-read-only and git-ignored). `IOT_DISCOVERY_FORD_CLIENT_ID` / `IOT_DISCOVERY_FORD_CLIENT_SECRET` / `IOT_DISCOVERY_FORD_REDIRECT_URI`, or systemd credentials named `ford_client_id`, `ford_client_secret` and `ford_redirect_uri`, override the file. `scripts/ford_link.py --status` shows what is set without contacting Ford, and `--forget` securely removes the local link, clears cached vehicle data on the next dashboard request, and prevents an in-flight token refresh from restoring the old link. This is local unlinking; withdraw consent in Ford account settings if you also want Ford-side revocation.
+
+The appliance asks Ford for new data every 5 minutes (`IOT_DISCOVERY_FORD_POLL_INTERVAL`, minimum 120 seconds), backs off when Ford is slow or asks it to wait, refreshes the sign-in on its own, and shows the last reading marked as stale when Ford doesn't answer or the source timestamps are missing or older than 15 minutes or twice the configured poll interval, whichever is longer. A successful HTTP response is not proof that the truck has reported fresh telemetry. If Ford revokes the sign-in, the page asks you to run the link script again and the appliance stops calling Ford until you do. Set `IOT_DISCOVERY_FORD_ENABLED=0` to turn the poller off.
+
+Ford's FordConnect Query documentation is only visible to signed-in developers, so the default endpoints come from working open-source clients. If Ford's portal lists different ones, set `IOT_DISCOVERY_FORD_AUTH_URL`, `IOT_DISCOVERY_FORD_TOKEN_URL` or `IOT_DISCOVERY_FORD_API_BASE`. Metrics the truck doesn't report show as "Not reported"; `/api/vehicles/lightning` lists the metric names Ford sent, which helps match any that are named differently. The endpoint requires a paired operator session and HTTPS (or local loopback), with responses marked private and no-store. Only explicit synthetic sample mode is exempt. The ordinary MCP endpoint never exposes vehicle telemetry. For AI clients, enable the dedicated authenticated vehicle MCP service described below. The dashboard requests cached data only; this does not increase the Ford request rate.
+
+### Authenticated vehicle MCP for Jarvis and other clients
+
+The separate **/vehicle-mcp/** Streamable HTTP endpoint is disabled by default, has one read-only tool (get_lightning_energy_status), and verifies a dedicated bearer token on **every** request. It requires HTTPS or a loopback client and does not publish location, lock state, VIN or credentials. The tool reports Ford source times, fetch time and current_energy_data; agents must not treat last-known or synthetic telemetry as current.
+
+Enable it deliberately with the service drop-in at deploy/vehicle-mcp.conf.example. Generate a random URL-safe token of at least 32 characters in a private owner-only file (0600) at the configured path. The systemd credential vehicle_mcp_token takes precedence when present. Deliver the secret to the intended client through a secure local credential store, not source code, browser JavaScript, a public MCP route or chat. Use the header Authorization: Bearer [token] and the certificate-validated HTTPS URL ending in /vehicle-mcp/. Deleting the token or disabling the feature blocks future requests, with no change to the ordinary /mcp/ endpoint.
+
+The dedicated /touch kiosk includes the same Lightning page as the web dashboard, and retains its existing local exit and keyboard controls. Existing Home Assistant kiosk selection remains unchanged. The authenticated unified inventory is linked from the dashboard when enabled and paired.
+
 ## API and events
 
 Key endpoints include:
@@ -57,6 +81,8 @@ Key endpoints include:
 - `GET /discovery-sources` (registered non-mutating discovery sources)
 - `GET /command-planners` (registered non-mutating command planners)
 - `GET /registry-integrity` (cross-registry consistency and safety audit)
+- `GET /device-identity-integrity` (read-only current-device identity consistency audit)
+- `GET /vendor-cloud/providers` and `GET /vendor-cloud/inventory` (read-only provider/candidate observability; no provider authentication)
 - `GET /adapters` (runtime readiness for probe/state/planner/control surfaces)
 - `GET /control-policy`, `GET /control-executors`, `GET /state-providers`, and `GET /security-policy`
 - `GET /devices/{device_id}/capability-contract`
@@ -127,6 +153,9 @@ The MCP endpoint is available at `/mcp/` and is intentionally AI-agnostic. Curre
 - `discovery_sources`
 - `command_planners`
 - `registry_integrity`
+- `device_identity_integrity`
+- `vendor_cloud_providers`
+- `vendor_cloud_inventory`
 - `category_stats`
 - `adapter_runtime`
 - `control_policy`
@@ -168,6 +197,8 @@ sudo ./scripts/install-service.sh
 
 The service runs as `iotuser`, listens on `0.0.0.0:8080`, starts at boot, stores data under the project `data/` directory, and restarts on failure. The appliance launcher preserves HTTP by default and enables native Uvicorn TLS only when both `IOT_DISCOVERY_TLS_CERTFILE` and `IOT_DISCOVERY_TLS_KEYFILE` are configured; partial or unreadable TLS configuration fails closed at startup.
 
+Background-loop shutdown is bounded: provider tasks are cancelled within a fixed service window, stubborn cleanup receives a second cancellation, and Kasa transport close operations have their own short cleanup deadline so a device transport cannot consume the entire systemd stop timeout.
+
 ## Validation
 
 ```bash
@@ -176,7 +207,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-The current suite contains 389 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
+The current suite contains 872 tests covering discovery, identity resolution, BLE privacy handling, OUI enrichment, persistence, categorization, candidate links, capability contracts, adapter probing, read-only UPnP/Kasa verification, vendor-cloud observability, vendor-neutral dry-run command planning, control policy, authorization fail-closed behavior, dashboard serving, MCP lifecycle, WebSocket snapshots, and API behavior.
 
 ### Kasa authenticated read-state
 
@@ -220,6 +251,18 @@ Discovery dispatch now uses an immutable source registry instead of a source-spe
 
 Provider registries are continuously inspectable against the canonical adapter catalog through `GET /registry-integrity` and the read-only MCP `registry_integrity` tool. The audit verifies that probe, state-provider, command-planner, and executor adapter IDs are canonical; control executors have matching planners; runtime registry IDs are unique; discovery sources and planners remain non-mutating; and probes/state providers remain read-only. Planned adapters are allowed to have no runtime implementation and are reported separately rather than treated as errors.
 
+### Device identity integrity audit
+
+`GET /device-identity-integrity` and the read-only MCP `device_identity_integrity` tool audit current discovered-device identity without changing registry state. The report flags exact mDNS service tuples attached to multiple device IDs and IPv6 modified-EUI-64 addresses that decode to a MAC uniquely owned by another device as errors. An mDNS-only record with no MAC, BLE, or service identity is reported as a warning rather than automatically merged.
+
+The registry also uses exact mDNS service tuple continuity only after stronger MAC/service-ID/IP matching cannot resolve an observation. A single strong tuple anchor may recover an ambiguous weak mDNS sighting; multiple strong anchors still fail closed. Modified-EUI-64 addresses are pruned only when their decoded MAC is uniquely owned by another device, preserving privacy IPv6 addresses and unknown alternate interfaces.
+
+### Vendor-cloud provider observability
+
+`GET /vendor-cloud/providers`, `GET /vendor-cloud/inventory`, and the read-only MCP tools `vendor_cloud_providers` and `vendor_cloud_inventory` expose vendor-cloud provider maturity/dependency state plus locally identified candidate devices. These surfaces perform no provider authentication, live-view request, raw-media fetch, device mutation, or physical control. The global registry-integrity audit treats unexpected vendor-cloud execution, control, or raw-media exposure as an error.
+
+Blink is currently the only registered vendor-cloud provider. Its provider state remains `experimental_blocked`: candidate identification is supported, `blinkpy` dependency presence/version is observable, but account authentication and Live View are not exposed through Project iOt. Existing legacy Blink mappings require an explicit user-confirmed override marker; Amazon OUI/vendor evidence alone never implies Blink.
+
 ### Command planner registry
 
 Command planning now resolves provider adapters through an immutable planner registry instead of a provider-specific conditional chain. The registry maps normalized operations plus required discovery capabilities to the existing `upnp-av` and `kasa-local` transport-plan builders. Planning remains non-mutating. Kasa now has an implemented executor behind an independent provider write gate that defaults disabled.
@@ -240,7 +283,25 @@ Samsung native reads normalize only the power state exposed by `/api/v2/`; that 
 
 A provider-neutral `GET /devices/{device_id}/providers/{provider_id}/state` endpoint and MCP `get_provider_state` tool return provider-native state alongside normalized values and the updated live-state snapshot. `GET /state-providers` and MCP `state_providers` expose the read-only catalog. No state-provider write operation or mutating MCP tool is registered.
 
-LG webOS SSAP state access is deliberately certificate-pinned and credential-gated. `GET /lg-webos-credential-status` exposes only booleans and credential source, never the client key or certificate secret. The runtime registers only an existing key and sends an immutable GET-style allowlist for volume, mute, power state, and foreground app; an invalid key that causes a new TV pairing prompt fails closed instead of silently re-pairing. The one-time root helper `scripts/lg_webos_pair.py` is the only pairing path. It requires the exact previously observed TLS SHA-256 fingerprint, uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`) to avoid legacy blacklisted test signatures, stores the returned key and certificate pin as root-owned systemd credentials, and restarts the service. It has no control-command path and never prints the client key.
+LG webOS SSAP state access is deliberately certificate-pinned and credential-gated. `GET /lg-webos-credential-status` exposes only boolean/source information plus the count and Project iOt device IDs that have per-device credentials; it never returns a client key or certificate value. Read failures expose sanitized numeric SSAP codes (for example, `ssap_error_401`) rather than remote error text. A rejected response cannot populate state values, and unfamiliar power states remain unknown. The runtime registers only an existing key and sends an immutable GET-style allowlist for volume, mute, power state, and foreground app; an invalid key that causes a new TV pairing prompt fails closed instead of silently re-pairing.
+
+Multiple LG TVs use independent systemd credentials keyed by the stable Project iOt device ID. Once any per-device LG credential artifact is present (including an incomplete pair), an LG device without its own credential fails closed before WebSocket connection and does not fall back to the legacy global key. The aggregate credential status counts only pairs containing a nonempty client key and a syntactically valid certificate pin; incomplete or invalid pairs are not reported as configured. Existing single-TV installations can migrate the already-authorized legacy key without exposing it:
+
+```bash
+sudo .venv/bin/python scripts/lg_webos_pair.py \
+  --adopt-legacy-for-device <project-iot-device-id>
+```
+
+Pair additional TVs explicitly by stable device ID, exact IPv4 address, and the previously verified TLS SHA-256 fingerprint:
+
+```bash
+sudo .venv/bin/python scripts/lg_webos_pair.py \
+  --device-id <project-iot-device-id> \
+  --ip <tv-ipv4> \
+  --expected-cert-sha256 <verified-sha256>
+```
+
+The TV must be physically approved during that one pairing request. The helper uses an unsigned minimal manifest (`READ_APP_STATUS`, `READ_POWER_STATE`, `CONTROL_AUDIO`), stores each returned key and certificate pin as root-owned systemd credentials, regenerates the service credential drop-in, and restarts the service. `--remove-device <device-id>` removes one TV without disturbing the others. If it is the last TV and legacy credential files remain, the helper refuses before deleting anything and directs the operator to `--remove`; `--remove` removes all LG credentials. The helper has no control-command path and never prints a client key.
 
 ### Control canary readiness
 

@@ -23,12 +23,15 @@ class OperatorSessionPolicy(BaseModel):
     ttl_seconds: int
     pairing_ttl_seconds: int
     secure_transport_required: bool = True
+    local_panel_persistence_enabled: bool = False
+    local_panel_ttl_seconds: int = 2592000
 
 
 class IssuedOperatorSession(BaseModel):
     cookie_value: str
     csrf_token: str
     expires_at: str
+    ttl_seconds: int
 
 
 class OperatorSessionStatus(BaseModel):
@@ -58,6 +61,12 @@ def current_operator_session_policy() -> OperatorSessionPolicy:
         enabled=os.environ.get("IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED", "0") == "1",
         ttl_seconds=_bounded_int("IOT_DISCOVERY_OPERATOR_SESSION_TTL", 900, 60, 3600),
         pairing_ttl_seconds=_bounded_int("IOT_DISCOVERY_OPERATOR_PAIRING_TTL", 120, 30, 600),
+        local_panel_persistence_enabled=(
+            os.environ.get("IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST", "0") == "1"
+        ),
+        local_panel_ttl_seconds=_bounded_int(
+            "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL", 2592000, 3600, 7776000
+        ),
     )
 
 
@@ -65,6 +74,18 @@ def pairing_file_path() -> Path:
     value = os.environ.get("IOT_DISCOVERY_OPERATOR_PAIRING_FILE", "").strip()
     return Path(value) if value else DEFAULT_PAIRING_FILE
 
+
+
+def operator_session_store_path() -> Path:
+    value = os.environ.get("IOT_DISCOVERY_OPERATOR_SESSION_STORE", "").strip()
+    if value:
+        return Path(value)
+    data_dir = Path(os.environ.get("IOT_DISCOVERY_DATA_DIR", "data"))
+    return data_dir / "operator_sessions.json"
+
+
+def loopback_client(client_host: str | None) -> bool:
+    return (client_host or "").strip().lower() in {"127.0.0.1", "::1", "localhost"}
 
 def secure_context(scheme: str, client_host: str | None) -> bool:
     host = (client_host or "").strip().lower()
@@ -90,9 +111,100 @@ class OperatorSessionManager:
         material = f"{client_host or ''}\0{user_agent or ''}"
         return token_digest(material)
 
+    def clear_memory(self) -> None:
+        with self._lock:
+            self._records.clear()
+
     def clear(self) -> None:
         with self._lock:
             self._records.clear()
+            try:
+                operator_session_store_path().unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _persist_locked(self, now: float | None = None) -> None:
+        policy = current_operator_session_policy()
+        path = operator_session_store_path()
+        if not policy.local_panel_persistence_enabled:
+            return
+        current = self._clock() if now is None else now
+        records = {
+            digest: record
+            for digest, record in self._records.items()
+            if bool(record.get("persistent"))
+            and float(record.get("expires_at") or 0) > current
+        }
+        if not records:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "records": records}
+        temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+            os.chmod(path, 0o600)
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def restore_persistent(self) -> int:
+        with self._lock:
+            self._records.clear()
+            policy = current_operator_session_policy()
+            if not policy.enabled or not policy.local_panel_persistence_enabled:
+                return 0
+            path = operator_session_store_path()
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return 0
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                return 0
+            if payload.get("version") != 1 or not isinstance(payload.get("records"), dict):
+                return 0
+            now = self._clock()
+            restored = 0
+            for digest, record in payload["records"].items():
+                if not isinstance(digest, str) or not isinstance(record, dict):
+                    continue
+                try:
+                    expires_at = float(record.get("expires_at") or 0)
+                except (TypeError, ValueError):
+                    continue
+                csrf_token = str(record.get("csrf_token") or "")
+                csrf_digest = str(record.get("csrf_digest") or "")
+                binding = str(record.get("binding") or "")
+                if (
+                    expires_at <= now
+                    or not bool(record.get("persistent"))
+                    or not csrf_token
+                    or not csrf_digest
+                    or not binding
+                    or not hmac.compare_digest(token_digest(csrf_token), csrf_digest)
+                ):
+                    continue
+                self._records[digest] = {
+                    "expires_at": expires_at,
+                    "binding": binding,
+                    "csrf_digest": csrf_digest,
+                    "csrf_token": csrf_token,
+                    "persistent": True,
+                }
+                restored += 1
+            try:
+                self._persist_locked(now)
+            except OSError:
+                pass
+            return restored
 
     def _require_enabled_and_secure(self, scheme: str, client_host: str | None) -> OperatorSessionPolicy:
         policy = current_operator_session_policy()
@@ -113,8 +225,8 @@ class OperatorSessionManager:
         user_agent: str | None,
     ) -> IssuedOperatorSession:
         policy = self._require_enabled_and_secure(scheme, client_host)
-        candidate = token.strip()
-        if len(candidate) < 20:
+        candidate = token.strip().replace(" ", "")
+        if len(candidate) != 6 or not candidate.isascii() or not candidate.isdigit():
             raise OperatorSessionError("Operator pairing failed.")
         path = pairing_file_path()
         with self._lock:
@@ -143,16 +255,34 @@ class OperatorSessionManager:
 
             cookie_value = secrets.token_urlsafe(32)
             csrf_token = secrets.token_urlsafe(24)
-            session_expires = now + policy.ttl_seconds
-            self._records[token_digest(cookie_value)] = {
+            persistent = (
+                policy.local_panel_persistence_enabled and loopback_client(client_host)
+            )
+            ttl_seconds = (
+                policy.local_panel_ttl_seconds if persistent else policy.ttl_seconds
+            )
+            session_expires = now + ttl_seconds
+            digest = token_digest(cookie_value)
+            self._records[digest] = {
                 "expires_at": session_expires,
                 "binding": self._binding(client_host, user_agent),
                 "csrf_digest": token_digest(csrf_token),
+                "csrf_token": csrf_token,
+                "persistent": persistent,
             }
+            if persistent:
+                try:
+                    self._persist_locked(now)
+                except OSError as exc:
+                    self._records.pop(digest, None)
+                    raise OperatorSessionError(
+                        "Trusted local panel enrollment could not be persisted.", 500
+                    ) from exc
             return IssuedOperatorSession(
                 cookie_value=cookie_value,
                 csrf_token=csrf_token,
                 expires_at=iso_timestamp(session_expires),
+                ttl_seconds=ttl_seconds,
             )
 
     def verify(
@@ -179,7 +309,13 @@ class OperatorSessionManager:
             now = self._clock()
             expires_at = float(record["expires_at"])
             if expires_at <= now:
+                persistent = bool(record.get("persistent"))
                 self._records.pop(digest, None)
+                if persistent:
+                    try:
+                        self._persist_locked(now)
+                    except OSError:
+                        pass
                 return OperatorSessionStatus(authenticated=False, reason="Operator session has expired.")
             if not hmac.compare_digest(
                 str(record["binding"]), self._binding(client_host, user_agent)
@@ -196,8 +332,24 @@ class OperatorSessionManager:
                 reason="Operator session accepted.",
             )
 
+    def csrf_for_session(self, cookie_value: str | None, *, scheme: str, client_host: str | None, user_agent: str | None) -> str | None:
+        status = self.verify(cookie_value, scheme=scheme, client_host=client_host, user_agent=user_agent)
+        if not status.authenticated or not cookie_value:
+            return None
+        with self._lock:
+            record = self._records.get(token_digest(cookie_value))
+            if record is None:
+                return None
+            value = record.get("csrf_token")
+            return str(value) if value else None
+
     def revoke(self, cookie_value: str | None) -> None:
         if not cookie_value:
             return
         with self._lock:
-            self._records.pop(token_digest(cookie_value), None)
+            record = self._records.pop(token_digest(cookie_value), None)
+            if record and bool(record.get("persistent")):
+                try:
+                    self._persist_locked()
+                except OSError:
+                    pass

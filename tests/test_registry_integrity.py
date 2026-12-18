@@ -86,3 +86,47 @@ def test_duplicate_runtime_adapter_id_is_error(monkeypatch):
     )
     report = registry_integrity_report()
     assert "duplicate_registry_id" in issue_codes(report)
+
+
+def test_vendor_cloud_provider_registry_is_reported_and_closed():
+    report = registry_integrity_report()
+    assert report["registries"]["vendor_cloud_providers"] == ["blink"]
+    assert "vendor_cloud_execution_surface_exposed" not in issue_codes(report)
+    assert "vendor_cloud_control_supported" not in issue_codes(report)
+    assert "vendor_cloud_raw_media_exposed" not in issue_codes(report)
+
+
+def test_vendor_cloud_execution_surface_is_integrity_error(monkeypatch):
+    from iot_discovery.vendor_cloud_providers import VendorCloudProviderStatus
+    monkeypatch.setattr(
+        registry_integrity.vendor_cloud_providers,
+        "vendor_cloud_provider_catalog",
+        lambda: [
+            VendorCloudProviderStatus(
+                provider_id="unsafe",
+                title="Unsafe",
+                maturity="experimental",
+                execution_surface_exposed=True,
+            )
+        ],
+    )
+    report = registry_integrity_report()
+    assert report["ok"] is False
+    assert "vendor_cloud_execution_surface_exposed" in issue_codes(report)
+
+
+def test_duplicate_vendor_cloud_provider_id_is_error(monkeypatch):
+    from iot_discovery.vendor_cloud_providers import VendorCloudProviderStatus
+    row = VendorCloudProviderStatus(
+        provider_id="blink",
+        title="Blink",
+        maturity="experimental",
+    )
+    monkeypatch.setattr(
+        registry_integrity.vendor_cloud_providers,
+        "vendor_cloud_provider_catalog",
+        lambda: [row, row.model_copy(deep=True)],
+    )
+    report = registry_integrity_report()
+    assert report["ok"] is False
+    assert "duplicate_vendor_cloud_provider" in issue_codes(report)

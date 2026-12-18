@@ -1,0 +1,6 @@
+# Optional dedicated vehicle-energy MCP: copy to
+# /etc/systemd/system/iot-discovery.service.d/vehicle-mcp.conf
+# only after creating a private token owned by iotuser (0600).
+[Service]
+Environment=IOT_DISCOVERY_VEHICLE_MCP_ENABLED=1
+Environment=IOT_DISCOVERY_VEHICLE_MCP_TOKEN_FILE=/home/iotuser/project-iot-discovery/data/ford/vehicle_mcp_token

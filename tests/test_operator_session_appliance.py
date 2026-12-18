@@ -19,6 +19,9 @@ def test_pairing_helper_reads_managed_dropin_when_shell_is_unset(monkeypatch, tm
         "Environment=IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=1",
         "Environment=IOT_DISCOVERY_OPERATOR_SESSION_TTL=600",
         "Environment=IOT_DISCOVERY_OPERATOR_PAIRING_TTL=90",
+        "Environment=IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST=1",
+        "Environment=IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL=7200",
+        f"Environment=IOT_DISCOVERY_OPERATOR_SESSION_STORE={tmp_path / 'sessions.json'}",
         f"Environment=IOT_DISCOVERY_OPERATOR_PAIRING_FILE={service_pairing}",
     ]), encoding="utf-8")
     monkeypatch.setattr(operator_pair, "MANAGED_OPERATOR_DROPIN", dropin)
@@ -26,6 +29,8 @@ def test_pairing_helper_reads_managed_dropin_when_shell_is_unset(monkeypatch, tm
     assert policy.enabled is True
     assert policy.ttl_seconds == 600
     assert policy.pairing_ttl_seconds == 90
+    assert policy.local_panel_persistence_enabled is True
+    assert policy.local_panel_ttl_seconds == 7200
     assert path == service_pairing
     assert source == "managed systemd drop-in"
 
@@ -73,10 +78,16 @@ def test_operator_session_installer_requires_tls_and_never_enables_control():
     assert "IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=1" in installer
     assert "IOT_DISCOVERY_OPERATOR_SESSION_TTL=900" in installer
     assert "IOT_DISCOVERY_OPERATOR_PAIRING_TTL=120" in installer
+    assert "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST=1" in installer
+    assert "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL=2592000" in installer
+    assert "IOT_DISCOVERY_OPERATOR_SESSION_STORE=" in installer
     assert "Refusing to modify unmanaged drop-in" in installer
     assert "rolling back operator-session configuration" in installer
     assert "IOT_DISCOVERY_CONTROL_ENABLED" not in installer
     assert "IOT_DISCOVERY_KASA_WRITE_ENABLED" not in installer
     assert "IOT_DISCOVERY_CONTROL_TOKEN" not in installer
     assert "IOT_DISCOVERY_OPERATOR_SESSIONS_ENABLED=1" in example
+    assert "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_PERSIST=1" in example
+    assert "IOT_DISCOVERY_OPERATOR_LOCAL_PANEL_TTL=2592000" in example
+    assert "IOT_DISCOVERY_OPERATOR_SESSION_STORE=" in example
     assert "IOT_DISCOVERY_CONTROL_" not in example

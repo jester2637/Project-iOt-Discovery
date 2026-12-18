@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Unified Inventory • Project IoT</title>
+  <link rel="stylesheet" href="/static/unified-inventory.css">
+  <script src="/static/unified-inventory.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="head">
+      <div>
+        <div class="eyebrow">PROJECT IoT / PHASE 2</div>
+        <h1>Unified Inventory</h1>
+        <p class="subhead">Confirmed local-to-Home Assistant identity links. Read-only.</p>
+      </div>
+      <div class="head-controls">
+        <span class="status-pill" id="connectionState" role="status" aria-live="polite">Checking</span>
+        <button id="refresh" type="button" title="Refresh read-only inventory">Refresh</button>
+      </div>
+    </header>
+
+    <section class="summary" aria-label="Inventory summary">
+      <article><span>Confirmed</span><strong id="countConfirmed">—</strong><small>Unique MAC identity</small></article>
+      <article><span>With HA entities</span><strong id="countWithEntities">—</strong><small>Registered, not live tested</small></article>
+      <article><span>Unmatched HA</span><strong id="countUnmatched">—</strong><small>Requires more evidence</small></article>
+      <article><span>Ambiguous</span><strong id="countAmbiguous">—</strong><small>Never auto-merged</small></article>
+    </section>
+
+    <section class="list-panel">
+      <div class="list-head">
+        <div><h2>Verified device relationships</h2><p id="generated" class="muted">No data loaded</p></div>
+        <div class="filters">
+          <label for="search">Find device</label>
+          <input id="search" type="search" placeholder="Name, room or platform" autocomplete="off">
+          <label for="platform">Platform</label>
+          <select id="platform"><option value="all">All</option></select>
+        </div>
+      </div>
+      <p id="error" class="error" role="alert" hidden></p>
+      <div class="table-scroller" tabindex="0" aria-label="Scrollable confirmed device list">
+        <table>
+          <thead><tr><th>Device</th><th>Area</th><th>HA platform</th><th>Entities</th><th>Verification</th></tr></thead>
+          <tbody id="rows"><tr><td colspan="5" class="empty">Loading confirmed device relationships…</td></tr></tbody>
+        </table>
+      </div>
+      <p id="visibleCount" class="table-meta">—</p>
+    </section>
+
+    <footer>
+      <strong>Identity is not control.</strong> Registered Home Assistant entities are not proof that devices are online.
+      SmartThings name/model suggestions are intentionally excluded; no device can be switched from this view.
+      <span class="page-footer">Operator session required. No raw MAC addresses, cloud UUIDs or HA registry records are displayed.</span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -20,8 +20,10 @@ import tempfile
 import time
 from pathlib import Path
 
-VIEWS = ("home", "controls", "devices", "areas", "center", "activity")
-VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844)}
+VIEWS = ("home", "controls", "lightning", "devices", "areas", "center", "activity")
+VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844),
+             "pi-7in-800x480": (800, 480), "pi-7in-720x1280": (720, 1280),
+             "pi-7in-1280x720": (1280, 720)}
 
 SAMPLE_DEVICES = [
     # (source, name, ip, mac, vendor, model, device_type, area)
@@ -44,6 +46,7 @@ def serve(port: int, src: str | None) -> None:
         "IOT_DISCOVERY_AUTO_SCAN": "0",
         "IOT_DISCOVERY_KASA_METADATA_RECONCILE": "0",
         "IOT_DISCOVERY_LIVE_STATE_AUTO_REFRESH": "0",
+        "IOT_DISCOVERY_FORD_SAMPLE": "1",
     })
     if src:
         sys.path.insert(0, str(Path(src).resolve()))
@@ -103,7 +106,7 @@ def shoot(port: int, out: Path, per_view: bool) -> None:
                     device_scale_factor=2,
                     color_scheme="dark",
                     is_mobile=size_name == "phone",
-                    has_touch=size_name == "phone",
+                    has_touch=size_name != "desktop",
                 )
                 if per_view:
                     context.add_init_script(f"localStorage.setItem('iot_dashboard_view', '{view}')")
@@ -119,6 +122,19 @@ def shoot(port: int, out: Path, per_view: bool) -> None:
                         page.wait_for_timeout(1200)
                         page.screenshot(path=str(out / f"{size_name}-device-detail.png"))
                 context.close()
+        if per_view:
+            context = browser.new_context(viewport={"width": 800, "height": 480}, has_touch=True, device_scale_factor=1, color_scheme="dark")
+            page = context.new_page()
+            page.on("pageerror", lambda exc: errors.append(f"pi-touch/{exc}"))
+            response = page.goto(base + "/touch", wait_until="domcontentloaded")
+            if response is None or not response.ok:
+                raise RuntimeError("Dedicated Pi touchscreen route failed")
+            page.get_by_role("button", name="Lightning").click()
+            page.locator("#lightningPercent").filter(has_text="78%").wait_for(state="visible", timeout=15000)
+            if page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
+                raise RuntimeError("Pi touchscreen Lightning view overflows horizontally")
+            page.screenshot(path=str(out / "pi-7in-800x480-touch-lightning.png"), full_page=True)
+            context.close()
         browser.close()
     print(f"saved {len(list(out.glob('*.png')))} screenshots to {out}")
     if errors:
