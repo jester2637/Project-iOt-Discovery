@@ -33,7 +33,8 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 DEFAULT_AUTH_URL = "https://api.vehicle.ford.com/fcon-public/v1/auth/init"
-DEFAULT_TOKEN_URL = "https://api.vehicle.ford.com/dah2vb2cprod.onmicrosoft.com/oauth2/v2.0/token"
+# FordConnect Query uses the B2C authorization policy for both grants.
+DEFAULT_TOKEN_URL = "https://api.vehicle.ford.com/dah2vb2cprod.onmicrosoft.com/oauth2/v2.0/token?p=B2C_1A_FCON_AUTHORIZE"
 DEFAULT_API_BASE = "https://api.vehicle.ford.com/fcon-query/v1"
 DEFAULT_REDIRECT_URI = "http://localhost/fordconnect"
 

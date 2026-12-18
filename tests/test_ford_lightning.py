@@ -39,7 +39,7 @@ class FakeFord:
 
     async def __call__(self, method, url, *, headers, data=None):
         self.calls.append((method, url, dict(headers), dict(data or {})))
-        key = "token" if url.endswith("/token") else url.rsplit("/", 1)[-1]
+        key = urlsplit(url).path.rsplit("/", 1)[-1]
         queue = self.routes[key]
         status, body, extra = queue.pop(0) if len(queue) > 1 else queue[0]
         return HttpResponse(status=status, headers=extra or {}, body=json.dumps(body).encode())
@@ -160,7 +160,8 @@ def test_exchange_code_saves_tokens(tmp_path):
     client = FordClient(load_config(tmp_path), tmp_path, fake, clock)
     asyncio.run(client.exchange_code("the-code"))
     method, url, _headers, form = fake.calls[0]
-    assert (method, url) == ("POST", fl.DEFAULT_TOKEN_URL)
+    assert method == "POST"
+    assert url == "https://api.vehicle.ford.com/dah2vb2cprod.onmicrosoft.com/oauth2/v2.0/token?p=B2C_1A_FCON_AUTHORIZE"
     assert form["grant_type"] == "authorization_code"
     assert form["code"] == "the-code"
     assert form["redirect_uri"] == "http://localhost/fordconnect"
@@ -191,6 +192,7 @@ def test_expired_access_token_is_refreshed_first(tmp_path):
     })
     client = FordClient(load_config(tmp_path), tmp_path, fake, Clock())
     asyncio.run(client.telemetry())
+    assert fake.calls[0][1] == "https://api.vehicle.ford.com/dah2vb2cprod.onmicrosoft.com/oauth2/v2.0/token?p=B2C_1A_FCON_AUTHORIZE"
     assert fake.calls[0][3]["grant_type"] == "refresh_token"
     assert fake.calls[0][3]["refresh_token"] == "refresh-1"
     assert fake.calls[1][2]["Authorization"] == "Bearer access-2"
